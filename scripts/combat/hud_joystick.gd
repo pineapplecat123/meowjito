@@ -1,0 +1,109 @@
+extends Control
+class_name HudJoystick
+
+## 固定在画面下方的虚拟摇杆：鼠标拖拽 + 触屏。始终可见，不点哪出哪。
+## 注意：Godot 4.7 已有原生 VirtualJoystick，故不用该 class_name。
+
+signal direction_changed(direction: Vector2)
+
+var base_radius: float = 96.0
+var knob_radius: float = 42.0
+var deadzone: float = 0.12
+var base_color: Color = Color(1, 1, 1, 0.18)
+var ring_color: Color = Color(1, 1, 1, 0.45)
+var knob_color: Color = Color(0.95, 0.55, 0.4, 0.9)
+
+var _active: bool = false
+var _pointer_id: int = -9999
+var _knob_offset: Vector2 = Vector2.ZERO
+var _direction: Vector2 = Vector2.ZERO
+
+
+func configure(p_base_radius: float, p_knob_radius: float, p_deadzone: float) -> void:
+	base_radius = p_base_radius
+	knob_radius = p_knob_radius
+	deadzone = p_deadzone
+	custom_minimum_size = Vector2(base_radius, base_radius) * 2.0
+	size = custom_minimum_size
+	queue_redraw()
+
+
+func _ready() -> void:
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	if custom_minimum_size == Vector2.ZERO:
+		custom_minimum_size = Vector2(base_radius, base_radius) * 2.0
+		size = custom_minimum_size
+
+
+func get_direction() -> Vector2:
+	return _direction
+
+
+func _center() -> Vector2:
+	return size * 0.5
+
+
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		var st := event as InputEventScreenTouch
+		if st.pressed:
+			_try_press(st.position, st.index)
+		elif _active and st.index == _pointer_id:
+			_release()
+		accept_event()
+	elif event is InputEventScreenDrag:
+		var sd := event as InputEventScreenDrag
+		if _active and sd.index == _pointer_id:
+			_drag_to(sd.position)
+			accept_event()
+	elif event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index != MOUSE_BUTTON_LEFT:
+			return
+		if mb.pressed:
+			_try_press(mb.position, -1)
+		elif _active and _pointer_id == -1:
+			_release()
+		accept_event()
+	elif event is InputEventMouseMotion:
+		var mm := event as InputEventMouseMotion
+		if _active and _pointer_id == -1 and (mm.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
+			_drag_to(mm.position)
+			accept_event()
+
+
+func _try_press(local_pos: Vector2, pointer_id: int) -> void:
+	if _active:
+		return
+	_active = true
+	_pointer_id = pointer_id
+	_drag_to(local_pos)
+
+
+func _drag_to(local_pos: Vector2) -> void:
+	var offset := local_pos - _center()
+	_knob_offset = offset
+	if _knob_offset.length() > base_radius:
+		_knob_offset = _knob_offset.normalized() * base_radius
+	var next := JoystickMath.vector_from_offset(offset, base_radius, deadzone)
+	if not next.is_equal_approx(_direction):
+		_direction = next
+		direction_changed.emit(_direction)
+	queue_redraw()
+
+
+func _release() -> void:
+	_active = false
+	_pointer_id = -9999
+	_knob_offset = Vector2.ZERO
+	if _direction != Vector2.ZERO:
+		_direction = Vector2.ZERO
+		direction_changed.emit(_direction)
+	queue_redraw()
+
+
+func _draw() -> void:
+	var c := _center()
+	draw_circle(c, base_radius, base_color)
+	draw_arc(c, base_radius, 0.0, TAU, 48, ring_color, 3.0, true)
+	draw_circle(c + _knob_offset, knob_radius, knob_color)

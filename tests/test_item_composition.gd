@@ -25,9 +25,11 @@ func test_fang_and_coil_stack_without_knowing_each_other() -> void:
 	var inv := Inventory.new(_catalog)
 	assert_true(inv.add_item("fang_blade"))
 	assert_true(inv.add_item("rapid_coil"))
-	assert_eq(inv.get_stat(StatIds.DAMAGE), 15.0) # 10 + 5
-	assert_eq(inv.get_stat(StatIds.FIRE_RATE), 1.25) # 1.0 * 1.25
-	assert_eq(inv.get_stat(StatIds.RANGE), 100.0) # 未改
+	var base_damage := float(StatIds.default_base_stats()[StatIds.DAMAGE])
+	var base_fire := float(StatIds.default_base_stats()[StatIds.FIRE_RATE])
+	assert_eq(inv.get_stat(StatIds.DAMAGE), base_damage + 5.0)
+	assert_eq(inv.get_stat(StatIds.FIRE_RATE), base_fire * 1.25)
+	assert_eq(inv.get_stat(StatIds.RANGE), float(StatIds.default_base_stats()[StatIds.RANGE]))
 
 
 func test_damage_and_on_hit_bonus_compose() -> void:
@@ -35,8 +37,9 @@ func test_damage_and_on_hit_bonus_compose() -> void:
 	var inv := Inventory.new(_catalog)
 	inv.add_item("fang_blade")
 	inv.add_item("spark_tip")
-	# base 10 + fang 5 = 15；on_hit +3 → 18
-	assert_eq(inv.resolve_hit_damage(), 18.0)
+	var base_damage := float(StatIds.default_base_stats()[StatIds.DAMAGE])
+	# base + fang 5；on_hit +3
+	assert_eq(inv.resolve_hit_damage(), base_damage + 5.0 + 3.0)
 	assert_eq(inv.hook_handler_count(EffectHooks.ON_HIT), 1)
 
 
@@ -44,16 +47,19 @@ func test_range_and_fire_rate_together() -> void:
 	var inv := Inventory.new(_catalog)
 	inv.add_item("rapid_coil")
 	inv.add_item("wide_lens")
-	assert_eq(inv.get_stat(StatIds.FIRE_RATE), 1.25)
-	assert_eq(inv.get_stat(StatIds.RANGE), 150.0) # 100 * 1.5
+	var base_fire := float(StatIds.default_base_stats()[StatIds.FIRE_RATE])
+	var base_range := float(StatIds.default_base_stats()[StatIds.RANGE])
+	assert_eq(inv.get_stat(StatIds.FIRE_RATE), base_fire * 1.25)
+	assert_eq(inv.get_stat(StatIds.RANGE), base_range * 1.5)
 
 
 func test_echo_charm_scales_with_current_damage_stat() -> void:
 	## echo_charm 按当前 damage 属性比例加 bonus，不写 if has_item("fang_blade")。
 	var inv := Inventory.new(_catalog)
-	inv.add_item("fang_blade") # damage → 15
-	inv.add_item("echo_charm") # bonus += 15 * 0.2 = 3
-	assert_eq(inv.resolve_hit_damage(), 18.0)
+	inv.add_item("fang_blade")
+	inv.add_item("echo_charm")
+	var dmg := float(StatIds.default_base_stats()[StatIds.DAMAGE]) + 5.0
+	assert_eq(inv.resolve_hit_damage(), dmg + dmg * 0.2)
 
 
 func test_three_way_composition() -> void:
@@ -62,8 +68,8 @@ func test_three_way_composition() -> void:
 	inv.add_item("fang_blade")
 	inv.add_item("spark_tip")
 	inv.add_item("echo_charm")
-	# damage=15；spark +3；echo +15*0.2=3 → total 21
-	assert_eq(inv.resolve_hit_damage(), 21.0)
+	var dmg := float(StatIds.default_base_stats()[StatIds.DAMAGE]) + 5.0
+	assert_eq(inv.resolve_hit_damage(), dmg + 3.0 + dmg * 0.2)
 	assert_eq(inv.hook_handler_count(EffectHooks.ON_HIT), 2)
 
 
@@ -71,9 +77,10 @@ func test_remove_item_rebuilds() -> void:
 	var inv := Inventory.new(_catalog)
 	inv.add_item("fang_blade")
 	inv.add_item("spark_tip")
-	assert_eq(inv.resolve_hit_damage(), 18.0)
+	var dmg := float(StatIds.default_base_stats()[StatIds.DAMAGE]) + 5.0
+	assert_eq(inv.resolve_hit_damage(), dmg + 3.0)
 	assert_true(inv.remove_item("spark_tip"))
-	assert_eq(inv.resolve_hit_damage(), 15.0)
+	assert_eq(inv.resolve_hit_damage(), dmg)
 	assert_eq(inv.hook_handler_count(EffectHooks.ON_HIT), 0)
 
 
@@ -101,7 +108,6 @@ func test_no_item_id_coupling_in_item_json() -> void:
 		for other in ids:
 			if other == id:
 				continue
-			# 允许在 description 以外出现自己的 id；禁止引用其他道具 id
 			assert_false(
 				text.contains("\"%s\"" % other) or text.contains(other),
 				"道具 %s 的数据不应引用其他道具 id '%s'" % [id, other]

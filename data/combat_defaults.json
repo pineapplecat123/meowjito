@@ -1,0 +1,40 @@
+{
+  "player_base": {
+    "damage": 10,
+    "fire_rate": 2.0,
+    "range": 420,
+    "move_speed": 220,
+    "max_hp": 100
+  },
+  "player": {
+    "radius": 22,
+    "color": [0.95, 0.45, 0.35, 1]
+  },
+  "enemy": {
+    "max_hp": 20,
+    "move_speed": 90,
+    "radius": 18,
+    "contact_damage": 10,
+    "contact_cooldown": 0.5,
+    "color": [0.35, 0.75, 0.95, 1]
+  },
+  "bullet": {
+    "speed": 560,
+    "radius": 6,
+    "lifetime": 1.6,
+    "color": [1.0, 0.92, 0.35, 1]
+  },
+  "spawner": {
+    "interval": 0.55,
+    "max_alive": 36,
+    "spawn_padding": 80,
+    "min_distance_from_player": 420
+  },
+  "joystick": {
+    "anchor_x": 0.28,
+    "anchor_y": 0.88,
+    "base_radius": 96,
+    "knob_radius": 42,
+    "deadzone": 0.12
+  }
+}

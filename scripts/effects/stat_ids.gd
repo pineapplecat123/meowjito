@@ -8,11 +8,12 @@ const RANGE := "range"
 const MOVE_SPEED := "move_speed"
 const MAX_HP := "max_hp"
 
+## 战斗手感默认值（也可被 data/combat_defaults.json 的 player_base 覆盖）。
 static func default_base_stats() -> Dictionary:
 	return {
 		DAMAGE: 10.0,
-		FIRE_RATE: 1.0,
-		RANGE: 100.0,
-		MOVE_SPEED: 200.0,
+		FIRE_RATE: 2.0, ## 每秒射击次数
+		RANGE: 420.0,
+		MOVE_SPEED: 220.0,
 		MAX_HP: 100.0,
 	}
