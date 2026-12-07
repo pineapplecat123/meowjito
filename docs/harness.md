@@ -18,7 +18,7 @@
 | 短期目标平台 | Web 导出 + GitHub Pages 试玩 | 后期再扩移动/桌面 |
 | 仓库推送 | fine-grained PAT 推 GitHub | 不要把 token 写进仓库或聊天 |
 
-**分辨率（待老大确认）**：骨架暂用横屏 **1280×720**（窗口预览 960×540，`canvas_items` + `keep`）。横竖屏与基准分辨率尚未拍板，确认后改 `project.godot` 与本文。
+**分辨率**：已确认手机竖屏 **720×1280**（窗口预览 540×960，`canvas_items` + `keep`，`window/handheld/orientation=1`）。
 
 **数据表权威源**：仓库内 `data/` 下的 JSON（含 `data/items/*.json`）为唯一数据源。不要同时维护第二份表。
 
