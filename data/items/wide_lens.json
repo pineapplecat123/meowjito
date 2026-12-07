@@ -1,0 +1,14 @@
+{
+  "id": "wide_lens",
+  "name": "广域透镜",
+  "description": "射程 ×1.5。",
+  "tags": ["gadget", "range"],
+  "effects": [
+    {
+      "kind": "modify_stat",
+      "stage": "multiply",
+      "stat": "range",
+      "value": 1.5
+    }
+  ]
+}

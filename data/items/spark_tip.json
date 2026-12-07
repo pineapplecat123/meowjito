@@ -1,0 +1,14 @@
+{
+  "id": "spark_tip",
+  "name": "火花弹头",
+  "description": "命中时额外造成 3 点伤害。",
+  "tags": ["weapon", "on_hit"],
+  "effects": [
+    {
+      "kind": "hook",
+      "hook": "on_hit",
+      "action": "add_bonus_damage",
+      "value": 3
+    }
+  ]
+}

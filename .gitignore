@@ -1,0 +1,17 @@
+# Godot 4
+.godot/
+/android/
+*.translation
+.import/
+export_credentials.cfg
+
+# Export output
+build/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.tmp
+
+# Local Noto SC VF source for rebuild_ui_font.sh (large)
+tools/font_sources/

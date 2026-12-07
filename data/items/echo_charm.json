@@ -1,0 +1,17 @@
+{
+  "id": "echo_charm",
+  "name": "回响护符",
+  "description": "命中时追加等同于当前伤害 20% 的额外伤害（读属性，不点名其他道具）。",
+  "tags": ["charm", "on_hit"],
+  "effects": [
+    {
+      "kind": "hook",
+      "hook": "on_hit",
+      "action": "scale_bonus_by_stat",
+      "params": {
+        "stat": "damage",
+        "factor": 0.2
+      }
+    }
+  ]
+}

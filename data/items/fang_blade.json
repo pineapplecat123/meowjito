@@ -1,0 +1,14 @@
+{
+  "id": "fang_blade",
+  "name": "利齿刃",
+  "description": "基础伤害 +5。",
+  "tags": ["weapon", "melee"],
+  "effects": [
+    {
+      "kind": "modify_stat",
+      "stage": "add",
+      "stat": "damage",
+      "value": 5
+    }
+  ]
+}

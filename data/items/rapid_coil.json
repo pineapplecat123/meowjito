@@ -1,0 +1,14 @@
+{
+  "id": "rapid_coil",
+  "name": "迅捷线圈",
+  "description": "射速 ×1.25。",
+  "tags": ["gadget", "speed"],
+  "effects": [
+    {
+      "kind": "modify_stat",
+      "stage": "multiply",
+      "stat": "fire_rate",
+      "value": 1.25
+    }
+  ]
+}
