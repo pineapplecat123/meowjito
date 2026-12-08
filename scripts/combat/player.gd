@@ -373,7 +373,8 @@ func _fire_one_shot() -> void:
 	var dirs := ShakerPattern.directions(pattern, aim, spread)
 	var state := _shot_state if _shot_state else ShotState.new()
 	var hp_ratio := (hp / max_hp) if max_hp > 0.0 else 1.0
-	var base_dmg := 1.0 * dmg_mul * state.damage_multiplier(hp_ratio)
+	var shot_base := balance.get_float("bullet", "base_damage", 1.0) if balance else 1.0
+	var base_dmg := shot_base * dmg_mul * state.damage_multiplier(hp_ratio)
 	if inventory:
 		base_dmg *= maxf(0.25, inventory.get_stat(StatIds.DAMAGE) / 10.0)
 	var speed := (balance.get_float("bullet", "speed", 560.0) if balance else 560.0) * state.speed_multiplier()
