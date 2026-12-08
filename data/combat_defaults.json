@@ -4,7 +4,7 @@
     "fire_rate": 2.0,
     "range": 420,
     "move_speed": 220,
-    "max_hp": 100
+    "max_hp": 80
   },
   "player": {
     "radius": 30,
@@ -17,10 +17,10 @@
   },
   "enemy": {
     "max_hp": 12,
-    "move_speed": 90,
+    "move_speed": 115,
     "radius": 18,
-    "contact_damage": 8,
-    "contact_cooldown": 0.5,
+    "contact_damage": 16,
+    "contact_cooldown": 0.35,
     "color": [
       0.35,
       0.75,
@@ -41,16 +41,34 @@
     "muzzle_spread": 0.22
   },
   "starting_ammo": [
-    { "id": "lemon", "count": 2 },
-    { "id": "blueberry", "count": 2 },
-    { "id": "ice", "count": 2 },
-    { "id": "soda", "count": 2 },
-    { "id": "chili", "count": 1 },
-    { "id": "mint", "count": 1 }
+    {
+      "id": "lemon",
+      "count": 2
+    },
+    {
+      "id": "blueberry",
+      "count": 2
+    },
+    {
+      "id": "ice",
+      "count": 2
+    },
+    {
+      "id": "soda",
+      "count": 2
+    },
+    {
+      "id": "chili",
+      "count": 1
+    },
+    {
+      "id": "mint",
+      "count": 1
+    }
   ],
   "spawner": {
-    "interval": 0.55,
-    "max_alive": 36,
+    "interval": 0.45,
+    "max_alive": 40,
     "spawn_padding": 80,
     "min_distance_from_player": 420
   },
