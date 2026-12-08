@@ -6,8 +6,12 @@ class_name CatVisual
 ## 部件：res://assets/characters/parts/
 ## v0.0.5：头 ×1.3、调酒器 ×1.4、头下移贴住身体（头画在身体后面，露出领结）；
 ##         待机/跑步改为关键帧曲线驱动（相位 0–1，逐段 smoothstep 缓动）。
+## v0.0.6：去掉眨眼（始终正脸 head）；头/光环/四肢/调酒器/尾巴加「连带」二次运动：
+##         身体先动，附件用弹簧延迟跟随（follow-through / overlapping action），
+##         光环再跟随头（链式滞后）；起步/停步/转身时附件因惯性往后拖。
+## 武器段（SHOW_AMMO / SHAKE / FIRE）：关键帧姿态，与待机/跑步二次运动共用 _place_sec。
 
-enum Anim { IDLE, WALK, SHOW_AMMO, SHAKE }
+enum Anim { IDLE, WALK, SHOW_AMMO, SHAKE, FIRE }
 
 const PART_DIR := "res://assets/characters/parts/"
 ## 把 sheet 大图缩到游戏内尺寸；脚底约在 y=38。
@@ -18,8 +22,6 @@ const FOOT_Y := 38.0
 const HEAD_MUL := 1.30
 const HALO_MUL := 1.30
 const SHAKER_MUL := 1.40
-## head_blink 原图比 head 小，且是另一张侧一点的眨眼头；按内容高度比例放大并对齐下巴。
-const BLINK_TEX_MUL := 1.29
 
 const ORANGE := Color(1.0, 0.55, 0.12)
 
@@ -36,6 +38,11 @@ var squash: float = 0.18
 var show_progress: float = 0.0
 var show_ammo_visual: String = ""
 var shake_active: bool = false
+## 射击倾倒相位 0→1（由 Player 驱动）；摇杯内部循环相位。
+var fire_progress: float = 0.0
+var _shake_phase: float = 0.0
+## 摇杯循环频率（每秒几下完整左右晃）。
+var shake_hz: float = 9.0
 
 ## 关键帧节奏：待机一次呼吸的秒数；跑步每秒跳几下（每跳左右腿交替一次）。
 var idle_cycle_s: float = 2.4
@@ -50,8 +57,6 @@ var _time: float = 0.0
 var _idle_phase: float = 0.0
 var _run_phase: float = 0.0
 var _run_blend: float = 0.0  # 0 待机 → 1 跑步，切换时平滑过渡
-var _blink_t: float = 0.0
-var _blinking: bool = false
 
 var _rig: Node2D
 var _spr: Dictionary = {}  # name -> Sprite2D
@@ -59,9 +64,70 @@ var _base_pos: Dictionary = {}  # name -> Vector2
 var _base_rot: Dictionary = {}  # name -> float
 var _base_scale: Dictionary = {}  # name -> float (uniform)
 var _tex_head: Texture2D
-var _tex_head_blink: Texture2D
 var _tex_shaker: Texture2D
 var _tex_shaker_open: Texture2D
+
+## ---- v0.0.6 连带二次运动（follow-through / overlapping action）----
+## 每个附件是一根「系在驱动源上的弹簧」：驱动源（身体的上下起伏、左右晃、水平位移）
+## 加速时，弹簧因为惯性落后，再被拉回来、轻微过冲 → 拖曳、延迟跟随。
+## 阻尼作用在「相对驱动源的速度」上，所以匀速移动时不会一直拖在后面，只有加减速/起落才拖。
+## 链条：身体 → 头 → 光环；身体 → 调酒器（持杯的右臂跟着杯子）；身体 → 左臂 / 腿 / 尾巴。
+class FollowSpring:
+	var x: float = 0.0
+	var v: float = 0.0
+	var prev_target: float = 0.0
+	var primed: bool = false
+
+	func reset(target: float) -> void:
+		x = target
+		v = 0.0
+		prev_target = target
+		primed = true
+
+	## 返回相对驱动源的偏移（follower - target）。
+	func step(target: float, dt: float, wn: float, zeta: float) -> float:
+		if not primed or dt <= 0.0:
+			reset(target)
+			return 0.0
+		var target_vel := (target - prev_target) / dt
+		prev_target = target
+		var steps := maxi(1, ceili(dt / 0.008))
+		var h := dt / float(steps)
+		for _i in steps:
+			var a := wn * wn * (target - x) - 2.0 * zeta * wn * (v - target_vel)
+			v += a * h
+			x += v * h
+		return x - target
+
+
+## 二次运动总开关与幅度。
+var secondary_enabled: bool = true
+## 竖直：身体上下起伏 → 附件上下拖曳（弹簧角频率 / 阻尼比）。
+const SEC_Y_WN := 11.0
+const SEC_Y_ZETA := 0.5
+## 旋转：身体左右晃/前倾 → 附件倾斜滞后。
+const SEC_ROT_WN := 9.0
+const SEC_ROT_ZETA := 0.55
+## 水平：起步/停步/转身 → 附件往后拖。
+const SEC_X_WN := 13.0
+const SEC_X_ZETA := 0.5
+## 光环第二级（跟随头）的弹簧。
+const SEC_HALO_WN := 10.0
+const SEC_HALO_ZETA := 0.45
+## 待机慢动作的相位滞后（周期比例）：附件 = 身体曲线在这么多相位之前的值。
+const IDLE_LAG_PHASE := 0.13
+
+var _spr_y_head := FollowSpring.new()
+var _spr_y_halo := FollowSpring.new()  # 链式：目标是头的跟随值
+var _spr_y_cup := FollowSpring.new()
+var _spr_y_limb := FollowSpring.new()
+var _spr_rot_head := FollowSpring.new()
+var _spr_rot_halo := FollowSpring.new()  # 链式：目标是头的跟随值
+var _spr_rot_cup := FollowSpring.new()
+var _spr_rot_tail := FollowSpring.new()
+var _spr_x := FollowSpring.new()  # 世界坐标水平位移
+var _sec_delta: float = 1.0 / 60.0
+
 
 ## 部件本地锚点（相对身体中心；y 向下）。
 const _BODY_POS := Vector2(0, -22)
@@ -93,10 +159,29 @@ const RUN_LEG_SWING := [[0.0, 1.0], [0.30, 0.2], [0.46, -0.8], [0.70, -1.0], [0.
 ## 摆动腿抬起高度 0–1（空中收腿）。
 const RUN_LEG_LIFT := [[0.0, 0.0], [0.25, 0.3], [0.46, 1.0], [0.70, 0.8], [0.90, 0.1], [1.0, 0.0]]
 
+## ---- 武器关键帧（相位 0–1；SHOW 用 show_progress，SHAKE 用 _shake_phase，FIRE 用 fire_progress）----
+## 装弹展示：略后仰举起接弹 → 杯口迎弹药 → 接住后微顿。
+const SHOW_LEAN := [[0.0, 0.0], [0.28, -0.7], [0.55, -0.35], [0.82, 0.25], [1.0, 0.0]]
+const SHOW_CUP_Y := [[0.0, 0.0], [0.30, -1.0], [0.55, -0.75], [0.85, -0.15], [1.0, 0.1]]
+const SHOW_CUP_X := [[0.0, 0.0], [0.35, 0.35], [0.70, 0.15], [1.0, 0.0]]
+const SHOW_CUP_ROT := [[0.0, 0.0], [0.25, -0.55], [0.55, -1.0], [0.85, -0.35], [1.0, -0.15]]
+const SHOW_ARM_L := [[0.0, 0.0], [0.25, 1.0], [0.55, 0.85], [0.85, 0.2], [1.0, 0.0]]
+## 摇杯：左右猛晃 + 上下颠；闭合杯盖。
+const SHAKE_CUP_X := [[0.0, 0.0], [0.22, 1.0], [0.48, -0.15], [0.72, -1.0], [1.0, 0.0]]
+const SHAKE_CUP_Y := [[0.0, 0.15], [0.18, -1.0], [0.42, 0.35], [0.68, -0.85], [0.88, 0.25], [1.0, 0.15]]
+const SHAKE_CUP_ROT := [[0.0, 0.0], [0.22, 1.0], [0.48, 0.1], [0.72, -1.0], [1.0, 0.0]]
+const SHAKE_LEAN := [[0.0, 0.0], [0.25, 0.55], [0.5, 0.0], [0.75, -0.55], [1.0, 0.0]]
+## 射击：前倾 + 杯口朝前倾倒/喷射，再回正。
+const FIRE_LEAN := [[0.0, 0.15], [0.35, 1.0], [0.70, 0.75], [1.0, 0.2]]
+const FIRE_CUP_X := [[0.0, 0.0], [0.30, 0.7], [0.65, 1.0], [1.0, 0.35]]
+const FIRE_CUP_Y := [[0.0, 0.0], [0.30, -0.35], [0.60, 0.55], [1.0, 0.15]]
+const FIRE_CUP_ROT := [[0.0, -0.1], [0.28, 0.55], [0.55, 1.0], [0.82, 0.7], [1.0, 0.2]]
+const FIRE_SQUASH := [[0.0, 1.0], [0.30, 0.92], [0.55, 1.08], [0.85, 0.98], [1.0, 1.0]]
+
 
 func set_locomotion(moving: bool) -> void:
-	## 装弹/摇杯时保留武器动画优先，但仍可叠轻微移动。
-	if anim == Anim.SHOW_AMMO or anim == Anim.SHAKE:
+	## 装弹/摇杯/射击时保留武器动画优先，但仍可叠轻微移动。
+	if anim == Anim.SHOW_AMMO or anim == Anim.SHAKE or anim == Anim.FIRE:
 		return
 	anim = Anim.WALK if moving else Anim.IDLE
 
@@ -105,7 +190,9 @@ func begin_show_ammo(ammo_visual: String) -> void:
 	anim = Anim.SHOW_AMMO
 	show_ammo_visual = ammo_visual
 	show_progress = 0.0
+	fire_progress = 0.0
 	shake_active = false
+	_shake_phase = 0.0
 	_apply_shaker_tex(true)
 
 
@@ -114,6 +201,18 @@ func begin_shake() -> void:
 	shake_active = true
 	show_ammo_visual = ""
 	show_progress = 0.0
+	fire_progress = 0.0
+	_shake_phase = 0.0
+	_apply_shaker_tex(false)
+
+
+func begin_fire() -> void:
+	## 倾倒/喷射短姿态；杯子闭合。
+	anim = Anim.FIRE
+	shake_active = false
+	show_ammo_visual = ""
+	show_progress = 0.0
+	fire_progress = 0.0
 	_apply_shaker_tex(false)
 
 
@@ -121,13 +220,14 @@ func end_weapon_anim(moving: bool) -> void:
 	shake_active = false
 	show_ammo_visual = ""
 	show_progress = 0.0
+	fire_progress = 0.0
+	_shake_phase = 0.0
 	anim = Anim.WALK if moving else Anim.IDLE
 	_apply_shaker_tex(false)
 
 
 func _ready() -> void:
 	_tex_head = _load_tex("head.png")
-	_tex_head_blink = _load_tex("head_blink.png")
 	_tex_shaker = _load_tex("shaker.png")
 	_tex_shaker_open = _load_tex("shaker_open.png")
 
@@ -143,7 +243,6 @@ func _ready() -> void:
 	_set_base_rot("arm_l", 0.35)
 	_set_base_rot("arm_r", -0.15)
 
-	_blink_t = 2.2
 	set_process(true)
 
 
@@ -235,48 +334,13 @@ func _process(delta: float) -> void:
 	_time += delta
 	_idle_phase = fposmod(_idle_phase + delta / idle_cycle_s, 1.0)
 	_run_phase += delta * run_hop_hz
+	if anim == Anim.SHAKE or shake_active:
+		_shake_phase = fposmod(_shake_phase + delta * shake_hz, 1.0)
 	var want_run := 1.0 if anim == Anim.WALK else 0.0
 	_run_blend = move_toward(_run_blend, want_run, delta / 0.12)
-	_update_blink(delta)
+	_sec_delta = delta
 	_update_pose()
 	queue_redraw()
-
-
-func _update_blink(delta: float) -> void:
-	if not _spr.has("head") or _tex_head == null:
-		return
-	var head: Sprite2D = _spr["head"]
-	if anim != Anim.IDLE:
-		_blinking = false
-		_set_head_tex(false)
-		return
-	_blink_t -= delta
-	if _blinking:
-		if _blink_t <= 0.0:
-			_blinking = false
-			_set_head_tex(false)
-			_blink_t = 2.4 + randf() * 2.8
-	else:
-		if _blink_t <= 0.0:
-			_blinking = true
-			_set_head_tex(true)
-			_blink_t = 0.13
-
-
-func _set_head_tex(blink: bool) -> void:
-	var head: Sprite2D = _spr["head"]
-	var base_s: float = _base_scale["head"]
-	if blink and _tex_head_blink:
-		head.texture = _tex_head_blink
-		var s := base_s * BLINK_TEX_MUL
-		head.scale = Vector2(s, s)
-		# 对齐下巴：眨眼头放大后中心上移 (放大后高度 - 原高度)/2
-		var dh := (_tex_head_blink.get_height() * s - _tex_head.get_height() * base_s) * 0.5
-		head.set_meta("blink_dy", -dh)
-	else:
-		head.texture = _tex_head
-		head.scale = Vector2(base_s, base_s)
-		head.set_meta("blink_dy", 0.0)
 
 
 func _update_pose() -> void:
@@ -287,9 +351,6 @@ func _update_pose() -> void:
 	var idle_y := kf(IDLE_BODY_Y, ip) * idle_amp
 	var idle_stretch := kf(IDLE_STRETCH, ip)
 	var idle_sway := kf(IDLE_SWAY, ip)
-	# 头部比身体晚 0.07 相位（跟随/重叠动作）
-	var idle_head_y := kf(IDLE_BODY_Y, ip - 0.07) * idle_amp * 0.8
-	var idle_head_tilt := kf(IDLE_SWAY, ip - 0.1) * 0.05
 	var idle_hop := kf(IDLE_HOP, ip) * idle_hop_amp
 
 	# ---------- 跑步关键帧 ----------
@@ -302,10 +363,6 @@ func _update_pose() -> void:
 	var run_sx := 1.0 + (1.0 - run_sy) * 0.85
 	# 身体前倾 + 随跳轻微点头
 	var run_lean := 0.07 + sin(rp * TAU) * 0.025
-	# 头滞后 0.07 相位：落地时头还在往下压
-	var rp_lag := rp - 0.07
-	var run_head_rel := (kf(RUN_LIFT, rp) - kf(RUN_LIFT, rp_lag)) * run_bounce_amp * 0.55
-	var run_head_tilt := sin((rp - 0.1) * TAU) * 0.06
 
 	# ---------- 混合 ----------
 	var rig_y := lerpf(idle_y + idle_hop, run_y, w)
@@ -314,78 +371,153 @@ func _update_pose() -> void:
 	var sx := lerpf(1.0 + (1.0 - idle_sy) * 0.7, run_sx, w)
 	var rig_rot := lerpf(idle_sway * 0.045, run_lean, w)
 
+	# 武器姿态叠在 locomotion 之上（不改 idle/run 关键帧表本身）
+	var weapon_lean := 0.0
+	if anim == Anim.SHOW_AMMO:
+		weapon_lean = kf(SHOW_LEAN, show_progress) * 0.10
+		rig_y += kf(SHOW_CUP_Y, show_progress) * 1.2
+	elif anim == Anim.SHAKE or shake_active:
+		weapon_lean = kf(SHAKE_LEAN, _shake_phase) * 0.12
+		rig_y += kf(SHAKE_CUP_Y, _shake_phase) * 1.6
+	elif anim == Anim.FIRE:
+		var fp := clampf(fire_progress, 0.0, 1.0)
+		weapon_lean = kf(FIRE_LEAN, fp) * 0.18
+		var fsq := kf(FIRE_SQUASH, fp)
+		sy *= fsq
+		sx *= 2.0 - fsq
+		rig_y += kf(FIRE_CUP_Y, fp) * 2.0
+	rig_rot += weapon_lean
 
 	_rig.position = Vector2(0, FOOT_Y + rig_y)
 	_rig.scale = Vector2(sx, sy)
 	_rig.rotation = rig_rot
 
-	# 头：相对身体的二次运动
-	var blink_dy := 0.0
-	if _spr.has("head"):
-		blink_dy = float(_spr["head"].get_meta("blink_dy", 0.0))
-		var head_dy := lerpf(idle_head_y, run_head_rel, w)
-		var head_rot := lerpf(idle_head_tilt, run_head_tilt, w)
-		_place("head", Vector2(0, head_dy + blink_dy), head_rot)
+	# ---------- 连带二次运动：弹簧延迟跟随 ----------
+	var dt := clampf(_sec_delta, 0.0, 0.05)
+	var face := -1.0 if scale.x < 0.0 else 1.0
+	# 水平弹簧在世界坐标里跟随（转身镜像时不会跳变），再换算到角色本地（朝向）坐标
+	var e_x := _spr_x.step(global_position.x, dt, SEC_X_WN, SEC_X_ZETA) * face
+	var e_y_head := _spr_y_head.step(rig_y, dt, SEC_Y_WN, SEC_Y_ZETA)
+	var e_y_halo := _spr_y_halo.step(_spr_y_head.x, dt, SEC_HALO_WN, SEC_HALO_ZETA)
+	var e_y_cup := _spr_y_cup.step(rig_y, dt, SEC_Y_WN * 0.85, SEC_Y_ZETA * 0.9)
+	var e_y_limb := _spr_y_limb.step(rig_y, dt, SEC_Y_WN, SEC_Y_ZETA)
+	var e_r_head := _spr_rot_head.step(rig_rot, dt, SEC_ROT_WN, SEC_ROT_ZETA)
+	var e_r_halo := _spr_rot_halo.step(_spr_rot_head.x, dt, SEC_HALO_WN, SEC_HALO_ZETA)
+	var e_r_cup := _spr_rot_cup.step(rig_rot, dt, SEC_ROT_WN * 0.8, SEC_ROT_ZETA * 0.9)
+	var e_r_tail := _spr_rot_tail.step(rig_y, dt, SEC_ROT_WN, SEC_ROT_ZETA)
+	# 慢速待机呼吸/左右晃：弹簧对低频几乎不滞后，这里用「相位滞后差分」补上，
+	# 仍然是身体曲线的延迟版本（身体先动），只在待机权重下生效。
+	var idle_w := 1.0 - w
+	var lag_breath := (kf(IDLE_BODY_Y, ip - IDLE_LAG_PHASE) - kf(IDLE_BODY_Y, ip)) * idle_amp * idle_w
+	var lag_sway := (kf(IDLE_SWAY, ip - IDLE_LAG_PHASE) - kf(IDLE_SWAY, ip)) * idle_w
+	var lag_breath_2 := (kf(IDLE_BODY_Y, ip - IDLE_LAG_PHASE * 1.8) - kf(IDLE_BODY_Y, ip)) * idle_amp * idle_w
+	var lag_sway_2 := (kf(IDLE_SWAY, ip - IDLE_LAG_PHASE * 1.8) - kf(IDLE_SWAY, ip)) * idle_w
+	if not secondary_enabled:
+		lag_breath = 0.0
+		lag_sway = 0.0
+		lag_breath_2 = 0.0
+		lag_sway_2 = 0.0
+		e_x = 0.0
+		e_y_head = 0.0
+		e_y_halo = 0.0
+		e_y_cup = 0.0
+		e_y_limb = 0.0
+		e_r_head = 0.0
+		e_r_halo = 0.0
+		e_r_cup = 0.0
+		e_r_tail = 0.0
 
-	# 光环：比头再晚一点，空中漂浮
-	if _spr.has("halo"):
-		var idle_halo := sin((ip - 0.18) * TAU) * 1.6
-		var run_halo := (kf(RUN_LIFT, rp - 0.14) - kf(RUN_LIFT, rp)) * run_bounce_amp * 0.45
-		var halo_dy := lerpf(idle_halo, run_halo, w)
-		var halo_rot := lerpf(sin((ip - 0.2) * TAU) * 0.05, sin((rp - 0.15) * TAU) * 0.10, w)
-		_place("halo", Vector2(0, halo_dy), halo_rot)
+	# 头：绕脖子（下巴附近）滞后点头 + 上下拖曳
+	var head_dy := clampf(e_y_head * 0.5 + lag_breath * 1.2, -2.2, 3.2)
+	var head_dx := clampf(e_x * 0.28, -3.5, 3.5)
+	var head_rot := clampf(e_r_head * 2.2 + e_x * 0.012 + lag_sway * 0.10, -0.12, 0.12)
+	_place_sec("head", Vector2.ZERO, 0.0, Vector2(head_dx, head_dy), head_rot)
 
-	# 尾巴：待机慢摇，跑步随跳上下甩（滞后）
-	if _spr.has("tail"):
-		var idle_tail := kf(IDLE_SWAY, ip - 0.1) * 0.26
-		var run_tail := sin((rp - 0.18) * TAU) * 0.42
-		_place("tail", Vector2.ZERO, lerpf(idle_tail, run_tail, w))
+	# 光环：跟随「头」再滞后一级（链式），上下漂 + 倾斜
+	var halo_dy := clampf(e_y_halo * 0.32 + lag_breath_2 * 1.4, -2.0, 2.4)
+	var halo_dx := clampf(e_x * 0.42, -5.0, 5.0)
+	var halo_rot := clampf(e_r_halo * 3.0 + e_x * 0.016 + lag_sway_2 * 0.16, -0.18, 0.18)
+	_place_sec("halo", Vector2.ZERO, 0.0, Vector2(halo_dx, halo_dy), halo_rot)
 
-	# 腿：跑步左右交替前后摆 + 摆动腿抬起；待机不动
-	# 每跳换一条摆动腿：alt=+1 时右腿（前腿）向前迈并抬起，左腿留在后面蹬地
+	# 尾巴：原有慢摇/甩尾保留，叠加身体起伏带来的滞后甩动（绕尾根）
+	var idle_tail := kf(IDLE_SWAY, ip - 0.1) * 0.26
+	var run_tail := sin((rp - 0.18) * TAU) * 0.42
+	var tail_sec := clampf(e_r_tail * 0.035, -0.22, 0.22)
+	_place_sec("tail", Vector2.ZERO, lerpf(idle_tail, run_tail, w), Vector2.ZERO, tail_sec)
+
+	# 腿：跑步左右交替前后摆 + 摆动腿抬起；待机不动。叠加竖直拖曳（绕胯）
 	var swing := kf(RUN_LEG_SWING, rp)
 	var leg_lift := kf(RUN_LEG_LIFT, rp)
 	var swing_r := swing * alt
 	var swing_l := -swing * alt
+	var leg_drag := clampf(e_y_limb * 0.28, -2.6, 2.6)
+	var leg_drag_rot := clampf(e_x * 0.012, -0.12, 0.12)
 	if _spr.has("leg_r"):
 		var lift_r := leg_lift if alt > 0.0 else leg_lift * 0.25
-		_place("leg_r", Vector2(swing_r * 6.0, -lift_r * 7.0) * w, -swing_r * 0.35 * w)
+		_place_sec("leg_r", Vector2(swing_r * 6.0, -lift_r * 7.0) * w, -swing_r * 0.35 * w, Vector2(0, leg_drag), leg_drag_rot)
 	if _spr.has("leg_l"):
 		var lift_l := leg_lift if alt < 0.0 else leg_lift * 0.25
-		_place("leg_l", Vector2(swing_l * 6.0, -lift_l * 7.0) * w, -swing_l * 0.35 * w)
+		_place_sec("leg_l", Vector2(swing_l * 6.0, -lift_l * 7.0) * w, -swing_l * 0.35 * w, Vector2(0, leg_drag), leg_drag_rot)
 
 	# 身体
 	if _spr.has("body"):
 		_place("body", Vector2.ZERO, 0.0)
 
-	# 手臂 + 调酒器
+	# 手臂 + 调酒器（武器关键帧 → 再叠二次运动）
 	var shaker_pos: Vector2 = _base_pos.get("shaker", _BODY_POS + _SHAKER_OFF)
 	var shaker_rot := 0.0
 	var arm_swing := 0.0
+	var arm_l_extra := 0.0
+	var arm_l_lift := Vector2.ZERO
 	if anim == Anim.SHAKE or shake_active:
-		shaker_rot = sin(_time * 42.0) * 0.55
-		shaker_pos += Vector2(sin(_time * 42.0) * 2.0, cos(_time * 38.0) * 1.5)
+		var sp := _shake_phase
+		shaker_pos += Vector2(kf(SHAKE_CUP_X, sp) * 5.5, kf(SHAKE_CUP_Y, sp) * 3.2)
+		shaker_rot = kf(SHAKE_CUP_ROT, sp) * 0.72
+		arm_l_extra = 0.22 + absf(kf(SHAKE_CUP_ROT, sp)) * 0.18
 	elif anim == Anim.SHOW_AMMO:
-		# 略抬杯接弹
-		shaker_pos += Vector2(2.0, -4.0)
-		shaker_rot = -0.12
+		var tp := clampf(show_progress, 0.0, 1.0)
+		shaker_pos += Vector2(2.0 + kf(SHOW_CUP_X, tp) * 3.0, kf(SHOW_CUP_Y, tp) * 5.0)
+		shaker_rot = kf(SHOW_CUP_ROT, tp) * 0.28
+		var al := kf(SHOW_ARM_L, tp)
+		arm_l_extra = al * 0.55
+		arm_l_lift = Vector2(-al * 4.0, -al * 10.0)
+	elif anim == Anim.FIRE:
+		var fp2 := clampf(fire_progress, 0.0, 1.0)
+		shaker_pos += Vector2(kf(FIRE_CUP_X, fp2) * 8.0, kf(FIRE_CUP_Y, fp2) * 4.0)
+		shaker_rot = kf(FIRE_CUP_ROT, fp2) * 0.95  # 杯口朝前倾倒/喷射
+		arm_l_extra = 0.28
+		arm_l_lift = Vector2(-2.0, -3.0)
 	else:
-		# 待机：杯子随呼吸轻晃；跑步：杯子滞后弹跳 + 前后摆
-		var idle_cup := kf(IDLE_BODY_Y, ip - 0.15) * 0.8
-		var run_cup := (kf(RUN_LIFT, rp - 0.12) - kf(RUN_LIFT, rp)) * run_bounce_amp * 0.5
-		shaker_pos += Vector2(0, lerpf(idle_cup, run_cup, w))
-		shaker_rot = lerpf(kf(IDLE_SWAY, ip - 0.15) * 0.03, sin((rp - 0.12) * TAU) * 0.10, w)
 		arm_swing = sin((rp - 0.1) * TAU) * 0.18 * w
+
+	# 调酒器二次运动：跟随身体滞后上下拖、倾斜；水平惯性往后拖
+	var cup_sec := Vector2(clampf(e_x * 0.34, -4.5, 4.5), clampf(e_y_cup * 0.5 + lag_breath_2 * 1.3, -3.0, 3.8))
+	var cup_sec_rot := clampf(e_r_cup * 2.6 + e_x * 0.014 + lag_sway_2 * 0.12, -0.18, 0.18)
+	# 武器动作本身已经很大时，略收二次运动幅度，避免糊成一团
+	var cup_sec_mul := 0.35 if (anim == Anim.SHAKE or anim == Anim.FIRE or anim == Anim.SHOW_AMMO) else 1.0
+	shaker_pos += cup_sec * cup_sec_mul
+	shaker_rot += cup_sec_rot * cup_sec_mul
 
 	if _spr.has("shaker"):
 		_spr["shaker"].position = shaker_pos
 		_spr["shaker"].rotation = shaker_rot
 
+	# 左臂：绕肩滞后摆（水平拖曳 + 竖直拖曳）；装弹时抬起「展示」
+	var arm_l_sec_rot := clampf(e_x * 0.02 + e_y_limb * 0.012 + lag_sway * 0.14, -0.2, 0.2)
+	var arm_l_sec_pos := Vector2(clampf(e_x * 0.12, -2.0, 2.0), clampf(e_y_limb * 0.22, -2.2, 2.2))
 	if _spr.has("arm_l"):
-		_place("arm_l", Vector2(-arm_swing * 6.0, 0), 0.35 + arm_swing + (0.15 if anim == Anim.SHAKE else 0.0))
+		_place_sec(
+			"arm_l",
+			arm_l_lift + Vector2(-arm_swing * 6.0, 0),
+			0.35 + arm_swing + arm_l_extra,
+			arm_l_sec_pos,
+			arm_l_sec_rot
+		)
+	# 右臂握杯：跟着调酒器一起滞后，保持握持关系
 	if _spr.has("arm_r"):
 		var reach := shaker_pos - (_BODY_POS + _ARM_R_OFF)
-		_spr["arm_r"].position = _BODY_POS + _ARM_R_OFF + reach * 0.15
+		# reach 含杯子二次位移；扣掉后再按 0.85 跟随杯子的二次位移，保持握持
+		_spr["arm_r"].position = _BODY_POS + _ARM_R_OFF + reach * 0.15 - cup_sec * 0.15 * cup_sec_mul + cup_sec * 0.85 * cup_sec_mul
 		_spr["arm_r"].rotation = -0.15 + shaker_rot * 0.4 - arm_swing * 0.5
 
 
@@ -397,24 +529,65 @@ func _place(key: String, delta_pos: Vector2, delta_rot: float) -> void:
 	spr.rotation = float(_base_rot[key]) + delta_rot
 
 
+## 旋转枢轴（贴图像素，相对贴图中心；y 向下）。关节处：头=脖子/下巴，光环=下沿，手臂=肩，腿=胯，尾=尾根。
+const PIVOT_TEX := {
+	"head": Vector2(0, 140),
+	"halo": Vector2(0, 30),
+	"arm_l": Vector2(50, -82),
+	"arm_r": Vector2(-48, -82),
+	"leg_l": Vector2(0, -74),
+	"leg_r": Vector2(-8, -72),
+	"tail": Vector2(80, 30),
+}
+
+
+## 先按原来的方式摆好姿态（绕贴图中心转 authored_rot），再叠加二次运动：
+## sec_rot 绕部件关节枢轴旋转，sec_pos 平移枢轴。sec 为 0 时与旧版完全一致。
+func _place_sec(key: String, authored_pos: Vector2, authored_rot: float, sec_pos: Vector2, sec_rot: float) -> void:
+	if not _spr.has(key):
+		return
+	var spr: Sprite2D = _spr[key]
+	var base_rot := float(_base_rot[key])
+	var c0: Vector2 = (_base_pos[key] as Vector2) + authored_pos
+	var r0 := base_rot + authored_rot
+	if not PIVOT_TEX.has(key):
+		spr.position = c0 + sec_pos
+		spr.rotation = r0 + sec_rot
+		return
+	var piv_local: Vector2 = (PIVOT_TEX[key] as Vector2) * float(_base_scale[key])
+	var pivot := c0 + piv_local.rotated(r0)
+	spr.position = pivot + sec_pos + (c0 - pivot).rotated(sec_rot)
+	spr.rotation = r0 + sec_rot
+
+
 func _draw() -> void:
 	if anim != Anim.SHOW_AMMO or show_ammo_visual.is_empty():
 		return
-	## 举起 → 移向调酒器（本地朝右坐标系）。坐标含 rig 的 FOOT_Y 偏移。
+	## 举起展示 → 弧线丢进开盖调酒器（本地朝右坐标系）。坐标含 rig 的 FOOT_Y 偏移。
 	var shaker_local := Vector2(0, FOOT_Y) + _BODY_POS + _SHAKER_OFF
-	var cup := shaker_local + Vector2(0, -232.0 * PART_SCALE * SHAKER_MUL * 0.5 + 2.0)
-	var hand := Vector2(-10.0, FOOT_Y + _BODY_POS.y - 30.0)
+	var cup := shaker_local + Vector2(2.0, -232.0 * PART_SCALE * SHAKER_MUL * 0.5 + 2.0)
+	var hand := Vector2(-14.0, FOOT_Y + _BODY_POS.y - 36.0)
 	var t := clampf(show_progress, 0.0, 1.0)
-	var lift := smoothstep(0.0, 0.35, t)
-	var toss := smoothstep(0.45, 1.0, t)
-	var pos := hand.lerp(cup, toss)
-	pos.y -= 18.0 * lift * (1.0 - toss)
+	var lift := smoothstep(0.0, 0.28, t)
+	var hold := smoothstep(0.28, 0.48, t)  # 顶点停一下给「展示」
+	var toss := smoothstep(0.52, 1.0, t)
+	var show_pos := hand + Vector2(-2.0, -22.0)
+	var pos := hand.lerp(show_pos, lift)
+	pos = pos.lerp(show_pos, hold * 0.35)
+	# 抛物线入杯：中段抬高
+	var arc := pos.lerp(cup, toss)
+	arc.y -= 22.0 * sin(toss * PI) * (1.0 - toss * 0.15)
+	pos = pos.lerp(arc, toss)
+	pos.y -= 6.0 * lift * (1.0 - toss)
+	var radius := lerpf(10.0, 7.0, toss)
 	var pts := PackedVector2Array([pos])
-	var start := -PI * 0.55
-	var end := PI * 0.55
+	var a0 := -PI * 0.55
+	var a1 := PI * 0.55
 	for i in 11:
-		var a := lerpf(start, end, float(i) / 10.0)
-		pts.append(pos + Vector2(cos(a), sin(a)) * 9.0)
-	draw_colored_polygon(pts, ORANGE)
+		var a := lerpf(a0, a1, float(i) / 10.0)
+		pts.append(pos + Vector2(cos(a), sin(a)) * radius)
+	var col := ORANGE
+	col.a = lerpf(1.0, 0.55, toss * toss)
+	draw_colored_polygon(pts, col)
 	for i in pts.size():
-		draw_line(pts[i], pts[(i + 1) % pts.size()], Color(0.08, 0.07, 0.06), 2.0, true)
+		draw_line(pts[i], pts[(i + 1) % pts.size()], Color(0.08, 0.07, 0.06, col.a), 2.0, true)

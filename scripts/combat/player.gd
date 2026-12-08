@@ -29,6 +29,8 @@ var _cycle: ReloadCycle = ReloadCycle.new()
 var _current_load: Array[String] = []
 var _facing: float = 1.0
 var _last_show_index: int = -1
+var _fire_timer: float = 0.0
+var _fire_hold_s: float = 0.25
 
 
 func setup(
@@ -116,6 +118,8 @@ func _physics_process(delta: float) -> void:
 		_visual.scale.x = absf(_visual.scale.y) * _facing
 		if _phase == Phase.IDLE:
 			_visual.set_locomotion(moving)
+		elif _phase == Phase.FIRING:
+			pass
 		elif _phase == Phase.RELOADING and (
 			_cycle.phase == ReloadCycle.Phase.SHOWING or _cycle.phase == ReloadCycle.Phase.SHAKING
 		):
@@ -155,7 +159,7 @@ func _update_weapon(delta: float) -> void:
 		Phase.RELOADING:
 			_tick_reload(delta)
 		Phase.FIRING:
-			pass
+			_tick_fire(delta)
 
 
 func _start_load_cycle() -> void:
@@ -178,12 +182,31 @@ func _tick_reload(delta: float) -> void:
 	_cycle.tick(delta)
 	_sync_visual_to_cycle()
 	if _cycle.phase == ReloadCycle.Phase.FIRING:
-		_phase = Phase.FIRING
-		_fire_current_load()
-		if _visual:
-			_visual.end_weapon_anim(velocity.length_squared() > 4.0)
-		_phase = Phase.IDLE
-		_start_load_cycle()
+		_begin_fire_pose()
+
+
+func _begin_fire_pose() -> void:
+	_phase = Phase.FIRING
+	_fire_hold_s = balance.get_float("shaker", "fire_seconds", 0.25) if balance else 0.25
+	_fire_timer = _fire_hold_s
+	if _visual:
+		_visual.begin_fire()
+		_visual.fire_progress = 0.0
+	_fire_current_load()
+
+
+func _tick_fire(delta: float) -> void:
+	_fire_timer = maxf(0.0, _fire_timer - delta)
+	if _visual and _fire_hold_s > 0.0:
+		_visual.fire_progress = 1.0 - clampf(_fire_timer / _fire_hold_s, 0.0, 1.0)
+	elif _visual:
+		_visual.fire_progress = 1.0
+	if _fire_timer > 0.0:
+		return
+	if _visual:
+		_visual.end_weapon_anim(velocity.length_squared() > 4.0)
+	_phase = Phase.IDLE
+	_start_load_cycle()
 
 
 func _sync_visual_to_cycle() -> void:

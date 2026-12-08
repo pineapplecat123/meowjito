@@ -169,6 +169,8 @@ func _anim_name() -> String:
 			return "SHOW_AMMO"
 		CatVisual.Anim.SHAKE:
 			return "SHAKE"
+		CatVisual.Anim.FIRE:
+			return "FIRE"
 	return str(_visual.anim)
 
 
