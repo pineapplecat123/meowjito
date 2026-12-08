@@ -1,5 +1,9 @@
 # BOT_LOG
 
+## 2026-12-08
+
+- 接入老大 GPT 透明底部件拼图：连通域切到 `assets/characters/parts/`，`CatVisual` 改为 Sprite2D 拼装（保留 IDLE/WALK/SHOW_AMMO/SHAKE API）。头用 sheet1 中性正脸；其余主用 sheet1。未更新 Pages。分支 `feat/cat-b-anims`。
+
 ## 2026-12-07
 
 - 创建 meowjito 工程骨架（Godot 4.7.2 / GDScript / GL Compatibility / GUT 9.7.1）。
