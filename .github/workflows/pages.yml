@@ -1,8 +1,7 @@
 name: Deploy Web to GitHub Pages
 
-# Pages Source 仍是「Deploy from a branch / gh-pages」。
-# 本工作流：在 feat/cat-b-anims 推送后导出 Web，连同 props/ 一起推到 gh-pages。
-# （改 Settings→Pages 为 GitHub Actions 需要更高权限；当前 PAT 改不了 Source。）
+# Pages Source: Deploy from a branch / gh-pages.
+# On push to feat/cat-b-anims (or manual dispatch): export Web + props, push gh-pages.
 
 on:
   push:
@@ -68,14 +67,7 @@ jobs:
           godot --headless --path . --export-release "Web" build/web/index.html
           test -f build/web/index.html
           HASH="$(git rev-parse --short HEAD)"
-          VER="$(python3 - <<'PY'
-import re
-from pathlib import Path
-text = Path("scripts/game_version.gd").read_text(encoding="utf-8")
-m = re.search(r'const\s+STRING\s*:=\s*"([^"]+)"', text)
-print(m.group(1) if m else "unknown")
-PY
-)"
+          VER="$(sed -n 's/.*STRING := \"\([^\"]*\)\".*/\1/p' scripts/game_version.gd | head -n1)"
           {
             echo "build=${HASH}"
             echo "branch=${GITHUB_REF_NAME}"
