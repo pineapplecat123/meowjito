@@ -5,6 +5,8 @@
 
 权威数据：`data/design/item_catalog.json`（companion 表：`companion/props-table/`）
 
+以撒泪效对照：[`docs/design/isaac-tear-flag-map.md`](isaac-tear-flag-map.md)
+
 ## 本版相对 0.0.2 的变化
 
 - `cost` 中文副作用 → 可算 **`tradeoffs`**
