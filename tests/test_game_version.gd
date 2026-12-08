@@ -7,5 +7,5 @@ func test_version_string_semver() -> void:
 	assert_eq(parts.size(), 3)
 
 
-func test_version_is_004() -> void:
-	assert_eq(GameVersion.STRING.naturalnocasecmp_to("0.0.4"), 0)
+func test_version_is_005() -> void:
+	assert_eq(GameVersion.STRING.naturalnocasecmp_to("0.0.5"), 0)
