@@ -16,6 +16,10 @@ var _spawner: EnemySpawner
 var _hud_label: Label
 var _overlay: Label
 var _joystick: HudJoystick
+## 右下角「背包」按钮 + 只读背包面板
+var _bag_button: Button
+var _bag_panel: PanelContainer
+var _bag_list: VBoxContainer
 var _bg: ColorRect
 var _kills: int = 0
 var _running: bool = true
@@ -216,6 +220,180 @@ func _build_ui() -> void:
 		1280.0 * jy - _joystick.size.y * 0.5
 	)
 	_joystick.direction_changed.connect(_on_joystick_dir)
+	_build_backpack_ui(root)
+
+
+## ---- 背包面板（只读：名 / 数量 / flag 色点 / 效果 special·note）----
+
+func _build_backpack_ui(root: Control) -> void:
+	_bag_button = Button.new()
+	_bag_button.name = "BackpackButton"
+	_bag_button.text = "背包"
+	_bag_button.focus_mode = Control.FOCUS_NONE
+	_bag_button.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_bag_button.offset_left = -156
+	_bag_button.offset_top = -110
+	_bag_button.offset_right = -16
+	_bag_button.offset_bottom = -24
+	_bag_button.mouse_filter = Control.MOUSE_FILTER_STOP
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.16, 0.15, 0.2, 0.92)
+	sb.border_color = Color(1, 1, 1, 0.85)
+	sb.set_border_width_all(3)
+	sb.set_corner_radius_all(18)
+	var sb_hover := sb.duplicate() as StyleBoxFlat
+	sb_hover.bg_color = Color(0.26, 0.24, 0.32, 0.96)
+	_bag_button.add_theme_stylebox_override("normal", sb)
+	_bag_button.add_theme_stylebox_override("hover", sb_hover)
+	_bag_button.add_theme_stylebox_override("pressed", sb_hover)
+	_bag_button.add_theme_stylebox_override("focus", sb)
+	UiFont.apply_to_control(_bag_button, 30)
+	root.add_child(_bag_button)
+	_bag_button.pressed.connect(toggle_backpack_panel)
+
+	_bag_panel = PanelContainer.new()
+	_bag_panel.name = "BackpackPanel"
+	_bag_panel.visible = false
+	_bag_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	# 右列；整体抬到摇杆上方（摇杆顶约 y=1030），所以可以往左放宽，文字不被裁
+	_bag_panel.offset_left = -400
+	_bag_panel.offset_top = -880
+	_bag_panel.offset_right = -16
+	_bag_panel.offset_bottom = -262
+	_bag_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	var psb := StyleBoxFlat.new()
+	psb.bg_color = Color(0.08, 0.07, 0.11, 0.94)
+	psb.border_color = Color(1, 1, 1, 0.8)
+	psb.set_border_width_all(3)
+	psb.set_corner_radius_all(20)
+	psb.content_margin_left = 20
+	psb.content_margin_right = 20
+	psb.content_margin_top = 16
+	psb.content_margin_bottom = 16
+	_bag_panel.add_theme_stylebox_override("panel", psb)
+	root.add_child(_bag_panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 10)
+	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bag_panel.add_child(vbox)
+	var title := Label.new()
+	title.name = "Title"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UiFont.apply_to_control(title, 32)
+	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.add_child(title)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vbox.add_child(scroll)
+	_bag_list = VBoxContainer.new()
+	_bag_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_bag_list.add_theme_constant_override("separation", 8)
+	_bag_list.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	scroll.add_child(_bag_list)
+
+
+func toggle_backpack_panel() -> void:
+	if _bag_panel == null:
+		return
+	_bag_panel.visible = not _bag_panel.visible
+	if _bag_panel.visible:
+		refresh_backpack_panel()
+
+
+func backpack_panel_visible() -> bool:
+	return _bag_panel != null and _bag_panel.visible
+
+
+## 背包条目：背包抽牌堆 + 弃牌堆 + 本轮已抽出的装填，按 id 合并计数。
+func backpack_entries() -> Array:
+	if deck == null:
+		return []
+	var extra: Array = _player.current_load_ids() if _player else []
+	var out: Array = []
+	for row in deck.owned_counts(extra):
+		var id := str(row.get("id", ""))
+		var flag := design.ingredient_flag(id) if design else ""
+		var effect := ""
+		if design:
+			var d := design.get_ingredient(id)
+			effect = str(d.get("special", ""))
+			if effect.is_empty():
+				effect = str(d.get("note", ""))
+		out.append({
+			"id": id,
+			"name": design.ingredient_name(id) if design else id,
+			"count": int(row.get("count", 0)),
+			"flag": flag,
+			"flag_color": design.flag_color(flag) if design and not flag.is_empty() else Color.WHITE,
+			"effect": effect,
+		})
+	return out
+
+
+func refresh_backpack_panel() -> void:
+	if _bag_list == null:
+		return
+	for c in _bag_list.get_children():
+		_bag_list.remove_child(c)
+		c.queue_free()
+	var entries := backpack_entries()
+	var total := 0
+	for e in entries:
+		total += int(e.get("count", 0))
+	var title := _bag_panel.find_child("Title", true, false) as Label
+	if title:
+		title.text = "背包 %d/%d（只读）" % [total, deck.backpack_max if deck else 12]
+	if entries.is_empty():
+		var empty := Label.new()
+		empty.text = "背包是空的"
+		empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		UiFont.apply_to_control(empty, 26)
+		_bag_list.add_child(empty)
+		return
+	for e in entries:
+		_bag_list.add_child(_make_backpack_row(e))
+
+
+func _make_backpack_row(e: Dictionary) -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var dot := _FlagDot.new()
+	dot.dot_color = e.get("flag_color", Color.WHITE)
+	dot.custom_minimum_size = Vector2(26, 40)
+	dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(dot)
+	var col := VBoxContainer.new()
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_theme_constant_override("separation", 0)
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(col)
+	var name_l := Label.new()
+	name_l.text = "%s ×%d" % [str(e.get("name", "")), int(e.get("count", 0))]
+	UiFont.apply_to_control(name_l, 28)
+	name_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(name_l)
+	var eff := str(e.get("effect", ""))
+	if not eff.is_empty():
+		var eff_l := Label.new()
+		eff_l.text = eff
+		eff_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		eff_l.modulate = Color(1.0, 0.9, 0.7, 1.0)
+		UiFont.apply_to_control(eff_l, 22)
+		eff_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		col.add_child(eff_l)
+	return row
+
+
+class _FlagDot extends Control:
+	var dot_color: Color = Color.WHITE
+
+	func _draw() -> void:
+		var c := size * 0.5
+		draw_circle(c, 10.0, dot_color)
+		draw_arc(c, 10.0, 0.0, TAU, 20, Color(0.05, 0.04, 0.04, 0.9), 2.0, true)
 
 
 func _on_joystick_dir(dir: Vector2) -> void:
@@ -389,6 +567,8 @@ func _restart() -> void:
 
 
 func _refresh_hud() -> void:
+	if _bag_panel != null and _bag_panel.visible:
+		refresh_backpack_panel()
 	if _hud_label == null or _player == null:
 		return
 	var stats := inventory.get_stats() if inventory else {}

@@ -161,6 +161,7 @@ func flag_count() -> int:
 ## 战斗侧已实装的 flag（原 10 个 + 拆出的 homing）。其余创意 flag 留在表里，代码侧不进掉落池。
 const LIVE_FLAGS := [
 	"pierce", "split", "aoe", "burn", "slow", "haste", "homing", "sticky", "curve", "harvest", "rage",
+	"charm",
 ]
 
 

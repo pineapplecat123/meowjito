@@ -106,3 +106,22 @@ func _shuffle_backpack() -> void:
 		var tmp := _backpack[i]
 		_backpack[i] = _backpack[j]
 		_backpack[j] = tmp
+
+
+## 按素材 id 统计张数：背包抽牌堆 + 弃牌堆 + 额外传入（如本轮已抽出的装填）。
+## 返回 [{id, count}]，按 id 排序。只读。
+func owned_counts(extra: Array = []) -> Array:
+	var counts: Dictionary = {}
+	var order: Array[String] = []
+	for src in [_backpack, _discard, extra]:
+		for id in src:
+			var k := str(id)
+			if not counts.has(k):
+				counts[k] = 0
+				order.append(k)
+			counts[k] = int(counts[k]) + 1
+	order.sort()
+	var out: Array = []
+	for k in order:
+		out.append({"id": k, "count": int(counts[k])})
+	return out

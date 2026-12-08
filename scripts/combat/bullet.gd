@@ -34,6 +34,7 @@ var curve_rate: float = 0.0
 var is_split_child: bool = false
 var split_dmg_ratio: float = 0.45
 var harvest_chance: float = 0.0
+var charm_duration: float = 0.0
 
 var _age: float = 0.0
 var _spent: bool = false
@@ -77,6 +78,7 @@ func apply_shot_flags(state: ShotState) -> void:
 	homing = state.homing_strength()
 	curve_rate = state.curve_strength()
 	harvest_chance = state.harvest_bonus_chance()
+	charm_duration = state.charm_duration()
 
 
 func _ready() -> void:
@@ -186,6 +188,8 @@ func _apply_status(node: Node) -> void:
 		node.apply_burn(burn_dps, burn_duration)
 	if node.has_method("apply_slow") and slow_duration > 0.0 and slow_factor < 0.999:
 		node.apply_slow(slow_factor, slow_duration)
+	if node.has_method("apply_charm") and charm_duration > 0.0:
+		node.apply_charm(charm_duration)
 
 
 func _spawn_splits(parent_dmg: float) -> void:

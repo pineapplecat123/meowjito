@@ -2,6 +2,8 @@ extends CharacterBody2D
 class_name Enemy
 
 ## 基础近战怪：持续朝玩家靠近，接触造成伤害；可挂灼烧/减速。
+## charm 魅惑（策反）：被魅惑期间视为玩家盟友——不追玩家、不伤玩家，改追最近的未魅惑敌人并接触伤害它。
+## 取舍（v0）：魅惑中的敌人仍会被玩家子弹命中并受伤（以撒魅惑敌人同样可被玩家打死；时长只有 0.5–1.4s）。
 
 signal died(enemy: Enemy)
 
@@ -24,6 +26,19 @@ var _slow_factor: float = 1.0
 var _slow_timer: float = 0.0
 var _burn_dps: float = 0.0
 var _burn_timer: float = 0.0
+var _charm_timer: float = 0.0
+var _charm_mark: Node2D
+## 血条（受伤后才显示；满血或 2.5s 无伤隐藏；死亡立刻清）
+var _hp_bar: _HpBar
+var _hp_bar_timer: float = 0.0
+var _popup_seq: int = 0
+
+const CHARM_TINT := Color(0.957, 0.561, 0.694, 1.0) ## #F48FB1 魅粉
+const HP_BAR_GAP := 10.0 ## 血条底边离怪顶（半径上）的距离，8–12
+const HP_BAR_HEIGHT := 4.5
+const HP_BAR_HIDE_AFTER := 2.5
+const DMG_POPUP_RISE := 40.0
+const DMG_POPUP_TIME := 0.7
 
 
 func setup(bal: CombatBalance, player: Node2D, pos: Vector2, p_tier: String = "normal") -> void:
@@ -58,7 +73,23 @@ func apply_burn(dps: float, duration: float) -> void:
 	_burn_timer = maxf(_burn_timer, duration)
 
 
+func apply_charm(duration: float) -> void:
+	if duration <= 0.0 or not _alive:
+		return
+	_charm_timer = maxf(_charm_timer, duration)
+	_refresh_charm_visual()
+
+
+func is_charmed() -> bool:
+	return _alive and _charm_timer > 0.0
+
+
+func charm_time_left() -> float:
+	return _charm_timer
+
+
 func _ready() -> void:
+	add_to_group("enemies")
 	collision_layer = 2
 	collision_mask = 0
 	var shape := CircleShape2D.new()
@@ -90,38 +121,143 @@ func _physics_process(delta: float) -> void:
 		return
 	_contact_timer = maxf(0.0, _contact_timer - delta)
 	_tick_status(delta)
+	var spd := _base_speed * _slow_factor
+	if is_charmed():
+		_tick_charmed(spd)
+		return
 	if _player == null or not is_instance_valid(_player):
 		return
 	if _player.has_method("is_alive") and not _player.is_alive():
 		velocity = Vector2.ZERO
 		return
 	var dir := Targeting.direction_toward(global_position, _player.global_position)
-	var spd := _base_speed * _slow_factor
 	velocity = dir * spd
 	move_and_slide()
 	_try_contact_damage()
 
 
+## 魅惑中：追最近的未魅惑敌人；贴上就按接触伤害打它。没有可打的敌人就原地等。不碰玩家。
+func _tick_charmed(spd: float) -> void:
+	var target := _nearest_hostile_enemy()
+	if target == null:
+		velocity = Vector2.ZERO
+		return
+	var dir := Targeting.direction_toward(global_position, target.global_position)
+	velocity = dir * spd
+	move_and_slide()
+	if _contact_timer > 0.0:
+		return
+	var reach := radius + target.radius + 2.0
+	if global_position.distance_to(target.global_position) <= reach and target.is_alive():
+		target.receive_hit(contact_damage)
+		_contact_timer = contact_cooldown
+
+
+func _nearest_hostile_enemy() -> Enemy:
+	if not is_inside_tree():
+		return null
+	var best: Enemy = null
+	var best_d2 := INF
+	for n in get_tree().get_nodes_in_group("enemies"):
+		if n == self or not (n is Enemy):
+			continue
+		var e := n as Enemy
+		if not e.is_alive() or e.is_charmed():
+			continue
+		var d2 := global_position.distance_squared_to(e.global_position)
+		if d2 < best_d2:
+			best_d2 = d2
+			best = e
+	return best
+
+
+func _tick_hp_bar(delta: float) -> void:
+	if _hp_bar == null or not is_instance_valid(_hp_bar) or not _hp_bar.visible:
+		return
+	_hp_bar_timer -= delta
+	if _hp_bar_timer <= 0.0 or hp >= max_hp - 0.001:
+		_hp_bar.visible = false
+
+
+func _show_hp_bar() -> void:
+	if not _alive:
+		return
+	if _hp_bar == null or not is_instance_valid(_hp_bar):
+		_hp_bar = _HpBar.new()
+		_hp_bar.enemy = self
+		_hp_bar.z_index = 5
+		add_child(_hp_bar)
+	_hp_bar.visible = hp < max_hp - 0.001
+	_hp_bar_timer = HP_BAR_HIDE_AFTER
+	_hp_bar.queue_redraw()
+
+
+static func format_damage(amount: float) -> String:
+	## 整数直接显示整数；否则一位小数
+	if absf(amount - roundf(amount)) < 0.05:
+		return str(int(roundf(amount)))
+	return "%.1f" % amount
+
+
+func _spawn_damage_popup(amount: float) -> void:
+	if not is_inside_tree():
+		return
+	var lbl := Label.new()
+	lbl.text = format_damage(amount)
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lbl.z_index = 30
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UiFont.apply_to_control(lbl, 22)
+	lbl.add_theme_color_override("font_color", Color(1.0, 0.97, 0.78, 1.0))
+	lbl.add_theme_color_override("font_outline_color", Color(0.1, 0.06, 0.04, 0.9))
+	lbl.add_theme_constant_override("outline_size", 4)
+	var parent := get_parent()
+	if parent == null:
+		lbl.free()
+		return
+	parent.add_child(lbl)
+	var offsets := [0.0, -14.0, 14.0, -7.0, 7.0]
+	var ox: float = offsets[_popup_seq % offsets.size()]
+	_popup_seq += 1
+	var start := global_position + Vector2(ox - 30.0, -radius - HP_BAR_GAP - HP_BAR_HEIGHT - 44.0)  ## 从血条上方起跳，不压血条
+	lbl.size = Vector2(60.0, 30.0)
+	lbl.global_position = start
+	var tw := lbl.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(lbl, "global_position", start + Vector2(0.0, -DMG_POPUP_RISE), DMG_POPUP_TIME).set_ease(Tween.EASE_OUT)
+	tw.tween_property(lbl, "modulate:a", 0.0, DMG_POPUP_TIME).set_ease(Tween.EASE_IN)
+	tw.chain().tween_callback(lbl.queue_free)
+
+
 func _tick_status(delta: float) -> void:
+	_tick_hp_bar(delta)
 	if _slow_timer > 0.0:
 		_slow_timer = maxf(0.0, _slow_timer - delta)
 		if _slow_timer <= 0.0:
 			_slow_factor = 1.0
+	if _charm_timer > 0.0:
+		_charm_timer = maxf(0.0, _charm_timer - delta)
+		if _charm_timer <= 0.0:
+			_refresh_charm_visual()
 	if _burn_timer > 0.0 and _burn_dps > 0.0:
 		_burn_timer = maxf(0.0, _burn_timer - delta)
-		receive_hit(_burn_dps * delta)
+		receive_hit(_burn_dps * delta, false)  # 灼烧逐帧微量伤害：不逐帧弹数字
 		if _burn_timer <= 0.0:
 			_burn_dps = 0.0
 
 
-func receive_hit(amount: float) -> void:
+func receive_hit(amount: float, show_popup: bool = true) -> void:
 	if not _alive:
 		return
 	hp -= amount
+	if amount > 0.0:
+		_show_hp_bar()
+		if show_popup:
+			_spawn_damage_popup(amount)
 	if _visual:
-		_visual.color = color.lightened(0.35)
+		_visual.color = _base_display_color().lightened(0.35)
 		var tw := create_tween()
-		tw.tween_property(_visual, "color", color, 0.08)
+		tw.tween_property(_visual, "color", _base_display_color(), 0.08)
 	if hp <= 0.0:
 		_die()
 
@@ -138,7 +274,7 @@ func _on_hitbox_body_entered(body: Node) -> void:
 
 
 func _apply_contact(body: Node) -> void:
-	if not _alive or _contact_timer > 0.0:
+	if not _alive or _contact_timer > 0.0 or is_charmed():
 		return
 	if body != null and body.has_method("receive_hit") and body.has_method("is_alive") and body.is_alive():
 		body.receive_hit(contact_damage)
@@ -147,5 +283,61 @@ func _apply_contact(body: Node) -> void:
 
 func _die() -> void:
 	_alive = false
+	if _hp_bar != null and is_instance_valid(_hp_bar):
+		_hp_bar.visible = false
 	died.emit(self)
 	queue_free()
+
+
+func _base_display_color() -> Color:
+	if is_charmed():
+		return color.lerp(CHARM_TINT, 0.8)
+	return color
+
+
+func _refresh_charm_visual() -> void:
+	if _visual:
+		_visual.color = _base_display_color()
+	if is_charmed():
+		if _charm_mark == null or not is_instance_valid(_charm_mark):
+			_charm_mark = _CharmHeart.new()
+			_charm_mark.position = Vector2(0.0, -radius - HP_BAR_GAP - HP_BAR_HEIGHT - 12.0)
+			add_child(_charm_mark)
+		_charm_mark.visible = true
+	elif _charm_mark != null and is_instance_valid(_charm_mark):
+		_charm_mark.visible = false
+
+
+## 头顶小粉心，标记魅惑状态。
+class _CharmHeart extends Node2D:
+	func _draw() -> void:
+		var c := Enemy.CHARM_TINT
+		var outline := Color(0.45, 0.1, 0.25, 0.9)
+		var r := 5.5
+		draw_circle(Vector2(-r * 0.55, -r * 0.25), r * 0.62, c)
+		draw_circle(Vector2(r * 0.55, -r * 0.25), r * 0.62, c)
+		draw_colored_polygon(PackedVector2Array([
+			Vector2(-r * 1.12, -r * 0.05), Vector2(r * 1.12, -r * 0.05), Vector2(0.0, r * 1.25)
+		]), c)
+		draw_arc(Vector2(-r * 0.55, -r * 0.25), r * 0.62, PI * 0.8, PI * 1.9, 10, outline, 1.4, true)
+		draw_arc(Vector2(r * 0.55, -r * 0.25), r * 0.62, PI * 1.1, PI * 2.2, 10, outline, 1.4, true)
+
+
+## 怪头顶血条：宽≈直径，高 4–5，底暗 + 绿（高血）/黄（低血）比例。
+class _HpBar extends Node2D:
+	var enemy: Enemy
+
+	func _draw() -> void:
+		if enemy == null or not is_instance_valid(enemy):
+			return
+		var w := enemy.radius * 2.0
+		var h := Enemy.HP_BAR_HEIGHT
+		var top := -enemy.radius - Enemy.HP_BAR_GAP - h
+		var rect := Rect2(Vector2(-w * 0.5, top), Vector2(w, h))
+		draw_rect(rect.grow(1.0), Color(0.02, 0.02, 0.03, 0.9), true)
+		draw_rect(rect, Color(0.12, 0.1, 0.1, 0.85), true)
+		var ratio := clampf(enemy.hp / maxf(0.001, enemy.max_hp), 0.0, 1.0)
+		if ratio <= 0.0:
+			return
+		var fill := Color(0.35, 0.85, 0.35, 1.0) if ratio > 0.5 else Color(0.98, 0.85, 0.25, 1.0)
+		draw_rect(Rect2(rect.position, Vector2(w * ratio, h)), fill, true)

@@ -262,3 +262,11 @@ func harvest_bonus_chance() -> float:
 	if not has_flag("harvest"):
 		return 0.0
 	return clampf(param_add("drop_bonus", 0.2 + 0.15 * float(copies("harvest") - 1)), 0.0, 0.85)
+
+
+func charm_duration() -> float:
+	## charm 魅惑（策反）：命中敌人转而攻击其他敌人；时长读 params.charm_duration 按件相加
+	## （cupid_sugar 0.5 / rose_syrup 0.9 / charm_nectar 1.4）。与 fear（逃离）、confuse（乱走）无关。
+	if not has_flag("charm"):
+		return 0.0
+	return maxf(0.0, param_add("charm_duration", 0.5 * float(copies("charm"))))
