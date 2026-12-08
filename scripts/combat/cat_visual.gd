@@ -543,6 +543,12 @@ func _update_pose() -> void:
 		var al := kf(SHOW_ARM_L, tp)
 		arm_l_extra = al * 0.55
 		arm_l_lift = Vector2(-al * 4.0, -al * 12.0)
+		# 丢进杯子瞬间杯子胀一下再回落
+		var toss_u := smoothstep(0.55, 1.0, tp)
+		var cup_pulse := sin(clampf(toss_u, 0.0, 1.0) * PI) * 0.38
+		if _spr.has("shaker"):
+			var bs := float(_base_scale.get("shaker", PART_SCALE * SHAKER_MUL))
+			_spr["shaker"].scale = Vector2(bs * (1.0 + cup_pulse), bs * (1.0 + cup_pulse))
 	elif anim == Anim.FIRE:
 		var fp2 := clampf(fire_progress, 0.0, 1.0)
 		shaker_pos += Vector2(kf(FIRE_CUP_X, fp2) * 8.0, kf(FIRE_CUP_Y, fp2) * 4.0)
@@ -563,6 +569,10 @@ func _update_pose() -> void:
 	if _spr.has("shaker"):
 		_spr["shaker"].position = shaker_pos
 		_spr["shaker"].rotation = shaker_rot
+		# SHOW_AMMO 入杯胀杯在上面已设 scale；其它段回到基准
+		if anim != Anim.SHOW_AMMO:
+			var bs2 := float(_base_scale.get("shaker", PART_SCALE * SHAKER_MUL))
+			_spr["shaker"].scale = Vector2(bs2, bs2)
 
 	# 左臂：绕肩滞后摆（水平拖曳 + 竖直拖曳）；装弹时抬起「展示」
 	var arm_l_sec_rot := clampf(e_x * 0.02 + e_y_limb * 0.012 + lag_sway * 0.14, -0.2, 0.2)
@@ -636,12 +646,12 @@ class ShowAmmoLayer extends Node2D:
 
 func _draw_show_ammo(ci: CanvasItem) -> void:
 	var cup := _cup_mouth_local()
-	# 举杯期间：杯子上方 3 个虚线白圈（横向微拱）
+	# 举杯期间：玩家头顶 3 个虚线白圈（横向微拱）；有缩略图的槽不画虚线
 	if slots_visible and not slot_colors.is_empty():
 		_draw_slot_rings(ci, cup)
 	if anim != Anim.SHOW_AMMO or show_ammo_visual.is_empty():
 		return
-	## 素材：变大 → 缩小 → 弧线丢进开盖调酒器。
+	## 素材：更大掏出展示 → 缩小 → 更高弧线丢进开盖调酒器。
 	var hand := Vector2(-16.0, FOOT_Y + _BODY_POS.y - 40.0)
 	var t := clampf(show_progress, 0.0, 1.0)
 	# 0–0.14 举起；0.14–0.42 放大展示；0.42–0.58 缩小蓄力；0.58–1.0 抛入杯
@@ -649,18 +659,18 @@ func _draw_show_ammo(ci: CanvasItem) -> void:
 	var grow := smoothstep(0.14, 0.42, t)
 	var shrink := smoothstep(0.42, 0.58, t)
 	var toss := smoothstep(0.58, 1.0, t)
-	var show_pos := hand + Vector2(-4.0, -34.0)
+	var show_pos := hand + Vector2(-6.0, -42.0)
 	var pos := hand.lerp(show_pos, lift)
 	pos = pos.lerp(show_pos, grow)
-	var mid := show_pos.lerp(cup, 0.45) + Vector2(-2.0, -26.0)
+	var mid := show_pos.lerp(cup, 0.45) + Vector2(-4.0, -36.0)
 	var arc_pos := show_pos.lerp(mid, smoothstep(0.0, 0.45, toss)).lerp(cup, smoothstep(0.35, 1.0, toss))
-	arc_pos.y -= 18.0 * sin(clampf(toss, 0.0, 1.0) * PI)
+	arc_pos.y -= 30.0 * sin(clampf(toss, 0.0, 1.0) * PI)
 	pos = pos.lerp(arc_pos, toss)
-	# 半径：抬起后放大，再缩小，抛入时继续缩小
-	var radius := lerpf(8.0, 12.0, lift)
-	radius = lerpf(radius, 18.0, grow)
-	radius = lerpf(radius, 9.0, shrink)
-	radius = lerpf(radius, 5.5, toss * toss)
+	# 半径：掏出更大，抛入时再缩小
+	var radius := lerpf(10.0, 16.0, lift)
+	radius = lerpf(radius, 28.0, grow)
+	radius = lerpf(radius, 12.0, shrink)
+	radius = lerpf(radius, 6.0, toss * toss)
 	var pts := PackedVector2Array([pos])
 	var a0 := -PI * 0.55
 	var a1 := PI * 0.55
@@ -668,18 +678,28 @@ func _draw_show_ammo(ci: CanvasItem) -> void:
 		var a := lerpf(a0, a1, float(i) / 10.0)
 		pts.append(pos + Vector2(cos(a), sin(a)) * radius)
 	var col := show_ammo_color
-	col.a = lerpf(1.0, 0.35, toss * toss)
+	col.a = lerpf(1.0, 0.4, toss * toss)
 	ci.draw_colored_polygon(pts, col)
 	for i in pts.size():
-		ci.draw_line(pts[i], pts[(i + 1) % pts.size()], Color(0.08, 0.07, 0.06, col.a), 2.2, true)
-	# 入杯瞬间：杯口溅点 + 当前槽写入缩略图
-	if toss > 0.82:
-		var splash_a := (toss - 0.82) / 0.18
-		var sc := Color(col.r, col.g, col.b, 0.55 * splash_a)
-		ci.draw_circle(cup + Vector2(-3.0, 1.0), 2.2 + splash_a, sc)
-		ci.draw_circle(cup + Vector2(3.5, -1.5), 1.6 + splash_a * 0.8, sc)
+		ci.draw_line(pts[i], pts[(i + 1) % pts.size()], Color(0.08, 0.07, 0.06, col.a), 2.6, true)
+	# 入杯瞬间：更大溅点 + 杯口亮圈 + 当前槽写入缩略图
+	if toss > 0.72:
+		var splash_a := clampf((toss - 0.72) / 0.28, 0.0, 1.0)
+		var sc := Color(col.r, col.g, col.b, 0.75 * splash_a)
+		ci.draw_circle(cup + Vector2(-4.0, 1.0), 3.4 + splash_a * 2.2, sc)
+		ci.draw_circle(cup + Vector2(4.5, -2.0), 2.6 + splash_a * 1.6, sc)
+		ci.draw_circle(cup + Vector2(0.0, -3.0), 2.0 + splash_a, Color(1, 1, 1, 0.55 * splash_a))
+		ci.draw_arc(cup, 10.0 + splash_a * 6.0, 0.0, TAU, 24, Color(1, 1, 1, 0.7 * splash_a), 2.2, true)
 		if show_slot_index >= 0 and show_slot_index < slot_colors.size():
 			slot_colors[show_slot_index] = Color(show_ammo_color.r, show_ammo_color.g, show_ammo_color.b, 1.0)
+
+
+func _head_top_local() -> Vector2:
+	## ShowAmmoLayer 坐标：头顶略上一点。
+	if _spr.has("head"):
+		var hs := float(_base_scale.get("head", PART_SCALE * HEAD_MUL))
+		return Vector2(0, FOOT_Y) + (_spr["head"].position as Vector2) + Vector2(0.0, -90.0 * hs)
+	return Vector2(0.0, FOOT_Y + _BODY_POS.y - 36.0)
 
 
 func _cup_mouth_local() -> Vector2:
@@ -690,34 +710,35 @@ func _cup_mouth_local() -> Vector2:
 	return cup
 
 
-func _draw_slot_rings(ci: CanvasItem, cup: Vector2) -> void:
-	## 三圈横向微向上拱形，悬在杯口上方。
+func _draw_slot_rings(ci: CanvasItem, _cup: Vector2) -> void:
+	## 三圈横向微向上拱形，悬在玩家头顶；已有缩略图的槽不画虚线。
 	var n := slot_colors.size()
 	if n <= 0:
 		return
-	var base := cup + Vector2(0.0, -28.0)
-	var spacing := 16.0
-	var arch := 5.0
+	var head_c := _head_top_local()
+	var base := head_c + Vector2(0.0, -10.0)
+	var spacing := 22.0
+	var arch := 6.0
 	for i in n:
 		var t := 0.0 if n == 1 else float(i) / float(n - 1)
 		var x := lerpf(-(n - 1) * spacing * 0.5, (n - 1) * spacing * 0.5, t)
 		var y := -arch * (1.0 - absf(t * 2.0 - 1.0))  # 中间更高
 		var c := base + Vector2(x, y)
 		var filled: Color = slot_colors[i]
-		_draw_dashed_circle(ci, c, 7.0, Color(1, 1, 1, 0.9), 1.6, 10)
 		if filled.a > 0.01:
-			# 已装填：圈内缩略图（小瓣）
-			var thumb_r := 4.2
+			# 已装填：只画更大缩略图，不画虚线圈
+			var thumb_r := 7.6
 			var pts := PackedVector2Array([c])
 			for k in 9:
 				var a := lerpf(-PI * 0.55, PI * 0.55, float(k) / 8.0)
 				pts.append(c + Vector2(cos(a), sin(a)) * thumb_r)
 			ci.draw_colored_polygon(pts, filled)
 			for k in pts.size():
-				ci.draw_line(pts[k], pts[(k + 1) % pts.size()], Color(0.1, 0.08, 0.06, 0.85), 1.2, true)
-		elif i == show_slot_index and anim == Anim.SHOW_AMMO and show_progress < 0.58:
-			# 当前正在装的空槽：略亮
-			_draw_dashed_circle(ci, c, 7.4, Color(1, 1, 1, 1.0), 2.0, 10)
+				ci.draw_line(pts[k], pts[(k + 1) % pts.size()], Color(0.1, 0.08, 0.06, 0.9), 1.6, true)
+		else:
+			# 空槽：虚线圈；当前正在装的空槽略亮
+			var bright := i == show_slot_index and anim == Anim.SHOW_AMMO and show_progress < 0.58
+			_draw_dashed_circle(ci, c, 9.0 if bright else 8.4, Color(1, 1, 1, 1.0 if bright else 0.9), 2.2 if bright else 1.8, 12)
 
 
 func _draw_dashed_circle(ci: CanvasItem, center: Vector2, radius: float, color: Color, width: float, dashes: int) -> void:

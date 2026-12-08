@@ -34,7 +34,7 @@
   },
   "shaker": {
     "load_max": 3,
-    "show_seconds": 0.65,
+    "show_seconds": 0.85,
     "shake_seconds": 0.48,
     "fire_seconds": 0.28,
     "muzzle_spread": 0.22
