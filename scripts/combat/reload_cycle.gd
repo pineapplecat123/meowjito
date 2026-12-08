@@ -9,7 +9,7 @@ var phase: int = Phase.READY
 var load_ids: Array[String] = []
 var show_index: int = 0 ## 正在展示的下标
 var timer: float = 0.0
-var show_seconds: float = 0.32
+var show_seconds: float = 0.65
 var shake_seconds: float = 0.48
 
 

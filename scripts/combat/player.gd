@@ -116,16 +116,8 @@ func _physics_process(delta: float) -> void:
 	var moving := velocity.length_squared() > 4.0
 	if _visual:
 		_visual.scale.x = absf(_visual.scale.y) * _facing
-		if _phase == Phase.IDLE:
-			_visual.set_locomotion(moving)
-		elif _phase == Phase.FIRING:
-			pass
-		elif _phase == Phase.RELOADING and (
-			_cycle.phase == ReloadCycle.Phase.SHOWING or _cycle.phase == ReloadCycle.Phase.SHAKING
-		):
-			pass
-		else:
-			_visual.set_locomotion(moving)
+		# 武器段也持续同步腿部走/停（手臂/杯子另走武器关键帧）。
+		_visual.set_locomotion(moving)
 	_update_weapon(delta)
 
 
@@ -170,7 +162,7 @@ func _start_load_cycle() -> void:
 	stats_changed.emit()
 	if _current_load.is_empty():
 		return
-	var show_s := balance.get_float("shaker", "show_seconds", 0.32) if balance else 0.32
+	var show_s := balance.get_float("shaker", "show_seconds", 0.65) if balance else 0.65
 	var shake_s := balance.get_float("shaker", "shake_seconds", 0.48) if balance else 0.48
 	_cycle.start(_current_load, show_s, shake_s)
 	_phase = Phase.RELOADING
@@ -275,7 +267,8 @@ func _spawn_bullet(dir: Vector2, ammo_id: String, load_ids: Array) -> void:
 	var life := balance.get_float("bullet", "lifetime", 1.6)
 	var br := balance.get_float("bullet", "radius", 10.0)
 	var col := def.color if def else Color(1.0, 0.55, 0.12, 1)
-	var visual := def.visual if def else "orange_slice"
+	# 射出的是调酒液体弹，不是刚拿出的素材外形；颜色仍跟素材走（flag 叠色钩子）。
+	var visual := "liquid"
 	var bullet := Bullet.new()
 	bullet.setup(
 		global_position + dir * (_radius + 6.0),

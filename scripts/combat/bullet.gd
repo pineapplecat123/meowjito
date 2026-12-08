@@ -1,14 +1,14 @@
 extends Area2D
 class_name Bullet
 
-## 弹体：直线飞行；可画橘子瓣外形。
+## 弹体：直线飞行；默认液体飞溅外形（颜色由装填素材决定）。
 
 var velocity: Vector2 = Vector2.ZERO
 var fallback_damage: float = 1.0
 var lifetime: float = 1.6
 var radius: float = 10.0
 var color: Color = Color(1.0, 0.55, 0.12, 1.0)
-var visual_kind: String = "orange_slice"
+var visual_kind: String = "liquid"
 var ammo_id: String = ""
 ## func(target: Node) -> float
 var damage_resolver: Callable = Callable()
@@ -28,7 +28,7 @@ func setup(
 	p_lifetime: float,
 	p_radius: float,
 	p_color: Color,
-	p_visual: String = "orange_slice",
+	p_visual: String = "liquid",
 	p_ammo_id: String = ""
 ) -> void:
 	global_position = p_pos
@@ -69,29 +69,45 @@ func _physics_process(delta: float) -> void:
 
 func _draw() -> void:
 	match visual_kind:
+		"liquid", "drink", "splash":
+			_draw_liquid()
 		"orange_slice":
-			_draw_orange_slice()
+			# 兼容旧调用：射出物也改走液体外形
+			_draw_liquid()
 		_:
-			draw_circle(Vector2.ZERO, radius, color)
-			draw_arc(Vector2.ZERO, radius, 0, TAU, 18, Color(0.08, 0.06, 0.05), 2.5, true)
+			_draw_liquid()
 
 
-func _draw_orange_slice() -> void:
-	var outline := Color(0.08, 0.06, 0.05)
+func _draw_liquid() -> void:
+	## 液体弹：沿飞行方向拉长的水滴 + 尾迹，颜色保留素材叠色。
+	var outline := Color(0.08, 0.06, 0.05, color.a)
 	var r := radius
-	var pts := PackedVector2Array([Vector2.ZERO])
-	var segs := 10
-	var start := -PI * 0.55 + _spin * 0.15
-	var end := PI * 0.55 + _spin * 0.15
+	var wobble := sin(_spin * 1.7) * 0.12
+	var tail := Vector2(-r * 1.15, 0.0)
+	var pts := PackedVector2Array()
+	var segs := 14
 	for i in range(segs + 1):
-		var t := float(i) / float(segs)
-		var a := lerpf(start, end, t)
-		pts.append(Vector2(cos(a), sin(a)) * r)
-	for i in pts.size():
-		draw_line(pts[i], pts[(i + 1) % pts.size()], outline, 3.0, true)
+		var u := float(i) / float(segs)
+		var a := lerpf(-PI * 0.85, PI * 0.85, u) + wobble
+		var rr := r * (0.72 + 0.28 * cos(a * 0.5))
+		# 前端更尖、尾部略扁
+		var taper := 1.0 + 0.45 * cos(clampf(a, -PI, PI) * 0.55)
+		var p := Vector2(cos(a) * rr * taper, sin(a) * rr * 0.78)
+		p.x += r * 0.18
+		pts.append(p)
+	# 闭合到尾部
+	pts.append(tail + Vector2(0, 0))
 	draw_colored_polygon(pts, color)
-	# 瓣筋
-	draw_line(Vector2.ZERO, Vector2(cos((start + end) * 0.5), sin((start + end) * 0.5)) * r * 0.85, Color(1, 0.85, 0.45), 1.5, true)
+	for i in pts.size():
+		draw_line(pts[i], pts[(i + 1) % pts.size()], outline, 2.0, true)
+	# 高光
+	var hi := color.lightened(0.4)
+	hi.a = color.a * 0.75
+	draw_circle(Vector2(r * 0.25, -r * 0.22), r * 0.28, hi)
+	# 尾迹小滴
+	var drip := Color(color.r, color.g, color.b, color.a * 0.55)
+	draw_circle(Vector2(-r * 0.95, sin(_spin) * r * 0.15), r * 0.28, drip)
+	draw_circle(Vector2(-r * 1.35, -sin(_spin * 1.3) * r * 0.12), r * 0.16, Color(drip.r, drip.g, drip.b, drip.a * 0.7))
 
 
 func _on_hit_node(node: Node) -> void:

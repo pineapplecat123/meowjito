@@ -37,6 +37,8 @@ var idle_bob_hz: float = 1.6
 var squash: float = 0.18
 var show_progress: float = 0.0
 var show_ammo_visual: String = ""
+## 与武器段独立：装弹/摇杯/射击时腿仍按这个走/停。
+var locomotion_moving: bool = false
 var shake_active: bool = false
 ## 射击倾倒相位 0→1（由 Player 驱动）；摇杯内部循环相位。
 var fire_progress: float = 0.0
@@ -59,6 +61,7 @@ var _run_phase: float = 0.0
 var _run_blend: float = 0.0  # 0 待机 → 1 跑步，切换时平滑过渡
 
 var _rig: Node2D
+var _show_layer: ShowAmmoLayer
 var _spr: Dictionary = {}  # name -> Sprite2D
 var _base_pos: Dictionary = {}  # name -> Vector2
 var _base_rot: Dictionary = {}  # name -> float
@@ -180,10 +183,15 @@ const FIRE_SQUASH := [[0.0, 1.0], [0.30, 0.92], [0.55, 1.08], [0.85, 0.98], [1.0
 
 
 func set_locomotion(moving: bool) -> void:
-	## 装弹/摇杯/射击时保留武器动画优先，但仍可叠轻微移动。
+	## 腿的走/停与武器段解耦：始终记录移动意图；武器段只锁手臂/杯子姿态。
+	locomotion_moving = moving
 	if anim == Anim.SHOW_AMMO or anim == Anim.SHAKE or anim == Anim.FIRE:
 		return
 	anim = Anim.WALK if moving else Anim.IDLE
+
+
+func is_weapon_anim() -> bool:
+	return anim == Anim.SHOW_AMMO or anim == Anim.SHAKE or anim == Anim.FIRE
 
 
 func begin_show_ammo(ammo_visual: String) -> void:
@@ -222,6 +230,7 @@ func end_weapon_anim(moving: bool) -> void:
 	show_progress = 0.0
 	fire_progress = 0.0
 	_shake_phase = 0.0
+	locomotion_moving = moving
 	anim = Anim.WALK if moving else Anim.IDLE
 	_apply_shaker_tex(false)
 
@@ -242,6 +251,13 @@ func _ready() -> void:
 	# 手臂朝向：sheet 里左臂偏左下、右臂偏右下，略旋到持杯姿势
 	_set_base_rot("arm_l", 0.35)
 	_set_base_rot("arm_r", -0.15)
+
+	# 展示弹药画在猫前面（父节点 _draw 会画在子节点后面）。
+	_show_layer = ShowAmmoLayer.new()
+	_show_layer.name = "ShowAmmoLayer"
+	_show_layer.z_index = 40
+	_show_layer.host = self
+	add_child(_show_layer)
 
 	set_process(true)
 
@@ -336,7 +352,7 @@ func _process(delta: float) -> void:
 	_run_phase += delta * run_hop_hz
 	if anim == Anim.SHAKE or shake_active:
 		_shake_phase = fposmod(_shake_phase + delta * shake_hz, 1.0)
-	var want_run := 1.0 if anim == Anim.WALK else 0.0
+	var want_run := 1.0 if (anim == Anim.WALK or (is_weapon_anim() and locomotion_moving)) else 0.0
 	_run_blend = move_toward(_run_blend, want_run, delta / 0.12)
 	_sec_delta = delta
 	_update_pose()
@@ -371,21 +387,24 @@ func _update_pose() -> void:
 	var sx := lerpf(1.0 + (1.0 - idle_sy) * 0.7, run_sx, w)
 	var rig_rot := lerpf(idle_sway * 0.045, run_lean, w)
 
-	# 武器姿态叠在 locomotion 之上（不改 idle/run 关键帧表本身）
+	# 武器姿态叠在 locomotion 之上：身体只轻叠；走时腿保持跑步关键帧。
+	var weapon_body_mul := 0.35 if locomotion_moving else 1.0
 	var weapon_lean := 0.0
 	if anim == Anim.SHOW_AMMO:
-		weapon_lean = kf(SHOW_LEAN, show_progress) * 0.10
-		rig_y += kf(SHOW_CUP_Y, show_progress) * 1.2
+		weapon_lean = kf(SHOW_LEAN, show_progress) * 0.10 * weapon_body_mul
+		rig_y += kf(SHOW_CUP_Y, show_progress) * 1.2 * weapon_body_mul
 	elif anim == Anim.SHAKE or shake_active:
-		weapon_lean = kf(SHAKE_LEAN, _shake_phase) * 0.12
-		rig_y += kf(SHAKE_CUP_Y, _shake_phase) * 1.6
+		weapon_lean = kf(SHAKE_LEAN, _shake_phase) * 0.12 * weapon_body_mul
+		rig_y += kf(SHAKE_CUP_Y, _shake_phase) * 1.6 * weapon_body_mul
 	elif anim == Anim.FIRE:
 		var fp := clampf(fire_progress, 0.0, 1.0)
-		weapon_lean = kf(FIRE_LEAN, fp) * 0.18
+		weapon_lean = kf(FIRE_LEAN, fp) * 0.18 * weapon_body_mul
 		var fsq := kf(FIRE_SQUASH, fp)
-		sy *= fsq
-		sx *= 2.0 - fsq
-		rig_y += kf(FIRE_CUP_Y, fp) * 2.0
+		# 走路时少挤身体，腿步态更清楚
+		var squash_blend := lerpf(fsq, 1.0, 0.65 if locomotion_moving else 0.0)
+		sy *= squash_blend
+		sx *= 2.0 - squash_blend
+		rig_y += kf(FIRE_CUP_Y, fp) * 2.0 * weapon_body_mul
 	rig_rot += weapon_lean
 
 	_rig.position = Vector2(0, FOOT_Y + rig_y)
@@ -561,26 +580,43 @@ func _place_sec(key: String, authored_pos: Vector2, authored_rot: float, sec_pos
 	spr.rotation = r0 + sec_rot
 
 
-func _draw() -> void:
+## 装弹展示层：画在猫部件之上（z_index），避免素材被身体挡住。
+class ShowAmmoLayer extends Node2D:
+	var host: CatVisual
+
+	func _process(_delta: float) -> void:
+		queue_redraw()
+
+	func _draw() -> void:
+		if host:
+			host._draw_show_ammo(self)
+
+
+func _draw_show_ammo(ci: CanvasItem) -> void:
 	if anim != Anim.SHOW_AMMO or show_ammo_visual.is_empty():
 		return
-	## 举起展示 → 弧线丢进开盖调酒器（本地朝右坐标系）。坐标含 rig 的 FOOT_Y 偏移。
+	## 举起展示（加长停顿）→ 明显弧线丢进开盖调酒器。坐标含 rig 的 FOOT_Y 偏移。
 	var shaker_local := Vector2(0, FOOT_Y) + _BODY_POS + _SHAKER_OFF
 	var cup := shaker_local + Vector2(2.0, -232.0 * PART_SCALE * SHAKER_MUL * 0.5 + 2.0)
-	var hand := Vector2(-14.0, FOOT_Y + _BODY_POS.y - 36.0)
+	# 跟当前杯子二次位移大致对齐，入杯更易读
+	if _spr.has("shaker"):
+		cup = Vector2(0, FOOT_Y) + (_spr["shaker"].position as Vector2) + Vector2(0.0, -14.0)
+	var hand := Vector2(-16.0, FOOT_Y + _BODY_POS.y - 40.0)
 	var t := clampf(show_progress, 0.0, 1.0)
-	var lift := smoothstep(0.0, 0.28, t)
-	var hold := smoothstep(0.28, 0.48, t)  # 顶点停一下给「展示」
-	var toss := smoothstep(0.52, 1.0, t)
-	var show_pos := hand + Vector2(-2.0, -22.0)
+	# 0–0.16 举起，0.16–0.58 高举展示，0.58–1.0 抛入杯
+	var lift := smoothstep(0.0, 0.16, t)
+	var hold := smoothstep(0.16, 0.58, t)
+	var toss := smoothstep(0.58, 1.0, t)
+	var show_pos := hand + Vector2(-4.0, -28.0)
 	var pos := hand.lerp(show_pos, lift)
-	pos = pos.lerp(show_pos, hold * 0.35)
-	# 抛物线入杯：中段抬高
-	var arc := pos.lerp(cup, toss)
-	arc.y -= 22.0 * sin(toss * PI) * (1.0 - toss * 0.15)
-	pos = pos.lerp(arc, toss)
-	pos.y -= 6.0 * lift * (1.0 - toss)
-	var radius := lerpf(10.0, 7.0, toss)
+	# 展示期稳定停在顶点（hold 越大越贴近 show_pos）
+	pos = pos.lerp(show_pos, hold)
+	# 抛物线入杯：抬高弧线，末端对准杯口
+	var mid := show_pos.lerp(cup, 0.45) + Vector2(-2.0, -26.0)
+	var arc_pos := show_pos.lerp(mid, smoothstep(0.0, 0.45, toss)).lerp(cup, smoothstep(0.35, 1.0, toss))
+	arc_pos.y -= 18.0 * sin(clampf(toss, 0.0, 1.0) * PI)
+	pos = pos.lerp(arc_pos, toss)
+	var radius := lerpf(12.0, 6.5, toss * toss)
 	var pts := PackedVector2Array([pos])
 	var a0 := -PI * 0.55
 	var a1 := PI * 0.55
@@ -588,7 +624,13 @@ func _draw() -> void:
 		var a := lerpf(a0, a1, float(i) / 10.0)
 		pts.append(pos + Vector2(cos(a), sin(a)) * radius)
 	var col := ORANGE
-	col.a = lerpf(1.0, 0.55, toss * toss)
-	draw_colored_polygon(pts, col)
+	col.a = lerpf(1.0, 0.4, toss * toss)
+	ci.draw_colored_polygon(pts, col)
 	for i in pts.size():
-		draw_line(pts[i], pts[(i + 1) % pts.size()], Color(0.08, 0.07, 0.06, col.a), 2.0, true)
+		ci.draw_line(pts[i], pts[(i + 1) % pts.size()], Color(0.08, 0.07, 0.06, col.a), 2.2, true)
+	# 入杯瞬间：杯口附近小溅点，强化「放进去了」
+	if toss > 0.82:
+		var splash_a := (toss - 0.82) / 0.18
+		var sc := Color(col.r, col.g, col.b, 0.55 * splash_a)
+		ci.draw_circle(cup + Vector2(-3.0, 1.0), 2.2 + splash_a, sc)
+		ci.draw_circle(cup + Vector2(3.5, -1.5), 1.6 + splash_a * 0.8, sc)
