@@ -15,143 +15,118 @@
       "boss": "guaranteed catalyst"
     },
     "slot_typed": false,
-    "slot_note": "three universal slots; any ingredient in any slot; empty ignored",
-    "category_values": [
-      "base",
-      "mod",
-      "catalyst"
-    ]
+    "slot_note": "three universal slots; any ingredient in any slot; no category tags"
   },
   "ingredients": [
     {
       "id": "lemon",
       "name": "柠檬",
-      "slot": "base",
       "flag": "pierce",
       "cost": null,
       "color": "#E8F4FF",
       "color_name": "冰白",
       "quality": 1,
       "special": "穿透，可穿怪",
-      "note": "穿透，可穿怪",
-      "category": "base"
+      "note": "穿透，可穿怪"
     },
     {
       "id": "blueberry",
       "name": "蓝莓",
-      "slot": "base",
       "flag": "split",
       "cost": null,
       "color": "#9B5DE5",
       "color_name": "莓紫",
       "quality": 1,
       "special": "命中分裂",
-      "note": "命中分裂",
-      "category": "base"
+      "note": "命中分裂"
     },
     {
       "id": "watermelon",
       "name": "西瓜",
-      "slot": "base",
       "flag": "aoe",
       "cost": "弹速↓",
       "color": "#5CB85C",
       "color_name": "瓜绿",
       "quality": 2,
       "special": "爆炸范围伤；弹速↓",
-      "note": "爆炸范围伤；弹速↓",
-      "category": "base"
+      "note": "爆炸范围伤；弹速↓"
     },
     {
       "id": "chili",
       "name": "辣椒",
-      "slot": "base",
       "flag": "burn",
       "cost": "射程↓",
       "color": "#FF6B2D",
       "color_name": "椒橙",
       "quality": 2,
       "special": "灼烧 DoT；射程↓",
-      "note": "灼烧 DoT；射程↓",
-      "category": "base"
+      "note": "灼烧 DoT；射程↓"
     },
     {
       "id": "ice",
       "name": "冰块",
-      "slot": "mod",
       "flag": "slow",
       "cost": null,
       "color": "#7AA7FF",
       "color_name": "霜蓝",
       "quality": 1,
       "special": "减速",
-      "note": "减速",
-      "category": "mod"
+      "note": "减速"
     },
     {
       "id": "soda",
       "name": "气泡水",
-      "slot": "mod",
       "flag": "haste",
       "cost": null,
       "color": "#3ECFCF",
       "color_name": "气青",
       "quality": 1,
       "special": "弹速↑，轻微追踪",
-      "note": "弹速↑，轻微追踪",
-      "category": "mod"
+      "note": "弹速↑，轻微追踪"
     },
     {
       "id": "honey",
       "name": "蜂蜜",
-      "slot": "mod",
       "flag": "sticky",
       "cost": null,
       "color": "#F2CC38",
       "color_name": "蜜黄",
       "quality": 2,
       "special": "黏着减速（更重/更久）",
-      "note": "黏着减速（更重/更久）",
-      "category": "mod"
+      "note": "黏着减速（更重/更久）"
     },
     {
       "id": "mint",
       "name": "薄荷",
-      "slot": "mod",
       "flag": "curve",
       "cost": null,
       "color": "#5CDBA0",
       "color_name": "薄荷",
       "quality": 2,
       "special": "弹道弯曲",
-      "note": "弹道弯曲",
-      "category": "mod"
+      "note": "弹道弯曲"
     },
     {
       "id": "stardust",
       "name": "星砂",
-      "slot": "catalyst",
       "flag": "harvest",
       "cost": null,
       "color": "#F2A33A",
       "color_name": "星金",
       "quality": 3,
       "special": "击杀掉落↑",
-      "note": "击杀掉落↑",
-      "category": "catalyst"
+      "note": "击杀掉落↑"
     },
     {
       "id": "blacksugar",
       "name": "黑糖",
-      "slot": "catalyst",
       "flag": "rage",
       "cost": "仅<30%血生效",
       "color": "#FF4D6D",
       "color_name": "黑红",
       "quality": 3,
       "special": "仅自身<30%血时伤害↑",
-      "note": "仅自身<30%血时伤害↑",
-      "category": "catalyst"
+      "note": "仅自身<30%血时伤害↑"
     }
   ],
   "shakers": [
