@@ -96,6 +96,8 @@ cd build/web && python3 -m http.server 8000
 
 Web 预设关闭线程支持（`variant/thread_support=false`）。
 
+GitHub Pages 试玩地址预期为 https://pineapplecat123.github.io/meowjito/ 。部署工作流是 `.github/workflows/pages.yml`，由 `feat/survivor-basic-loop` 的 push 触发。仓库 Settings → Pages 的 Source 需选 GitHub Actions；启用 Pages 的 API 需要 Pages 写权限，若 token 没有该权限，需老大在网页上手动打开。
+
 ### 5.5 提交与推送
 
 - 一轮本地改完：测试通过、`pre_push_check.sh` 全绿，就直接推到约定功能分支。

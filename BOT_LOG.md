@@ -21,3 +21,9 @@
 - 分支：`feat/survivor-basic-loop`。
 - **待确认/可调手感**：摇杆左右位置（当前偏左）、刷怪密度、敌人移速与接触伤害、基础射程 420。
 - **仍待确认**：GitHub Pages 是否启用、预览路径习惯。
+
+## 2026-12-08（Pages）
+
+- 老大说「上 page」：把 Pages 部署工作流的 push 触发从 `main` 改为可玩分支 `feat/survivor-basic-loop`。
+- 预期试玩地址：https://pineapplecat123.github.io/meowjito/
+- 未改默认分支。仓库没有 main。
