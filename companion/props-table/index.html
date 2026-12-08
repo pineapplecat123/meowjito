@@ -75,7 +75,7 @@ td code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;f
   <section class="card">
     <h2>规则摘要</h2>
     <ul class="rules">
-      <li>三槽 base → mod → catalyst；摇一次耗材，锁 <span class="mono">shotState = merge(flags)</span></li>
+      <li>三槽不限类型（任意素材可进任意槽）；摇一次耗材，锁 <span class="mono">shotState = merge(flags)</span></li>
       <li>同 flag +1 档；无命名协同；一 flag 一色层叠加</li>
       <li>杯子管 shots / pattern；打空再装；背包 12</li>
     </ul>
@@ -84,7 +84,7 @@ td code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;f
   <section class="card" id="ingSection">
     <h2>素材 ingredients</h2>
     <div class="toolbar">
-      <div class="chips" id="slotChips" role="tablist" aria-label="槽位筛选">
+      <div class="chips" id="slotChips" role="tablist" aria-label="分类筛选">
         <button class="chip on" data-slot="all" type="button">全部</button>
         <button class="chip" data-slot="base" type="button">base</button>
         <button class="chip" data-slot="mod" type="button">mod</button>
@@ -98,7 +98,7 @@ td code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;f
     </div>
     <div class="table-wrap scroll" id="ingTableWrap">
       <table id="ingTable"><thead><tr>
-        <th>id</th><th>名</th><th>槽</th><th>flag</th><th>代价</th><th>色</th><th>品质</th><th>特殊</th>
+        <th>id</th><th>名</th><th>分类</th><th>flag</th><th>代价</th><th>色</th><th>品质</th><th>特殊</th>
       </tr></thead><tbody></tbody></table>
     </div>
     <div class="cards" id="ingCards"></div>
@@ -191,7 +191,7 @@ function renderIngredients(){
   empty.classList.toggle("hidden", rows.length > 0);
   rows.forEach(r => {
     const tr = document.createElement("tr");
-    tr.innerHTML = `<td><code>${r.id}</code></td><td>${r.name}</td><td>${r.slot}</td><td><code>${r.flag}</code></td>
+    tr.innerHTML = `<td><code>${r.id}</code></td><td>${r.name}</td><td>${r.category || r.slot}</td><td><code>${r.flag}</code></td>
       <td>${r.cost || "—"}</td><td><span class="swatch" style="background:${r.color}"></span>${r.color_name || ""}</td>
       <td><span class="badge q${r.quality}">Q${r.quality}</span></td><td class="special">${noteOf(r)}</td>`;
     tb.appendChild(tr);
@@ -199,7 +199,7 @@ function renderIngredients(){
     card.className = "item";
     card.innerHTML = `<div class="name"><span class="swatch" style="background:${r.color}"></span>${r.name}
       <span class="badge q${r.quality}">Q${r.quality}</span></div>
-      <div class="row"><span><b>id</b> <code>${r.id}</code></span><span><b>槽</b> ${r.slot}</span>
+      <div class="row"><span><b>id</b> <code>${r.id}</code></span><span><b>分类</b> ${r.category || r.slot}</span>
       <span><b>flag</b> <code>${r.flag}</code></span><span><b>代价</b> ${r.cost || "—"}</span></div>
       <div class="desc special">${noteOf(r)}</div>`;
     cards.appendChild(card);

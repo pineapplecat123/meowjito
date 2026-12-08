@@ -2,11 +2,7 @@
   "version": "0.0.1",
   "updated": "2026-12-08",
   "rules": {
-    "slots": [
-      "base",
-      "mod",
-      "catalyst"
-    ],
+    "slots": 3,
     "shake_consumes": true,
     "shot_state": "merge(flags)",
     "same_flag_stack": "+1 tier",
@@ -17,7 +13,14 @@
       "normal": "30% one base or mod",
       "elite": "guaranteed base + 20% catalyst",
       "boss": "guaranteed catalyst"
-    }
+    },
+    "slot_typed": false,
+    "slot_note": "three universal slots; any ingredient in any slot; empty ignored",
+    "category_values": [
+      "base",
+      "mod",
+      "catalyst"
+    ]
   },
   "ingredients": [
     {
@@ -30,7 +33,8 @@
       "color_name": "冰白",
       "quality": 1,
       "special": "穿透，可穿怪",
-      "note": "穿透，可穿怪"
+      "note": "穿透，可穿怪",
+      "category": "base"
     },
     {
       "id": "blueberry",
@@ -42,7 +46,8 @@
       "color_name": "莓紫",
       "quality": 1,
       "special": "命中分裂",
-      "note": "命中分裂"
+      "note": "命中分裂",
+      "category": "base"
     },
     {
       "id": "watermelon",
@@ -54,7 +59,8 @@
       "color_name": "瓜绿",
       "quality": 2,
       "special": "爆炸范围伤；弹速↓",
-      "note": "爆炸范围伤；弹速↓"
+      "note": "爆炸范围伤；弹速↓",
+      "category": "base"
     },
     {
       "id": "chili",
@@ -66,7 +72,8 @@
       "color_name": "椒橙",
       "quality": 2,
       "special": "灼烧 DoT；射程↓",
-      "note": "灼烧 DoT；射程↓"
+      "note": "灼烧 DoT；射程↓",
+      "category": "base"
     },
     {
       "id": "ice",
@@ -78,7 +85,8 @@
       "color_name": "霜蓝",
       "quality": 1,
       "special": "减速",
-      "note": "减速"
+      "note": "减速",
+      "category": "mod"
     },
     {
       "id": "soda",
@@ -90,7 +98,8 @@
       "color_name": "气青",
       "quality": 1,
       "special": "弹速↑，轻微追踪",
-      "note": "弹速↑，轻微追踪"
+      "note": "弹速↑，轻微追踪",
+      "category": "mod"
     },
     {
       "id": "honey",
@@ -102,7 +111,8 @@
       "color_name": "蜜黄",
       "quality": 2,
       "special": "黏着减速（更重/更久）",
-      "note": "黏着减速（更重/更久）"
+      "note": "黏着减速（更重/更久）",
+      "category": "mod"
     },
     {
       "id": "mint",
@@ -114,7 +124,8 @@
       "color_name": "薄荷",
       "quality": 2,
       "special": "弹道弯曲",
-      "note": "弹道弯曲"
+      "note": "弹道弯曲",
+      "category": "mod"
     },
     {
       "id": "stardust",
@@ -126,7 +137,8 @@
       "color_name": "星金",
       "quality": 3,
       "special": "击杀掉落↑",
-      "note": "击杀掉落↑"
+      "note": "击杀掉落↑",
+      "category": "catalyst"
     },
     {
       "id": "blacksugar",
@@ -138,7 +150,8 @@
       "color_name": "黑红",
       "quality": 3,
       "special": "仅自身<30%血时伤害↑",
-      "note": "仅自身<30%血时伤害↑"
+      "note": "仅自身<30%血时伤害↑",
+      "category": "catalyst"
     }
   ],
   "shakers": [
