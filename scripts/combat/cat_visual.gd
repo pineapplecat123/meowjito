@@ -450,8 +450,9 @@ func _update_pose() -> void:
 	var leg_lift := kf(RUN_LEG_LIFT, rp)
 	var swing_r := swing * alt
 	var swing_l := -swing * alt
-	var leg_drag := clampf(e_y_limb * 0.28, -2.6, 2.6)
-	var leg_drag_rot := clampf(e_x * 0.012, -0.12, 0.12)
+	# 待机慢呼吸/左右晃时腿也绕胯轻微滞后（相位滞后差分），跑步时腿本身在交替摆
+	var leg_drag := clampf(e_y_limb * 0.28 + lag_breath * 0.6, -2.6, 2.6)
+	var leg_drag_rot := clampf(e_x * 0.012 + lag_sway * 0.12, -0.12, 0.12)
 	if _spr.has("leg_r"):
 		var lift_r := leg_lift if alt > 0.0 else leg_lift * 0.25
 		_place_sec("leg_r", Vector2(swing_r * 6.0, -lift_r * 7.0) * w, -swing_r * 0.35 * w, Vector2(0, leg_drag), leg_drag_rot)
