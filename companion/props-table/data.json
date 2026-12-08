@@ -1,6 +1,7 @@
 {
-  "version": "0.0.1",
+  "version": "0.0.2",
   "updated": "2026-12-08",
+  "title": "meowjito 可兼容道具设计案 v0.2（约50素材）",
   "rules": {
     "slots": 3,
     "shake_consumes": true,
@@ -9,14 +10,275 @@
     "named_synergy": false,
     "color_layers": "one flag one color layer, stack not average",
     "backpack_max": 12,
-    "drops": {
-      "normal": "30% one base or mod",
-      "elite": "guaranteed base + 20% catalyst",
-      "boss": "guaranteed catalyst"
-    },
     "slot_typed": false,
-    "slot_note": "three universal slots; any ingredient in any slot; no category tags"
+    "slot_note": "three universal slots; any ingredient in any slot; no category tags",
+    "projectile_form": "liquid_shot",
+    "hard_mutex": [],
+    "hard_mutex_note": "无硬互斥；对立 flag（如 grow/shrink、heavy/light）走数值管道相加，最终取净值",
+    "drops": {
+      "normal": "30% 掉 1 个素材；品质权重偏 Q1–Q2",
+      "elite": "必掉 1 个；20% 额外再掉 1 个偏高品质（Q2–Q3）",
+      "boss": "必掉 1 个高品质（Q3–Q4）或稀有杯子"
+    }
   },
+  "flags": [
+    {
+      "id": "pierce",
+      "name": "穿透",
+      "color": "#E8F4FF",
+      "color_name": "冰白",
+      "tier_note": "穿怪数/穿透深度随档↑",
+      "summary": "弹体穿过敌人继续飞行"
+    },
+    {
+      "id": "split",
+      "name": "分裂",
+      "color": "#9B5DE5",
+      "color_name": "莓紫",
+      "tier_note": "分裂数/子弹伤害占比随档↑",
+      "summary": "命中后分裂为子液体弹"
+    },
+    {
+      "id": "aoe",
+      "name": "爆溅",
+      "color": "#5CB85C",
+      "color_name": "瓜绿",
+      "tier_note": "爆炸半径/溅射伤随档↑",
+      "summary": "命中或寿命结束爆炸范围伤"
+    },
+    {
+      "id": "burn",
+      "name": "灼烧",
+      "color": "#FF6B2D",
+      "color_name": "椒橙",
+      "tier_note": "DoT 强度/时长随档↑",
+      "summary": "命中挂灼烧 DoT"
+    },
+    {
+      "id": "slow",
+      "name": "减速",
+      "color": "#7AA7FF",
+      "color_name": "霜蓝",
+      "tier_note": "减速幅度/时长随档↑",
+      "summary": "命中降低敌人移速"
+    },
+    {
+      "id": "haste",
+      "name": "疾弹",
+      "color": "#3ECFCF",
+      "color_name": "气青",
+      "tier_note": "弹速/轻追强度随档↑",
+      "summary": "弹速↑，带轻微追踪"
+    },
+    {
+      "id": "sticky",
+      "name": "黏着",
+      "color": "#F2CC38",
+      "color_name": "蜜黄",
+      "tier_note": "黏着时长/减速强度随档↑",
+      "summary": "更重、更久的黏着减速"
+    },
+    {
+      "id": "curve",
+      "name": "弯轨",
+      "color": "#5CDBA0",
+      "color_name": "薄荷",
+      "tier_note": "曲率随档↑",
+      "summary": "弹道弯曲飞行"
+    },
+    {
+      "id": "harvest",
+      "name": "收割",
+      "color": "#F2A33A",
+      "color_name": "星金",
+      "tier_note": "击杀掉落加成随档↑",
+      "summary": "击杀提高素材掉落"
+    },
+    {
+      "id": "rage",
+      "name": "狂化",
+      "color": "#FF4D6D",
+      "color_name": "黑红",
+      "tier_note": "低血伤害倍率随档↑",
+      "summary": "自身低血时伤害↑"
+    },
+    {
+      "id": "ghost",
+      "name": "幽灵",
+      "color": "#C8D0E8",
+      "color_name": "幽灵灰",
+      "tier_note": "穿障稳定性随档↑",
+      "summary": "穿过障碍物（不穿敌）"
+    },
+    {
+      "id": "bounce",
+      "name": "弹跳",
+      "color": "#FFE08A",
+      "color_name": "弹黄",
+      "tier_note": "可弹次数随档↑",
+      "summary": "碰壁/碰敌反弹"
+    },
+    {
+      "id": "poison",
+      "name": "毒蚀",
+      "color": "#6BCB77",
+      "color_name": "毒绿",
+      "tier_note": "毒伤/时长随档↑",
+      "summary": "命中挂中毒 DoT（与灼烧可同挂）"
+    },
+    {
+      "id": "freeze",
+      "name": "冻结",
+      "color": "#A8E6FF",
+      "color_name": "冻晶",
+      "tier_note": "冻结时长随档↑",
+      "summary": "短暂硬控冻结（强于减速）"
+    },
+    {
+      "id": "knock",
+      "name": "击退",
+      "color": "#D4A574",
+      "color_name": "撞棕",
+      "tier_note": "击退距离随档↑",
+      "summary": "命中强力击退"
+    },
+    {
+      "id": "grow",
+      "name": "蓄势",
+      "color": "#8B5A2B",
+      "color_name": "煤褐",
+      "tier_note": "越远伤害增益随档↑",
+      "summary": "飞行越远伤害越高"
+    },
+    {
+      "id": "shrink",
+      "name": "褪势",
+      "color": "#E8B4B8",
+      "color_name": "退粉",
+      "tier_note": "初伤/衰减斜率随档变",
+      "summary": "出发伤害高，随飞行衰减"
+    },
+    {
+      "id": "orbit",
+      "name": "环绕",
+      "color": "#B8A9C9",
+      "color_name": "轨紫",
+      "tier_note": "环绕圈数/半径随档↑",
+      "summary": "先绕猫短轨再外飞"
+    },
+    {
+      "id": "hang",
+      "name": "滞空",
+      "color": "#9E9E9E",
+      "color_name": "滞灰",
+      "tier_note": "悬停时长随档↑",
+      "summary": "先悬停再沿瞄准飞出"
+    },
+    {
+      "id": "attract",
+      "name": "吸引",
+      "color": "#7E57C2",
+      "color_name": "吸紫",
+      "tier_note": "吸引半径/力度随档↑",
+      "summary": "吸附附近敌人或掉落"
+    },
+    {
+      "id": "crit",
+      "name": "暴击",
+      "color": "#FFD700",
+      "color_name": "暴金",
+      "tier_note": "暴击率/倍率随档↑",
+      "summary": "概率暴击"
+    },
+    {
+      "id": "chain",
+      "name": "连锁",
+      "color": "#4FC3F7",
+      "color_name": "链青",
+      "tier_note": "跳跃次数/衰减随档↑",
+      "summary": "命中后跳电邻近敌人"
+    },
+    {
+      "id": "return",
+      "name": "折返",
+      "color": "#FF8A65",
+      "color_name": "返橙",
+      "tier_note": "折返距离/次数随档↑",
+      "summary": "飞出后折返回程"
+    },
+    {
+      "id": "trail",
+      "name": "余痕",
+      "color": "#FF7043",
+      "color_name": "痕橙",
+      "tier_note": "痕迹伤/时长随档↑",
+      "summary": "弹道留下短暂伤害痕迹"
+    },
+    {
+      "id": "siphon",
+      "name": "汲取",
+      "color": "#E91E63",
+      "color_name": "汲玫",
+      "tier_note": "回血量随档↑",
+      "summary": "命中微量回血"
+    },
+    {
+      "id": "drill",
+      "name": "钻击",
+      "color": "#90A4AE",
+      "color_name": "钻灰",
+      "tier_note": "同目标可命中次数随档↑",
+      "summary": "同一敌人可被该弹多次命中"
+    },
+    {
+      "id": "shock",
+      "name": "感电",
+      "color": "#FFEB3B",
+      "color_name": "电黄",
+      "tier_note": "眩晕时长随档↑",
+      "summary": "命中触电短暂眩晕"
+    },
+    {
+      "id": "fear",
+      "name": "恐惧",
+      "color": "#FFF59D",
+      "color_name": "惧黄",
+      "tier_note": "恐惧时长随档↑",
+      "summary": "短时迫使敌人逃离"
+    },
+    {
+      "id": "confuse",
+      "name": "混乱",
+      "color": "#CE93D8",
+      "color_name": "惑粉",
+      "tier_note": "混乱时长随档↑",
+      "summary": "短时打乱敌人走位"
+    },
+    {
+      "id": "heavy",
+      "name": "重液",
+      "color": "#5D4037",
+      "color_name": "重棕",
+      "tier_note": "伤害体型增益随档↑",
+      "summary": "伤害↑、弹体↑、弹速↓"
+    },
+    {
+      "id": "light",
+      "name": "轻雾",
+      "color": "#ECEFF1",
+      "color_name": "轻雾",
+      "tier_note": "弹速增益随档↑",
+      "summary": "弹速↑、伤害略↓"
+    },
+    {
+      "id": "mark",
+      "name": "烙印",
+      "color": "#EF5350",
+      "color_name": "印红",
+      "tier_note": "标记时长/易伤随档↑",
+      "summary": "命中标记，后续液体弹对该目标伤害↑"
+    }
+  ],
   "ingredients": [
     {
       "id": "lemon",
@@ -127,6 +389,446 @@
       "quality": 3,
       "special": "仅自身<30%血时伤害↑",
       "note": "仅自身<30%血时伤害↑"
+    },
+    {
+      "id": "glass_shard",
+      "name": "碎璃片",
+      "flag": "pierce",
+      "cost": "弹体↓",
+      "color": "#E8F4FF",
+      "color_name": "冰白",
+      "quality": 2,
+      "special": "更高档穿透；弹体变薄",
+      "note": "更高档穿透；弹体变薄"
+    },
+    {
+      "id": "kiwi",
+      "name": "猕猴桃",
+      "flag": "split",
+      "cost": null,
+      "color": "#9B5DE5",
+      "color_name": "莓紫",
+      "quality": 2,
+      "special": "命中三向分裂",
+      "note": "命中三向分裂"
+    },
+    {
+      "id": "coconut",
+      "name": "椰子",
+      "flag": "aoe",
+      "cost": "弹速↓↓",
+      "color": "#5CB85C",
+      "color_name": "瓜绿",
+      "quality": 3,
+      "special": "大爆溅；弹明显变慢",
+      "note": "大爆溅；弹明显变慢"
+    },
+    {
+      "id": "wasabi",
+      "name": "芥末",
+      "flag": "burn",
+      "cost": "射程↓",
+      "color": "#FF6B2D",
+      "color_name": "椒橙",
+      "quality": 3,
+      "special": "强灼烧；射程缩短",
+      "note": "强灼烧；射程缩短"
+    },
+    {
+      "id": "frost_syrup",
+      "name": "霜糖浆",
+      "flag": "slow",
+      "cost": null,
+      "color": "#7AA7FF",
+      "color_name": "霜蓝",
+      "quality": 2,
+      "special": "更久的减速",
+      "note": "更久的减速"
+    },
+    {
+      "id": "ginger_ale",
+      "name": "姜汁汽水",
+      "flag": "haste",
+      "cost": null,
+      "color": "#3ECFCF",
+      "color_name": "气青",
+      "quality": 2,
+      "special": "弹速↑+中等追踪",
+      "note": "弹速↑+中等追踪"
+    },
+    {
+      "id": "molasses",
+      "name": "糖蜜",
+      "flag": "sticky",
+      "cost": "弹速↓",
+      "color": "#F2CC38",
+      "color_name": "蜜黄",
+      "quality": 3,
+      "special": "重黏着；弹速↓",
+      "note": "重黏着；弹速↓"
+    },
+    {
+      "id": "basil",
+      "name": "罗勒",
+      "flag": "curve",
+      "cost": null,
+      "color": "#5CDBA0",
+      "color_name": "薄荷",
+      "quality": 1,
+      "special": "轻弯弹道",
+      "note": "轻弯弹道"
+    },
+    {
+      "id": "gold_leaf",
+      "name": "金箔",
+      "flag": "harvest",
+      "cost": "稀有掉落",
+      "color": "#F2A33A",
+      "color_name": "星金",
+      "quality": 4,
+      "special": "击杀掉落大幅↑",
+      "note": "击杀掉落大幅↑"
+    },
+    {
+      "id": "dark_cocoa",
+      "name": "黑巧碎",
+      "flag": "rage",
+      "cost": "仅<20%血生效",
+      "color": "#FF4D6D",
+      "color_name": "黑红",
+      "quality": 4,
+      "special": "极低血时伤害暴增",
+      "note": "极低血时伤害暴增"
+    },
+    {
+      "id": "mist",
+      "name": "雾滴",
+      "flag": "ghost",
+      "cost": null,
+      "color": "#C8D0E8",
+      "color_name": "幽灵灰",
+      "quality": 1,
+      "special": "穿过障碍",
+      "note": "穿过障碍"
+    },
+    {
+      "id": "ectoplasm",
+      "name": "灵胶",
+      "flag": "ghost",
+      "cost": "伤害↓",
+      "color": "#C8D0E8",
+      "color_name": "幽灵灰",
+      "quality": 3,
+      "special": "稳定穿障；单发伤害略↓",
+      "note": "稳定穿障；单发伤害略↓"
+    },
+    {
+      "id": "rubber_bead",
+      "name": "弹力珠",
+      "flag": "bounce",
+      "cost": null,
+      "color": "#FFE08A",
+      "color_name": "弹黄",
+      "quality": 2,
+      "special": "碰壁/碰敌反弹",
+      "note": "碰壁/碰敌反弹"
+    },
+    {
+      "id": "pingpong_candy",
+      "name": "乒乓糖",
+      "flag": "bounce",
+      "cost": "伤害↓",
+      "color": "#FFE08A",
+      "color_name": "弹黄",
+      "quality": 3,
+      "special": "多次反弹；单次伤害↓",
+      "note": "多次反弹；单次伤害↓"
+    },
+    {
+      "id": "nightshade",
+      "name": "龙葵",
+      "flag": "poison",
+      "cost": null,
+      "color": "#6BCB77",
+      "color_name": "毒绿",
+      "quality": 2,
+      "special": "中毒 DoT",
+      "note": "中毒 DoT"
+    },
+    {
+      "id": "venom_melon",
+      "name": "毒瓜丁",
+      "flag": "poison",
+      "cost": "弹速↓",
+      "color": "#6BCB77",
+      "color_name": "毒绿",
+      "quality": 3,
+      "special": "强毒；弹速↓",
+      "note": "强毒；弹速↓"
+    },
+    {
+      "id": "dry_ice",
+      "name": "干冰",
+      "flag": "freeze",
+      "cost": "射速↓",
+      "color": "#A8E6FF",
+      "color_name": "冻晶",
+      "quality": 2,
+      "special": "短暂冻结；射速↓",
+      "note": "短暂冻结；射速↓"
+    },
+    {
+      "id": "absolute_zero",
+      "name": "绝零晶",
+      "flag": "freeze",
+      "cost": "射速↓↓",
+      "color": "#A8E6FF",
+      "color_name": "冻晶",
+      "quality": 4,
+      "special": "较长冻结；射速明显↓",
+      "note": "较长冻结；射速明显↓"
+    },
+    {
+      "id": "peppercorn",
+      "name": "胡椒粒",
+      "flag": "knock",
+      "cost": null,
+      "color": "#D4A574",
+      "color_name": "撞棕",
+      "quality": 1,
+      "special": "命中击退",
+      "note": "命中击退"
+    },
+    {
+      "id": "anvil_sugar",
+      "name": "砧糖",
+      "flag": "knock",
+      "cost": "弹速↓",
+      "color": "#D4A574",
+      "color_name": "撞棕",
+      "quality": 3,
+      "special": "强击退；弹速↓",
+      "note": "强击退；弹速↓"
+    },
+    {
+      "id": "coal_syrup",
+      "name": "煤糖浆",
+      "flag": "grow",
+      "cost": null,
+      "color": "#8B5A2B",
+      "color_name": "煤褐",
+      "quality": 2,
+      "special": "飞行越远伤害越高",
+      "note": "飞行越远伤害越高"
+    },
+    {
+      "id": "aged_spirit",
+      "name": "陈酿液",
+      "flag": "grow",
+      "cost": "近距伤↓",
+      "color": "#8B5A2B",
+      "color_name": "煤褐",
+      "quality": 3,
+      "special": "远距高伤；近距偏弱",
+      "note": "远距高伤；近距偏弱"
+    },
+    {
+      "id": "sherbet",
+      "name": "冰沙",
+      "flag": "shrink",
+      "cost": "尾段伤低",
+      "color": "#E8B4B8",
+      "color_name": "退粉",
+      "quality": 2,
+      "special": "初段高伤，随后衰减",
+      "note": "初段高伤，随后衰减"
+    },
+    {
+      "id": "balloon_gum",
+      "name": "气球糖",
+      "flag": "shrink",
+      "cost": "尾段伤更低",
+      "color": "#E8B4B8",
+      "color_name": "退粉",
+      "quality": 3,
+      "special": "初段暴打，远端很弱",
+      "note": "初段暴打，远端很弱"
+    },
+    {
+      "id": "planet_tea",
+      "name": "行星茶",
+      "flag": "orbit",
+      "cost": "初段难控",
+      "color": "#B8A9C9",
+      "color_name": "轨紫",
+      "quality": 2,
+      "special": "先环绕再外飞",
+      "note": "先环绕再外飞"
+    },
+    {
+      "id": "gravity_jam",
+      "name": "重力酱",
+      "flag": "hang",
+      "cost": "出手延迟",
+      "color": "#9E9E9E",
+      "color_name": "滞灰",
+      "quality": 2,
+      "special": "先悬停再飞出",
+      "note": "先悬停再飞出"
+    },
+    {
+      "id": "magnet_salt",
+      "name": "磁盐",
+      "flag": "attract",
+      "cost": null,
+      "color": "#7E57C2",
+      "color_name": "吸紫",
+      "quality": 2,
+      "special": "吸附附近敌人",
+      "note": "吸附附近敌人"
+    },
+    {
+      "id": "lucky_clove",
+      "name": "幸运丁香",
+      "flag": "crit",
+      "cost": null,
+      "color": "#FFD700",
+      "color_name": "暴金",
+      "quality": 2,
+      "special": "提高暴击率",
+      "note": "提高暴击率"
+    },
+    {
+      "id": "thunder_fruit",
+      "name": "雷果",
+      "flag": "chain",
+      "cost": "单目标伤略↓",
+      "color": "#4FC3F7",
+      "color_name": "链青",
+      "quality": 3,
+      "special": "命中跳电邻怪",
+      "note": "命中跳电邻怪"
+    },
+    {
+      "id": "boomerang_peel",
+      "name": "回旋皮",
+      "flag": "return",
+      "cost": null,
+      "color": "#FF8A65",
+      "color_name": "返橙",
+      "quality": 2,
+      "special": "飞出后折返",
+      "note": "飞出后折返"
+    },
+    {
+      "id": "chili_oil",
+      "name": "辣油",
+      "flag": "trail",
+      "cost": null,
+      "color": "#FF7043",
+      "color_name": "痕橙",
+      "quality": 2,
+      "special": "弹道留下灼痕",
+      "note": "弹道留下灼痕"
+    },
+    {
+      "id": "vampire_berry",
+      "name": "吸血莓",
+      "flag": "siphon",
+      "cost": "基础伤略↓",
+      "color": "#E91E63",
+      "color_name": "汲玫",
+      "quality": 3,
+      "special": "命中微量回血",
+      "note": "命中微量回血"
+    },
+    {
+      "id": "corkscrew",
+      "name": "螺丝锥糖",
+      "flag": "drill",
+      "cost": null,
+      "color": "#90A4AE",
+      "color_name": "钻灰",
+      "quality": 2,
+      "special": "同一敌人可被该弹多次命中",
+      "note": "同一敌人可被该弹多次命中"
+    },
+    {
+      "id": "lemon_battery",
+      "name": "柠檬电池",
+      "flag": "shock",
+      "cost": null,
+      "color": "#FFEB3B",
+      "color_name": "电黄",
+      "quality": 2,
+      "special": "命中感电眩晕",
+      "note": "命中感电眩晕"
+    },
+    {
+      "id": "ghost_pepper",
+      "name": "鬼椒",
+      "flag": "fear",
+      "cost": "伤害↓",
+      "color": "#FFF59D",
+      "color_name": "惧黄",
+      "quality": 2,
+      "special": "短时恐惧；伤害↓",
+      "note": "短时恐惧；伤害↓"
+    },
+    {
+      "id": "kaleido_syrup",
+      "name": "万花糖浆",
+      "flag": "confuse",
+      "cost": null,
+      "color": "#CE93D8",
+      "color_name": "惑粉",
+      "quality": 2,
+      "special": "短时混乱走位",
+      "note": "短时混乱走位"
+    },
+    {
+      "id": "iron_honey",
+      "name": "铁蜜",
+      "flag": "heavy",
+      "cost": "弹速↓",
+      "color": "#5D4037",
+      "color_name": "重棕",
+      "quality": 2,
+      "special": "伤害↑弹体↑；弹速↓",
+      "note": "伤害↑弹体↑；弹速↓"
+    },
+    {
+      "id": "cotton_candy",
+      "name": "棉花糖",
+      "flag": "light",
+      "cost": "伤害↓",
+      "color": "#ECEFF1",
+      "color_name": "轻雾",
+      "quality": 1,
+      "special": "弹速↑；伤害↓",
+      "note": "弹速↑；伤害↓"
+    },
+    {
+      "id": "brand_ink",
+      "name": "烙印墨",
+      "flag": "mark",
+      "cost": null,
+      "color": "#EF5350",
+      "color_name": "印红",
+      "quality": 3,
+      "special": "命中烙印，后续弹对该目标易伤",
+      "note": "命中烙印，后续弹对该目标易伤"
+    },
+    {
+      "id": "espresso",
+      "name": "浓缩咖啡",
+      "flag": "haste",
+      "cost": "射程↓",
+      "color": "#3ECFCF",
+      "color_name": "气青",
+      "quality": 3,
+      "special": "高档疾弹；射程略↓",
+      "note": "高档疾弹；射程略↓"
     }
   ],
   "shakers": [
@@ -165,6 +867,61 @@
       "unlock": "elite_or_chest",
       "special": "16 发小快弹，单发伤害低",
       "note": "16 发小快弹，单发伤害低"
+    },
+    {
+      "id": "twin",
+      "name": "双联杯",
+      "shots": 8,
+      "pattern": "dual",
+      "dmg": 0.9,
+      "fire_rate": 1.0,
+      "bullet_scale": 0.95,
+      "unlock": "elite_or_chest",
+      "special": "左右双道各发，覆盖更宽",
+      "note": "左右双道各发，覆盖更宽"
+    },
+    {
+      "id": "mortar",
+      "name": "研钵杯",
+      "shots": 3,
+      "pattern": "straight",
+      "dmg": 1.8,
+      "fire_rate": 0.7,
+      "bullet_scale": 1.45,
+      "unlock": "boss_or_chest",
+      "special": "少发重弹，单发伤害高",
+      "note": "少发重弹，单发伤害高"
+    },
+    {
+      "id": "atomizer",
+      "name": "喷雾壶",
+      "shots": 12,
+      "pattern": "cone5",
+      "dmg": 0.45,
+      "fire_rate": 1.25,
+      "bullet_scale": 0.55,
+      "unlock": "elite_or_chest",
+      "special": "锥形五向喷雾，适合近中距清杂",
+      "note": "锥形五向喷雾，适合近中距清杂"
     }
-  ]
+  ],
+  "counts": {
+    "ingredients": 50,
+    "shakers": 6,
+    "flags": 32
+  },
+  "principles_summary": {
+    "from_isaac": [
+      "把效果做成正交 tear/shot flags，组合靠叠 flag 而非点名道具",
+      "一 flag 一可读外观色层，玩家靠颜色理解组合",
+      "强效果带代价（弹速/射程/射速/条件触发）",
+      "品质分层（0–4）控制掉落与强度预期"
+    ],
+    "from_noita": [
+      "杯子≈法杖：决定发数、弹道 pattern、基础倍率",
+      "素材≈修正：写入同一 shotState，merge 后整杯连射共用",
+      "同 flag 多次装入≈同修正叠乘/叠档，不写互斥表",
+      "multicast/触发类留给后续版本，本版用杯子 pattern 表达多发"
+    ]
+  }
 }
