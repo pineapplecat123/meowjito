@@ -9,251 +9,266 @@
 :root{
   --bg:#14161d; --card:#1e212b; --card2:#262a36; --line:#343947;
   --text:#eef0f6; --muted:#9aa1b4; --accent:#f2a33a; --accent2:#ffcb7a;
-  --ok:#3ecf8e; --r:14px;
+  --ok:#3ecf8e; --wait:#7aa7ff; --r:14px;
 }
-*{box-sizing:border-box}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--text)}
 body{font:16px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;
-  padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) calc(28px + env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));
-  overscroll-behavior-y:contain}
-.wrap{max-width:1100px;margin:0 auto}
-h1{font-size:clamp(20px,5vw,24px);margin:8px 0 4px}
-.sub{color:var(--muted);font-size:14px;margin:0 0 14px}
+  padding:env(safe-area-inset-top) 0 calc(28px + env(safe-area-inset-bottom))}
+.wrap{max-width:1100px;margin:0 auto;padding:12px 14px}
+h1{font-size:22px;margin:8px 0 4px}
+.sub{color:var(--muted);font-size:13px;margin:0 0 12px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:14px;margin:0 0 14px}
-h2{font-size:17px;margin:0 0 10px;color:var(--accent2)}
-.rules{font-size:14px;color:var(--muted);margin:0;padding-left:1.2em}
+h2{font-size:16px;margin:0 0 10px;color:var(--accent2)}
+.rules{font-size:13px;color:var(--muted);margin:0;padding-left:1.15em}
 .rules li{margin:4px 0}
-.toolbar{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px;align-items:center}
-.toolbar input[type=search]{
-  flex:1 1 160px;min-width:0;height:40px;border-radius:10px;border:1px solid var(--line);
-  background:var(--card2);color:var(--text);padding:0 12px;font-size:16px}
-.toolbar select{
-  height:40px;border-radius:10px;border:1px solid var(--line);background:var(--card2);color:var(--text);
-  padding:0 10px;font-size:14px}
-.hint{font-size:12px;color:var(--muted);margin:0 0 8px}
-.scroll{overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;
-  border:1px solid var(--line);border-radius:10px;background:var(--card2);
-  max-height:min(70vh,640px);touch-action:pan-x pan-y}
-table{width:100%;border-collapse:separate;border-spacing:0;font-size:14px;min-width:720px}
-th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
-th{color:var(--accent2);font-weight:600;white-space:nowrap;background:#2a2f3d;position:sticky;top:0;z-index:2}
-td code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;color:var(--ok)}
+.toolbar{display:flex;flex-direction:column;gap:10px;margin-bottom:12px;position:sticky;top:0;z-index:5;
+  background:rgba(20,22,29,.92);backdrop-filter:blur(8px);padding:8px 0;margin-top:-4px}
+.chips{display:flex;gap:8px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding-bottom:2px}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;min-height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--line);
+  background:var(--card2);color:var(--text);font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+.chip.on{background:var(--accent);color:#231503;border-color:var(--accent)}
+.search{width:100%;font:inherit;font-size:16px;color:var(--text);background:var(--card2);
+  border:1px solid var(--line);border-radius:12px;padding:12px 14px;min-height:48px;outline:none}
+.search:focus{border-color:var(--accent)}
+.view-toggle{display:flex;gap:8px}
+.view-toggle .chip{min-width:72px}
+.scroll{overflow:auto;-webkit-overflow-scrolling:touch;touch-action:pan-x pan-y;overscroll-behavior:contain;
+  border-radius:12px;border:1px solid var(--line)}
+table{width:100%;border-collapse:collapse;font-size:14px;min-width:680px}
+th,td{padding:11px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{color:var(--accent2);font-weight:600;white-space:nowrap;background:var(--card2);position:sticky;top:0;z-index:1}
+td code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;color:var(--ok)}
 .swatch{display:inline-block;width:12px;height:12px;border-radius:50%;border:1px solid rgba(255,255,255,.35);
   vertical-align:-1px;margin-right:6px;box-shadow:0 0 0 1px rgba(0,0,0,.35)}
-.badge{display:inline-block;font-size:12px;font-weight:700;border-radius:999px;padding:2px 8px;background:var(--bg);color:var(--muted)}
+.badge{display:inline-block;font-size:12px;font-weight:700;border-radius:999px;padding:2px 8px;background:var(--card2);color:var(--muted)}
 .badge.q1{color:#3ecf8e}.badge.q2{color:#f2cc38}.badge.q3{color:#ff8a80}
-.special{color:var(--text);min-width:10em}
-.meta{font-size:13px;color:var(--muted);margin-top:8px}
-a{color:#7aa7ff}
+.special{color:var(--text)}
+.meta{font-size:12px;color:var(--muted);margin-top:10px}
 .cards{display:none;flex-direction:column;gap:10px}
-.item{
-  background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:12px;
-  display:grid;gap:6px}
-.item .top{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
-.item .name{font-weight:700;font-size:16px}
-.item .row{display:flex;flex-wrap:wrap;gap:6px 10px;font-size:13px;color:var(--muted)}
-.item .row b{color:var(--text);font-weight:600}
-.item .note{font-size:14px;line-height:1.45;margin-top:2px}
-.empty{color:var(--muted);font-size:14px;padding:8px 0}
+.item{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.item .name{font-size:17px;font-weight:700}
+.item .row{display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:6px;font-size:13px;color:var(--muted)}
+.item .row b{color:var(--text);font-weight:500}
+.item .desc{margin-top:8px;font-size:14px}
+.empty{text-align:center;color:var(--muted);padding:24px 8px}
+.hidden{display:none!important}
 @media (max-width:720px){
-  .scroll{display:none}
+  body{font-size:15px}
+  h1{font-size:20px}
+  .table-wrap{display:none}
   .cards{display:flex}
-  .hint{display:none}
-  table{min-width:0}
+  .chip{min-height:44px}
+}
+@media (min-width:721px){
+  .cards.force{display:flex}
+  .table-wrap.force-hide{display:none}
 }
 </style>
 </head>
 <body>
 <div class="wrap">
   <h1>meowjito 道具总表</h1>
-  <p class="sub">权威数据源 · 程序 / 美术一律按此表 · JSON：同目录 <code>data.json</code>（权威副本也在 <code>data/design/item_catalog.json</code>）</p>
+  <p class="sub">权威数据 · 可筛选 / 可搜索 · 手机默认卡片，横滑看表</p>
 
   <section class="card">
     <h2>规则摘要</h2>
     <ul class="rules">
-      <li>三槽：base → mod → catalyst（可空）；摇一次耗材，锁 <code>shotState = merge(flags)</code></li>
-      <li>同 flag 叠层 +1 档；无命名协同；一 flag 一色层叠加（不平均混色）</li>
-      <li>杯子管 shots / pattern / 射速；打空再装再摇；开火不耗材</li>
-      <li>背包上限 12；掉落：小怪 30% 素材；精英必掉 base +20% catalyst；Boss 必掉 catalyst</li>
+      <li>三槽 base → mod → catalyst；摇一次耗材，锁 <span class="mono">shotState = merge(flags)</span></li>
+      <li>同 flag +1 档；无命名协同；一 flag 一色层叠加</li>
+      <li>杯子管 shots / pattern；打空再装；背包 12</li>
     </ul>
   </section>
 
-  <section class="card">
+  <section class="card" id="ingSection">
     <h2>素材 ingredients</h2>
     <div class="toolbar">
-      <input id="ingSearch" type="search" placeholder="搜索 id / 名 / flag / 特殊…" enterkeyhint="search" autocomplete="off">
-      <select id="ingSlot" aria-label="槽位筛选">
-        <option value="">全部槽位</option>
-        <option value="base">base</option>
-        <option value="mod">mod</option>
-        <option value="catalyst">catalyst</option>
-      </select>
+      <div class="chips" id="slotChips" role="tablist" aria-label="槽位筛选">
+        <button class="chip on" data-slot="all" type="button">全部</button>
+        <button class="chip" data-slot="base" type="button">base</button>
+        <button class="chip" data-slot="mod" type="button">mod</button>
+        <button class="chip" data-slot="catalyst" type="button">catalyst</button>
+      </div>
+      <input class="search" id="ingSearch" type="search" placeholder="搜索 id / 名 / flag / 特殊…" enterkeyhint="search">
+      <div class="view-toggle">
+        <button class="chip on" id="viewCards" type="button">卡片</button>
+        <button class="chip" id="viewTable" type="button">表格</button>
+      </div>
     </div>
-    <p class="hint">宽表可左右滑动；手机端自动切成卡片。</p>
-    <div class="scroll">
-      <table id="ingTable">
-        <thead>
-          <tr>
-            <th>id</th><th>名</th><th>槽</th><th>flag</th><th>代价</th><th>色</th><th>品质</th><th>特殊</th>
-          </tr>
-        </thead>
-        <tbody></tbody>
-      </table>
+    <div class="table-wrap scroll" id="ingTableWrap">
+      <table id="ingTable"><thead><tr>
+        <th>id</th><th>名</th><th>槽</th><th>flag</th><th>代价</th><th>色</th><th>品质</th><th>特殊</th>
+      </tr></thead><tbody></tbody></table>
     </div>
-    <div id="ingCards" class="cards" aria-live="polite"></div>
+    <div class="cards" id="ingCards"></div>
+    <p class="empty hidden" id="ingEmpty">没有匹配的素材</p>
   </section>
 
-  <section class="card">
+  <section class="card" id="shakerSection">
     <h2>杯子 shakers</h2>
-    <div class="toolbar">
-      <input id="shSearch" type="search" placeholder="搜索 id / 名 / pattern / 特殊…" enterkeyhint="search" autocomplete="off">
+    <input class="search" id="shSearch" type="search" placeholder="搜索杯子…" enterkeyhint="search" style="margin-bottom:12px">
+    <div class="table-wrap scroll" id="shTableWrap">
+      <table id="shakerTable"><thead><tr>
+        <th>id</th><th>名</th><th>shots</th><th>pattern</th><th>dmg</th><th>fireRate</th><th>弹体</th><th>解锁</th><th>特殊</th>
+      </tr></thead><tbody></tbody></table>
     </div>
-    <p class="hint">宽表可左右滑动；手机端自动切成卡片。</p>
-    <div class="scroll">
-      <table id="shakerTable">
-        <thead>
-          <tr>
-            <th>id</th><th>名</th><th>shots</th><th>pattern</th><th>dmg</th><th>fireRate</th><th>弹体</th><th>解锁</th><th>特殊</th>
-          </tr>
-        </thead>
-        <tbody></tbody>
-      </table>
-    </div>
-    <div id="shCards" class="cards" aria-live="polite"></div>
-    <p class="meta">样式参考 revolver-rush companion/bullet-editor · companion/props-table</p>
+    <div class="cards" id="shCards"></div>
   </section>
+
+  <p class="meta">数据来自 <span class="mono">data.json</span> / <span class="mono">item_catalog.json</span></p>
 </div>
 <script>
-async function loadData(){
-  try{
-    const res = await fetch('data.json', {cache:'no-store'});
-    if(res.ok) return await res.json();
-  }catch(e){}
-  return null;
-}
-
 const FALLBACK = {
-  "ingredients": [
-    {"id":"lemon","name":"柠檬","slot":"base","flag":"pierce","cost":null,"color":"#E8F4FF","color_name":"冰白","quality":1,"special":"穿透，可穿怪"},
-    {"id":"blueberry","name":"蓝莓","slot":"base","flag":"split","cost":null,"color":"#9B5DE5","color_name":"莓紫","quality":1,"special":"命中分裂"},
-    {"id":"watermelon","name":"西瓜","slot":"base","flag":"aoe","cost":"弹速↓","color":"#5CB85C","color_name":"瓜绿","quality":2,"special":"爆炸范围伤；弹速↓"},
-    {"id":"chili","name":"辣椒","slot":"base","flag":"burn","cost":"射程↓","color":"#FF6B2D","color_name":"椒橙","quality":2,"special":"灼烧 DoT；射程↓"},
-    {"id":"ice","name":"冰块","slot":"mod","flag":"slow","cost":null,"color":"#7AA7FF","color_name":"霜蓝","quality":1,"special":"减速"},
-    {"id":"soda","name":"气泡水","slot":"mod","flag":"haste","cost":null,"color":"#3ECFCF","color_name":"气青","quality":1,"special":"弹速↑，轻微追踪"},
-    {"id":"honey","name":"蜂蜜","slot":"mod","flag":"sticky","cost":null,"color":"#F2CC38","color_name":"蜜黄","quality":2,"special":"黏着减速（更重/更久）"},
-    {"id":"mint","name":"薄荷","slot":"mod","flag":"curve","cost":null,"color":"#5CDBA0","color_name":"薄荷","quality":2,"special":"弹道弯曲"},
-    {"id":"stardust","name":"星砂","slot":"catalyst","flag":"harvest","cost":null,"color":"#F2A33A","color_name":"星金","quality":3,"special":"击杀掉落↑"},
-    {"id":"blacksugar","name":"黑糖","slot":"catalyst","flag":"rage","cost":"仅<30%血生效","color":"#FF4D6D","color_name":"黑红","quality":3,"special":"仅自身<30%血时伤害↑"}
+  ingredients: [
+    {id:"lemon",name:"柠檬",slot:"base",flag:"pierce",cost:null,color:"#E8F4FF",color_name:"冰白",quality:1,special:"穿透，可穿怪"},
+    {id:"blueberry",name:"蓝莓",slot:"base",flag:"split",cost:null,color:"#9B5DE5",color_name:"莓紫",quality:1,special:"命中分裂"},
+    {id:"watermelon",name:"西瓜",slot:"base",flag:"aoe",cost:"弹速↓",color:"#5CB85C",color_name:"瓜绿",quality:2,special:"爆炸范围伤；弹速↓"},
+    {id:"chili",name:"辣椒",slot:"base",flag:"burn",cost:"射程↓",color:"#FF6B2D",color_name:"椒橙",quality:2,special:"灼烧 DoT；射程↓"},
+    {id:"ice",name:"冰块",slot:"mod",flag:"slow",cost:null,color:"#7AA7FF",color_name:"霜蓝",quality:1,special:"减速"},
+    {id:"soda",name:"气泡水",slot:"mod",flag:"haste",cost:null,color:"#3ECFCF",color_name:"气青",quality:1,special:"弹速↑，轻微追踪"},
+    {id:"honey",name:"蜂蜜",slot:"mod",flag:"sticky",cost:null,color:"#F2CC38",color_name:"蜜黄",quality:2,special:"黏着减速（更重/更久）"},
+    {id:"mint",name:"薄荷",slot:"mod",flag:"curve",cost:null,color:"#5CDBA0",color_name:"薄荷",quality:2,special:"弹道弯曲"},
+    {id:"stardust",name:"星砂",slot:"catalyst",flag:"harvest",cost:null,color:"#F2A33A",color_name:"星金",quality:3,special:"击杀掉落↑"},
+    {id:"blacksugar",name:"黑糖",slot:"catalyst",flag:"rage",cost:"仅<30%血生效",color:"#FF4D6D",color_name:"黑红",quality:3,special:"仅自身<30%血时伤害↑"}
   ],
-  "shakers": [
-    {"id":"tin","name":"标准锡杯","shots":10,"pattern":"straight","dmg":1.0,"fire_rate":1.0,"bullet_scale":1.0,"unlock":"开局","special":"开局默认，10 发直线"},
-    {"id":"wide","name":"阔口杯","shots":5,"pattern":"split3","dmg":0.85,"fire_rate":1.0,"bullet_scale":1.0,"unlock":"精英/宝箱","special":"每发再劈成 3 小弹（split3）"},
-    {"id":"flute","name":"细颈瓶","shots":16,"pattern":"straight","dmg":0.55,"fire_rate":1.4,"bullet_scale":0.7,"unlock":"精英/宝箱","special":"16 发小快弹，单发伤害低"}
+  shakers: [
+    {id:"tin",name:"标准锡杯",shots:10,pattern:"straight",dmg:1,fire_rate:1,bullet_scale:1,unlock:"开局",special:"开局默认，10 发直线"},
+    {id:"wide",name:"阔口杯",shots:5,pattern:"split3",dmg:0.85,fire_rate:1,bullet_scale:1,unlock:"精英/宝箱",special:"每发再劈成 3 小弹（split3）"},
+    {id:"flute",name:"细颈瓶",shots:16,pattern:"straight",dmg:0.55,fire_rate:1.4,bullet_scale:0.7,unlock:"精英/宝箱",special:"16 发小快弹，单发伤害低"}
   ]
 };
 
-function matchText(hay, q){
-  if(!q) return true;
-  return hay.toLowerCase().includes(q.toLowerCase());
+let DATA = FALLBACK;
+let slot = "all";
+let view = window.matchMedia("(max-width:720px)").matches ? "cards" : "table";
+
+function unlockLabel(u){
+  if (u === "start") return "开局";
+  if (u === "elite_or_chest") return "精英/宝箱";
+  return u || "—";
 }
 
-function renderIngredients(data){
-  const q = document.getElementById('ingSearch').value.trim();
-  const slot = document.getElementById('ingSlot').value;
-  const rows = data.ingredients.filter(r => {
-    if(slot && r.slot !== slot) return false;
-    const blob = [r.id,r.name,r.slot,r.flag,r.cost||'',r.color_name,r.special].join(' ');
-    return matchText(blob, q);
+function noteOf(r){ return r.special || r.note || "—"; }
+
+async function load(){
+  try{
+    const res = await fetch("./data.json", {cache:"no-store"});
+    if (res.ok){
+      const j = await res.json();
+      if (j.ingredients && j.shakers) DATA = j;
+    }
+  }catch(_){}
+  renderAll();
+}
+
+function filteredIngredients(){
+  const q = (document.getElementById("ingSearch").value || "").trim().toLowerCase();
+  return DATA.ingredients.filter(r => {
+    if (slot !== "all" && r.slot !== slot) return false;
+    if (!q) return true;
+    const blob = [r.id,r.name,r.slot,r.flag,r.cost,r.color_name,noteOf(r)].join(" ").toLowerCase();
+    return blob.includes(q);
   });
-  const tbody = document.querySelector('#ingTable tbody');
-  const cards = document.getElementById('ingCards');
-  tbody.innerHTML = '';
-  cards.innerHTML = '';
-  if(!rows.length){
-    cards.innerHTML = '<div class="empty">没有匹配的素材</div>';
-    return;
-  }
+}
+
+function filteredShakers(){
+  const q = (document.getElementById("shSearch").value || "").trim().toLowerCase();
+  return DATA.shakers.filter(r => {
+    if (!q) return true;
+    const blob = [r.id,r.name,r.pattern,unlockLabel(r.unlock),noteOf(r)].join(" ").toLowerCase();
+    return blob.includes(q);
+  });
+}
+
+function renderIngredients(){
+  const rows = filteredIngredients();
+  const tb = document.querySelector("#ingTable tbody");
+  const cards = document.getElementById("ingCards");
+  const empty = document.getElementById("ingEmpty");
+  tb.innerHTML = "";
+  cards.innerHTML = "";
+  empty.classList.toggle("hidden", rows.length > 0);
   rows.forEach(r => {
-    const tr = document.createElement('tr');
-    tr.innerHTML = `
-      <td><code>${r.id}</code></td>
-      <td>${r.name}</td>
-      <td>${r.slot}</td>
-      <td><code>${r.flag}</code></td>
-      <td>${r.cost || '—'}</td>
-      <td><span class="swatch" style="background:${r.color}"></span>${r.color_name}</td>
-      <td><span class="badge q${r.quality}">Q${r.quality}</span></td>
-      <td class="special">${r.special}</td>`;
-    tbody.appendChild(tr);
-    const card = document.createElement('article');
-    card.className = 'item';
-    card.innerHTML = `
-      <div class="top">
-        <div class="name"><span class="swatch" style="background:${r.color}"></span>${r.name} <code>${r.id}</code></div>
-        <span class="badge q${r.quality}">Q${r.quality}</span>
-      </div>
-      <div class="row"><span><b>槽</b> ${r.slot}</span><span><b>flag</b> <code>${r.flag}</code></span><span><b>代价</b> ${r.cost || '—'}</span><span><b>色</b> ${r.color_name}</span></div>
-      <div class="note">${r.special}</div>`;
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td><code>${r.id}</code></td><td>${r.name}</td><td>${r.slot}</td><td><code>${r.flag}</code></td>
+      <td>${r.cost || "—"}</td><td><span class="swatch" style="background:${r.color}"></span>${r.color_name || ""}</td>
+      <td><span class="badge q${r.quality}">Q${r.quality}</span></td><td class="special">${noteOf(r)}</td>`;
+    tb.appendChild(tr);
+    const card = document.createElement("div");
+    card.className = "item";
+    card.innerHTML = `<div class="name"><span class="swatch" style="background:${r.color}"></span>${r.name}
+      <span class="badge q${r.quality}">Q${r.quality}</span></div>
+      <div class="row"><span><b>id</b> <code>${r.id}</code></span><span><b>槽</b> ${r.slot}</span>
+      <span><b>flag</b> <code>${r.flag}</code></span><span><b>代价</b> ${r.cost || "—"}</span></div>
+      <div class="desc special">${noteOf(r)}</div>`;
     cards.appendChild(card);
   });
+  applyView();
 }
 
-function renderShakers(data){
-  const q = document.getElementById('shSearch').value.trim();
-  const rows = data.shakers.filter(r => {
-    const blob = [r.id,r.name,r.pattern,r.unlock,r.special,String(r.shots)].join(' ');
-    return matchText(blob, q);
-  });
-  const tbody = document.querySelector('#shakerTable tbody');
-  const cards = document.getElementById('shCards');
-  tbody.innerHTML = '';
-  cards.innerHTML = '';
-  if(!rows.length){
-    cards.innerHTML = '<div class="empty">没有匹配的杯子</div>';
-    return;
-  }
+function renderShakers(){
+  const rows = filteredShakers();
+  const tb = document.querySelector("#shakerTable tbody");
+  const cards = document.getElementById("shCards");
+  tb.innerHTML = "";
+  cards.innerHTML = "";
   rows.forEach(r => {
-    const tr = document.createElement('tr');
-    tr.innerHTML = `
-      <td><code>${r.id}</code></td>
-      <td>${r.name}</td>
-      <td>${r.shots}</td>
-      <td><code>${r.pattern}</code></td>
-      <td>${r.dmg}</td>
-      <td>${r.fire_rate}</td>
-      <td>${r.bullet_scale}</td>
-      <td>${r.unlock}</td>
-      <td class="special">${r.special}</td>`;
-    tbody.appendChild(tr);
-    const card = document.createElement('article');
-    card.className = 'item';
-    card.innerHTML = `
-      <div class="top">
-        <div class="name">${r.name} <code>${r.id}</code></div>
-        <span class="badge">${r.unlock}</span>
-      </div>
-      <div class="row">
-        <span><b>shots</b> ${r.shots}</span>
-        <span><b>pattern</b> <code>${r.pattern}</code></span>
-        <span><b>dmg</b> ${r.dmg}</span>
-        <span><b>fireRate</b> ${r.fire_rate}</span>
-        <span><b>弹体</b> ${r.bullet_scale}</span>
-      </div>
-      <div class="note">${r.special}</div>`;
+    const unlock = unlockLabel(r.unlock);
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td><code>${r.id}</code></td><td>${r.name}</td><td>${r.shots}</td><td><code>${r.pattern}</code></td>
+      <td>${r.dmg}</td><td>${r.fire_rate}</td><td>${r.bullet_scale}</td><td>${unlock}</td><td class="special">${noteOf(r)}</td>`;
+    tb.appendChild(tr);
+    const card = document.createElement("div");
+    card.className = "item";
+    card.innerHTML = `<div class="name">${r.name}</div>
+      <div class="row"><span><b>id</b> <code>${r.id}</code></span><span><b>shots</b> ${r.shots}</span>
+      <span><b>pattern</b> <code>${r.pattern}</code></span><span><b>dmg</b> ${r.dmg}</span>
+      <span><b>fireRate</b> ${r.fire_rate}</span><span><b>解锁</b> ${unlock}</span></div>
+      <div class="desc special">${noteOf(r)}</div>`;
     cards.appendChild(card);
   });
+  applyView();
 }
 
-(async () => {
-  const data = (await loadData()) || FALLBACK;
-  const redrawIng = () => renderIngredients(data);
-  const redrawSh = () => renderShakers(data);
-  document.getElementById('ingSearch').addEventListener('input', redrawIng);
-  document.getElementById('ingSlot').addEventListener('change', redrawIng);
-  document.getElementById('shSearch').addEventListener('input', redrawSh);
-  redrawIng();
-  redrawSh();
-})();
+function applyView(){
+  const tableMode = view === "table";
+  document.getElementById("viewCards").classList.toggle("on", !tableMode);
+  document.getElementById("viewTable").classList.toggle("on", tableMode);
+  ["ingTableWrap","shTableWrap"].forEach(id => {
+    const el = document.getElementById(id);
+    el.classList.toggle("force-hide", !tableMode);
+    el.style.display = tableMode ? "" : (window.matchMedia("(max-width:720px)").matches ? "none" : "");
+    if (!tableMode && window.matchMedia("(min-width:721px)").matches) el.classList.add("force-hide");
+    if (tableMode) el.classList.remove("force-hide");
+  });
+  ["ingCards","shCards"].forEach(id => {
+    const el = document.getElementById(id);
+    if (tableMode){
+      el.style.display = "none";
+      el.classList.remove("force");
+    } else {
+      el.style.display = "flex";
+      el.classList.add("force");
+    }
+  });
+}
+
+function renderAll(){ renderIngredients(); renderShakers(); }
+
+document.getElementById("slotChips").addEventListener("click", (e) => {
+  const btn = e.target.closest(".chip");
+  if (!btn) return;
+  slot = btn.dataset.slot;
+  [...document.getElementById("slotChips").children].forEach(c => c.classList.toggle("on", c === btn));
+  renderIngredients();
+});
+document.getElementById("ingSearch").addEventListener("input", renderIngredients);
+document.getElementById("shSearch").addEventListener("input", renderShakers);
+document.getElementById("viewCards").addEventListener("click", () => { view = "cards"; applyView(); });
+document.getElementById("viewTable").addEventListener("click", () => { view = "table"; applyView(); });
+
+load();
 </script>
 </body>
 </html>
