@@ -1,5 +1,9 @@
 # BOT_LOG
 
+## 2026-12-08（加载页清理缓存）
+
+- 老大：加载页右下角小按钮清理缓存。自定义 Web shell `web/meowjito_shell.html`，导出预设指向它；清 Cache Storage / SW / IndexedDB / local+sessionStorage 后带 nocache 重载。
+
 ## 2026-12-08（Pages 自动部署）
 
 - 老大：新版本自动推上 Pages。已手动刷线上为 **0.0.6**（`a7cd7e4`），含去标签 props 表。
