@@ -1,5 +1,10 @@
 # BOT_LOG
 
+## 2026-12-08（Pages 自动部署）
+
+- 老大：新版本自动推上 Pages。已手动刷线上为 **0.0.6**（`a7cd7e4`），含去标签 props 表。
+- `pages.yml` 改为：`feat/cat-b-anims` push / `workflow_dispatch` → 导出 Web + 拷贝 `companion/props-table` → 用 `GITHUB_TOKEN` 推 `gh-pages`（保留分支发布 Source；PAT 改不了 Settings→Pages）。
+
 ## 2026-12-08
 
 - 接入老大 GPT 透明底部件拼图：连通域切到 `assets/characters/parts/`，`CatVisual` 改为 Sprite2D 拼装（保留 IDLE/WALK/SHOW_AMMO/SHAKE API）。头用 sheet1 中性正脸；其余主用 sheet1。未更新 Pages。分支 `feat/cat-b-anims`。

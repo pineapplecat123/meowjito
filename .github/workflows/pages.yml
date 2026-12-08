@@ -1,27 +1,27 @@
 name: Deploy Web to GitHub Pages
 
-# 当前线上试玩由 gh-pages 分支发布（Settings → Pages：Deploy from a branch，gh-pages /）。
-# 本工作流走 GitHub Actions 部署（deploy-pages）。在 Source 仍是分支发布时，deploy 会失败，
-# 所以不要让功能分支 push 自动跑它。需要改回 Actions 发布时，先在 Settings → Pages 改 Source。
-# 更新线上内容：本地导出 Web 后，把产物推到 gh-pages（用 PAT，GITHUB_TOKEN 推送不会触发 Pages 构建）。
+# Pages Source 仍是「Deploy from a branch / gh-pages」。
+# 本工作流：在 feat/cat-b-anims 推送后导出 Web，连同 props/ 一起推到 gh-pages。
+# （改 Settings→Pages 为 GitHub Actions 需要更高权限；当前 PAT 改不了 Source。）
 
 on:
+  push:
+    branches:
+      - feat/cat-b-anims
   workflow_dispatch:
 
 permissions:
-  contents: read
-  pages: write
-  id-token: write
+  contents: write
 
 concurrency:
-  group: pages
+  group: pages-gh-pages
   cancel-in-progress: true
 
 env:
   GODOT_VERSION: 4.7.2
 
 jobs:
-  build:
+  deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -39,6 +39,7 @@ jobs:
       - name: Download Godot + export templates
         if: steps.cache-godot.outputs.cache-hit != 'true'
         run: |
+          set -euo pipefail
           base="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable"
           mkdir -p ~/godot-bin
           curl -fsSL -o /tmp/godot.zip "$base/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
@@ -58,7 +59,7 @@ jobs:
       - name: Install fonttools
         run: pip install --user fonttools brotli zopfli
 
-      - name: Import, gate, export Web
+      - name: Import, gate, export Web + props
         run: |
           set -euo pipefail
           godot --headless --path . --import
@@ -67,21 +68,29 @@ jobs:
           godot --headless --path . --export-release "Web" build/web/index.html
           test -f build/web/index.html
           HASH="$(git rev-parse --short HEAD)"
-          cd build/web
-          printf '%s\n' "build=${HASH}" "branch=${GITHUB_REF_NAME}" > version.txt
+          VER="$(python3 - <<'PY'
+import re
+from pathlib import Path
+text = Path("scripts/game_version.gd").read_text(encoding="utf-8")
+m = re.search(r'const\s+STRING\s*:=\s*"([^"]+)"', text)
+print(m.group(1) if m else "unknown")
+PY
+)"
+          {
+            echo "build=${HASH}"
+            echo "branch=${GITHUB_REF_NAME}"
+            echo "version=${VER}"
+          } > build/web/version.txt
+          mkdir -p build/web/props
+          cp companion/props-table/index.html companion/props-table/data.json build/web/props/
+          touch build/web/.nojekyll
 
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
+      - name: Publish to gh-pages
+        uses: peaceiris/actions-gh-pages@v4
         with:
-          path: build/web
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./build/web
+          force_orphan: true
+          user_name: github-actions[bot]
+          user_email: github-actions[bot]@users.noreply.github.com
+          commit_message: "pages: deploy ${{ github.sha }}"
