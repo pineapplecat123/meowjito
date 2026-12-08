@@ -30,7 +30,7 @@
   },
   "bullet": {
     "speed": 560,
-    "radius": 10,
+    "radius": 15,
     "lifetime": 1.6,
     "base_damage": 2.5
   },

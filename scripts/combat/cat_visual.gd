@@ -716,8 +716,8 @@ func _draw_slot_rings(ci: CanvasItem, _cup: Vector2) -> void:
 	if n <= 0:
 		return
 	var head_c := _head_top_local()
-	var base := head_c + Vector2(0.0, -10.0)
-	var spacing := 22.0
+	var base := head_c + Vector2(0.0, -32.0)
+	var spacing := 28.0
 	var arch := 6.0
 	for i in n:
 		var t := 0.0 if n == 1 else float(i) / float(n - 1)
@@ -727,7 +727,7 @@ func _draw_slot_rings(ci: CanvasItem, _cup: Vector2) -> void:
 		var filled: Color = slot_colors[i]
 		if filled.a > 0.01:
 			# 已装填：只画更大缩略图，不画虚线圈
-			var thumb_r := 7.6
+			var thumb_r := 12.0
 			var pts := PackedVector2Array([c])
 			for k in 9:
 				var a := lerpf(-PI * 0.55, PI * 0.55, float(k) / 8.0)
@@ -738,7 +738,7 @@ func _draw_slot_rings(ci: CanvasItem, _cup: Vector2) -> void:
 		else:
 			# 空槽：虚线圈；当前正在装的空槽略亮
 			var bright := i == show_slot_index and anim == Anim.SHOW_AMMO and show_progress < 0.58
-			_draw_dashed_circle(ci, c, 9.0 if bright else 8.4, Color(1, 1, 1, 1.0 if bright else 0.9), 2.2 if bright else 1.8, 12)
+			_draw_dashed_circle(ci, c, 13.0 if bright else 12.0, Color(1, 1, 1, 1.0 if bright else 0.9), 2.2 if bright else 1.8, 12)
 
 
 func _draw_dashed_circle(ci: CanvasItem, center: Vector2, radius: float, color: Color, width: float, dashes: int) -> void:
