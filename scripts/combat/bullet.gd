@@ -127,31 +127,24 @@ func _draw() -> void:
 
 
 func _draw_liquid() -> void:
-	## 液体弹：沿飞行方向拉长的水滴 + 尾迹，颜色保留素材叠色。
-	var outline := Color(0.08, 0.06, 0.05, color.a)
+	## 圆形弹头 + 后方渐隐拖尾，颜色保留素材叠色。
 	var r := radius
-	var wobble := sin(_spin * 1.7) * 0.12
-	var tail := Vector2(-r * 1.15, 0.0)
-	var pts := PackedVector2Array()
-	var segs := 14
-	for i in range(segs + 1):
-		var u := float(i) / float(segs)
-		var a := lerpf(-PI * 0.85, PI * 0.85, u) + wobble
-		var rr := r * (0.72 + 0.28 * cos(a * 0.5))
-		var taper := 1.0 + 0.45 * cos(clampf(a, -PI, PI) * 0.55)
-		var p := Vector2(cos(a) * rr * taper, sin(a) * rr * 0.78)
-		p.x += r * 0.18
-		pts.append(p)
-	pts.append(tail + Vector2(0, 0))
-	draw_colored_polygon(pts, color)
-	for i in pts.size():
-		draw_line(pts[i], pts[(i + 1) % pts.size()], outline, 2.0, true)
-	var hi := color.lightened(0.4)
-	hi.a = color.a * 0.75
-	draw_circle(Vector2(r * 0.25, -r * 0.22), r * 0.28, hi)
-	var drip := Color(color.r, color.g, color.b, color.a * 0.55)
-	draw_circle(Vector2(-r * 0.95, sin(_spin) * r * 0.15), r * 0.28, drip)
-	draw_circle(Vector2(-r * 1.35, -sin(_spin * 1.3) * r * 0.12), r * 0.16, Color(drip.r, drip.g, drip.b, drip.a * 0.7))
+	var outline := Color(0.08, 0.06, 0.05, color.a)
+	# 拖尾：沿本地 -X（飞行方向后方）画若干渐小渐淡的圆。
+	var trail_n := 5
+	for i in range(trail_n, 0, -1):
+		var t := float(i) / float(trail_n)
+		var trail_r := r * lerpf(0.35, 0.85, 1.0 - t)
+		var trail_x := -r * (0.55 + t * 1.55)
+		var wobble_y := sin(_spin * 2.1 + float(i)) * r * 0.06 * t
+		var tc := Color(color.r, color.g, color.b, color.a * lerpf(0.15, 0.55, 1.0 - t))
+		draw_circle(Vector2(trail_x, wobble_y), trail_r, tc)
+	# 主体圆
+	draw_circle(Vector2.ZERO, r, color)
+	draw_arc(Vector2.ZERO, r, 0.0, TAU, 28, outline, 2.0, true)
+	var hi := color.lightened(0.42)
+	hi.a = color.a * 0.8
+	draw_circle(Vector2(r * 0.28, -r * 0.28), r * 0.32, hi)
 
 
 func _on_hit_node(node: Node) -> void:
