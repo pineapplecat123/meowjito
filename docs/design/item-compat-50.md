@@ -18,7 +18,7 @@
 - 杯 pattern × 素材 `split`：**乘算再裂**（`multiply_then_split`）
 - 杯型纸面伤害写进 `params.volley_damage_units`；mortar 补 `aoe_radius`
 - 单件 flag 均补 Q 变体（叠层好玩）；**创意 flag 全部保留，不因实现难 stub/删除**
-- 规模：素材 **99** / flag **33** / 杯 **6**
+- 规模：素材 **102** / flag **34** / 杯 **6**（v0.0.5：新增魅惑 `charm` + 3 个素材）
 
 ## 从以撒 / Noita 学到并落地的原则
 
@@ -60,6 +60,7 @@
 - `haste` = bullet_speed_mul；`homing` = 追踪（正交）
 - `light` = bullet_scale_mul / hitbox_mul（判定小）；不改弹速
 - `trail` = 地面痕迹；`burn` = 敌人身上 DoT
+- `charm` = 策反（打别的敌人）；`fear` = 逃离；`confuse` = 乱走。三者控场语义不同，可同杯叠。
 
 ## Flag 字典
 
@@ -95,6 +96,7 @@
 | `shock` | 感电 | 电黄 | 命中触电短暂眩晕 | 眩晕时长随档↑ |
 | `fear` | 恐惧 | 惧黄 | 短时迫使敌人逃离 | 恐惧时长随档↑ |
 | `confuse` | 混乱 | 惑粉 | 短时打乱敌人走位 | 混乱时长随档↑ |
+| `charm` | 魅惑 | 魅粉 | 短时策反：命中的敌人转而攻击其他敌人（不是 fear 逃离，也不是 confuse 乱走） | 魅惑时长随档↑ |
 | `heavy` | 重液 | 重棕 | 伤害↑、弹体↑；常伴弹速 tradeoff（与 light 对立取净值） | 伤害/体型增益随档↑ |
 | `light` | 轻雾 | 轻雾 | 弹体与判定偏小（不抢 haste 的弹速；与 heavy 对立取净值） | 弹体/判定缩小随档↑ |
 | `mark` | 烙印 | 印红 | 命中标记，后续液体弹对该目标伤害↑ | 标记时长/易伤随档↑ |
@@ -193,6 +195,9 @@
 | `kaleido_syrup` | 万花糖浆 | `confuse` | T1 | — | Q2 | 短时混乱走位 |
 | `prism_jam` | 棱镜酱 | `confuse` | T2 | — | Q3 | 更久混乱 |
 | `dizzy_dew` | 晕露 | `confuse` | T1 | — | Q1 | 轻混乱 |
+| `cupid_sugar` | 丘比特糖 | `charm` | T1 | — | Q1 | 轻魅惑 |
+| `rose_syrup` | 玫瑰糖浆 | `charm` | T1 | dmg:-0.08 | Q2 | 短时策反；伤害↓ |
+| `charm_nectar` | 魅惑花蜜 | `charm` | T2 | dmg:-0.12 | Q3 | 强魅惑；伤害↓ |
 | `iron_honey` | 铁蜜 | `heavy` | T1 | bullet_speed:-0.2 | Q2 | 伤害↑弹体↑；弹速↓ |
 | `lead_syrup` | 铅糖浆 | `heavy` | T2 | bullet_speed:-0.3 | Q3 | 更重更痛更慢；弹速↓↓ |
 | `pebble_sugar` | 石子糖 | `heavy` | T1 | bullet_speed:-0.1 | Q1 | 轻量重液；弹速↓ |

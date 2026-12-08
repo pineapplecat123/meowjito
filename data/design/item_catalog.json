@@ -1,7 +1,7 @@
 {
-  "version": "0.0.4",
-  "updated": "2026-12-08（开局调酒器三选一）",
-  "title": "meowjito 可兼容道具设计案 v0.0.4（结构化 params/tradeoffs）",
+  "version": "0.0.5",
+  "updated": "2026-12-08（新增魅惑 charm）",
+  "title": "meowjito 可兼容道具设计案 v0.0.5（结构化 params/tradeoffs）",
   "rules": {
     "slots": 3,
     "shake_consumes": true,
@@ -102,7 +102,8 @@
       "sticky_vs_slow": "slow 改移速倍率；sticky 改 stick_duration / stick_escape（黏着与挣脱），机器字段分离。",
       "haste_vs_homing": "haste 只改 bullet_speed_mul；追踪是独立 flag homing。",
       "light_vs_haste": "light 只改 bullet_scale_mul / hitbox_mul（判定变小），不改弹速。",
-      "trail_vs_burn": "burn 挂在敌人身上的 DoT；trail 在地面留伤害痕迹。"
+      "trail_vs_burn": "burn 挂在敌人身上的 DoT；trail 在地面留伤害痕迹。",
+      "charm_vs_fear_confuse": "charm=策反（打别的敌人）；fear=逃离；confuse=乱走。三者控场语义不同，可同杯叠。"
     },
     "start_shaker_pick": {
       "enabled": true,
@@ -388,6 +389,14 @@
       "color_name": "惑粉",
       "tier_note": "混乱时长随档↑",
       "summary": "短时打乱敌人走位"
+    },
+    {
+      "id": "charm",
+      "name": "魅惑",
+      "color": "#F48FB1",
+      "color_name": "魅粉",
+      "tier_note": "魅惑时长随档↑",
+      "summary": "短时策反：命中的敌人转而攻击其他敌人（不是 fear 逃离，也不是 confuse 乱走）"
     },
     {
       "id": "heavy",
@@ -1905,6 +1914,55 @@
       "note": "轻混乱"
     },
     {
+      "id": "cupid_sugar",
+      "name": "丘比特糖",
+      "flag": "charm",
+      "tier": 1,
+      "quality": 1,
+      "params": {
+        "charm_duration": 0.5
+      },
+      "tradeoffs": {},
+      "color": "#F48FB1",
+      "color_name": "魅粉",
+      "special": "轻魅惑",
+      "note": "轻魅惑"
+    },
+    {
+      "id": "rose_syrup",
+      "name": "玫瑰糖浆",
+      "flag": "charm",
+      "tier": 1,
+      "quality": 2,
+      "params": {
+        "charm_duration": 0.9
+      },
+      "tradeoffs": {
+        "dmg": -0.08
+      },
+      "color": "#F48FB1",
+      "color_name": "魅粉",
+      "special": "短时策反；伤害↓",
+      "note": "短时策反；伤害↓"
+    },
+    {
+      "id": "charm_nectar",
+      "name": "魅惑花蜜",
+      "flag": "charm",
+      "tier": 2,
+      "quality": 3,
+      "params": {
+        "charm_duration": 1.4
+      },
+      "tradeoffs": {
+        "dmg": -0.12
+      },
+      "color": "#F48FB1",
+      "color_name": "魅粉",
+      "special": "强魅惑；伤害↓",
+      "note": "强魅惑；伤害↓"
+    },
+    {
       "id": "iron_honey",
       "name": "铁蜜",
       "flag": "heavy",
@@ -2174,9 +2232,9 @@
     }
   ],
   "counts": {
-    "ingredients": 99,
+    "ingredients": 102,
     "shakers": 6,
-    "flags": 33
+    "flags": 34
   },
   "principles_summary": {
     "from_isaac": [
