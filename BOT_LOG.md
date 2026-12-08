@@ -27,3 +27,11 @@
 - 老大说「上 page」：把 Pages 部署工作流的 push 触发从 `main` 改为可玩分支 `feat/survivor-basic-loop`。
 - 预期试玩地址：https://pineapplecat123.github.io/meowjito/
 - 未改默认分支。仓库没有 main。
+
+## 2026-12-08（Pages 已上线）
+
+- 推送 `gh-pages` 后 GitHub 自动启用 Pages。Source：`gh-pages` / 根目录，状态 built。
+- 试玩地址：https://pineapplecat123.github.io/meowjito/
+- 内容：`feat/survivor-basic-loop` 提交 `2e9df41` 的 Web 导出，version.txt 为 0.0.2。
+- 用 PAT 调用启用 Pages 的 API 返回 403（需要 Pages 写权限）。没有改默认分支（仍是 `feat/project-skeleton`）。
+- `.github/workflows/pages.yml` 的 Actions 部署在 Pages 未启用时失败过；已去掉功能分支 push 触发，避免以后每次推送都红。

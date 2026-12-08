@@ -1,15 +1,12 @@
 name: Deploy Web to GitHub Pages
 
-# 启用方式：仓库 Settings → Pages → Source 选 GitHub Actions。
-# 未启用时本工作流的 deploy 会失败，但不影响 CI / 本地开发。
-# 可玩分支 feat/survivor-basic-loop 的 push 会触发本工作流。
-# 仓库目前没有 main；不要为了 Pages 去新建或改默认分支。
+# 当前线上试玩由 gh-pages 分支发布（Settings → Pages：Deploy from a branch，gh-pages /）。
+# 本工作流走 GitHub Actions 部署（deploy-pages）。在 Source 仍是分支发布时，deploy 会失败，
+# 所以不要让功能分支 push 自动跑它。需要改回 Actions 发布时，先在 Settings → Pages 改 Source。
+# 更新线上内容：本地导出 Web 后，把产物推到 gh-pages（用 PAT，GITHUB_TOKEN 推送不会触发 Pages 构建）。
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - feat/survivor-basic-loop
 
 permissions:
   contents: read

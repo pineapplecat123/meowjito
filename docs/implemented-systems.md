@@ -16,4 +16,4 @@
 | 战斗数值表 | 已实现 | `data/combat_defaults.json` |
 | 完整关卡 / 波次表 / 选道具 | 未做 | 本阶段不做 |
 | 道具掉落与成长 UI | 未做 | 本阶段不做 |
-| GitHub Pages 在线试玩 | 工作流已接可玩分支 | `.github/workflows/pages.yml` 在 `feat/survivor-basic-loop` push 时导出 Web 并部署。站点是否已打开取决于仓库 Settings → Pages 是否已启用（Source 选 GitHub Actions）。预期地址：https://pineapplecat123.github.io/meowjito/ |
+| GitHub Pages 在线试玩 | 已启用 | 发布源是 `gh-pages` 分支根目录（legacy）。地址：https://pineapplecat123.github.io/meowjito/ 。内容来自 `feat/survivor-basic-loop` 的 Web 导出。`.github/workflows/pages.yml` 仍是 Actions 部署，当前 Source 不是 Actions，功能分支 push 不要自动跑它。 |
