@@ -39,6 +39,8 @@ var _shot_interval: float = 0.08
 var _shot_timer: float = 0.0
 var _fire_tail: float = 0.12
 var _shaker_cache: Dictionary = {}
+## 开局选杯期间暂停装填/射击循环；选定后解除。
+var combat_locked: bool = false
 
 
 func setup(
@@ -157,7 +159,7 @@ func _sync_from_stats() -> void:
 
 
 func _update_weapon(delta: float) -> void:
-	if deck == null:
+	if deck == null or combat_locked:
 		return
 	match _phase:
 		Phase.IDLE:
@@ -234,6 +236,8 @@ func _begin_fire_volley() -> void:
 	var shots := int(cup.get("shots", 10))
 	var fire_rate := float(cup.get("fire_rate", 1.0))
 	fire_rate = maxf(0.2, fire_rate)
+	if _shot_state:
+		fire_rate *= maxf(0.2, _shot_state.fire_rate_multiplier())
 	_shots_left = maxi(1, shots)
 	_shot_interval = 0.085 / fire_rate
 	_shot_timer = 0.0
@@ -242,6 +246,11 @@ func _begin_fire_volley() -> void:
 	if _visual:
 		_visual.begin_fire()
 		_visual.fire_progress = 0.0
+	# tradeoffs.release_delay：出手额外延迟
+	var delay := _shot_state.release_delay() if _shot_state else 0.0
+	if delay > 0.0:
+		_shot_timer = delay
+		return
 	# 立刻打出第一发
 	_fire_one_shot()
 	_shots_left -= 1
@@ -337,6 +346,22 @@ func _aim_direction() -> Vector2:
 	return Vector2.RIGHT * _facing
 
 
+## 杯 pattern 张角：优先 shaker.params.spread_deg / cone_deg，其次 rules.patterns；cone5 的半锥角。
+func _pattern_spread(pattern: String, fallback: float) -> float:
+	if design == null:
+		return fallback
+	var cup_p := design.shaker_params(equipped_shaker_id)
+	var rule := design.pattern_rule(pattern)
+	if pattern == "cone5":
+		var cone := float(cup_p.get("cone_deg", rule.get("cone_deg", 0.0)))
+		if cone > 0.0:
+			return deg_to_rad(cone * 0.5) / 1.35
+	var sd := float(cup_p.get("spread_deg", rule.get("spread_deg", 0.0)))
+	if sd > 0.0:
+		return deg_to_rad(sd)
+	return fallback
+
+
 func _fire_one_shot() -> void:
 	var cup := _shaker_def()
 	var pattern := str(cup.get("pattern", "straight"))
@@ -344,6 +369,7 @@ func _fire_one_shot() -> void:
 	var scale_mul := float(cup.get("bullet_scale", 1.0))
 	var aim := _aim_direction()
 	var spread := balance.get_float("shaker", "muzzle_spread", 0.22) if balance else 0.22
+	spread = _pattern_spread(pattern, spread)
 	var dirs := ShakerPattern.directions(pattern, aim, spread)
 	var state := _shot_state if _shot_state else ShotState.new()
 	var hp_ratio := (hp / max_hp) if max_hp > 0.0 else 1.0
@@ -387,6 +413,7 @@ func _spawn_bullet(
 	)
 	bullet.is_split_child = as_child
 	bullet.apply_shot_flags(state)
+	bullet.split_dmg_ratio = state.split_damage_ratio()
 	if as_child:
 		bullet.split_on_hit = 0
 		bullet.pierce_left = 0
@@ -405,9 +432,10 @@ func _spawn_bullet(
 			inventory.emit_hook(EffectHooks.ON_KILL, ctx)
 		if state and state.harvest_bonus_chance() > 0.0:
 			ingredient_gained.emit("__harvest__")
+	var homing_rng := state.homing_range() if state else 0.0
 	bullet.homing_target = func() -> Node2D:
 		var enemies: Array = _enemies_provider.call() if _enemies_provider.is_valid() else []
-		return Targeting.find_nearest(bullet.global_position, enemies, 520.0)
+		return Targeting.find_nearest(bullet.global_position, enemies, homing_rng if homing_rng > 0.0 else 520.0)
 	bullet.aoe_query = func(origin: Vector2, rad: float) -> Array:
 		var out: Array = []
 		var enemies: Array = _enemies_provider.call() if _enemies_provider.is_valid() else []
@@ -422,6 +450,7 @@ func _spawn_bullet(
 		child.setup(origin, child_dir, speed * 0.85, child_dmg, life * 0.7, br * 0.75, col, "liquid", "split")
 		child.is_split_child = true
 		child.apply_shot_flags(state)
+		child.split_dmg_ratio = state.split_damage_ratio()
 		child.split_on_hit = 0
 		child.pierce_left = 0
 		child.damage_resolver = bullet.damage_resolver
@@ -438,6 +467,17 @@ func _spawn_bullet(
 	else:
 		add_child(bullet)
 	fired.emit(bullet)
+
+
+## 开局选杯：设为本局杯子并清缓存。
+func equip_shaker(id: String) -> void:
+	if id.is_empty():
+		return
+	if design and not design.has_shaker(id):
+		return
+	equipped_shaker_id = id
+	_shaker_cache = {}
+	stats_changed.emit()
 
 
 func _die() -> void:

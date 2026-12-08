@@ -84,3 +84,9 @@
 ## 2026-12-08（射击朝向限速）
 
 - 喵策划定案：逐发锁最近敌；枪口朝向有转速上限（默认 450 度/秒，可调）。子弹从当前枪口朝向飞出。版本 0.0.10。
+
+## 2026-12-08（开局三选一杯 + catalog params 接线）
+
+- 开局三选一：进局先弹「开局调酒器三选一」三张卡（tin/wide/flute，读 rules.start_shaker_pick.card_ui），点选即定为本局杯子，期间暂停刷怪/装填/摇杆；选定后开跑。
+- 杯子掉落：boss 按 rules.drops.boss 的 shaker_rare 份额、elite 小概率掉杯；池 = 全部杯子去掉本局已装备（未选中的开局杯仍可掉，twin/mortar/atomizer 仍掉）。只记录解锁，v0 不中途换杯。
+- catalog v0.0.3 结构化字段：ShotState 合并各件 params（加法类相加、*_mul 相乘）与 tradeoffs；pierce/split/aoe/burn/slow/haste/curve/harvest/rage 读 params；弹速/射程/射速/伤害/弹体读 tradeoffs；homing 独立于 haste；掉落读 rules.drops.quality_weights；未实装 flag 代码侧不进掉落池。版本 0.0.11。

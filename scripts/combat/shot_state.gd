@@ -3,9 +3,15 @@ class_name ShotState
 
 ## 摇杯后锁定的射击状态：merge(flags)，同 flag +1 tier；无命名协同。
 
-var tiers: Dictionary = {} ## flag_id -> int tier (>=1)
+var tiers: Dictionary = {} ## flag_id -> int 档位（各件素材 tier 相加，>=1）
 var load_ids: Array[String] = []
 var base_color: Color = Color(0.85, 0.9, 0.95, 1.0)
+## v0.0.3 结构化字段合并结果
+var params_add: Dictionary = {} ## 加法类 params：key -> 各件相加
+var params_mul: Dictionary = {} ## 乘数类 params（*_mul）：key -> 各件相乘
+var tradeoffs: Dictionary = {} ## 相对增量 tradeoffs：key -> 各件相加
+var condition_hp_below: float = -1.0 ## rage 等条件阈值（取装入件里最宽松的）
+var _copies: Dictionary = {} ## flag_id -> 装入件数
 
 
 static func merge(design: DesignCatalog, p_load: Array) -> ShotState:
@@ -18,8 +24,67 @@ static func merge(design: DesignCatalog, p_load: Array) -> ShotState:
 		var flag := design.ingredient_flag(iid)
 		if flag.is_empty():
 			continue
-		state.tiers[flag] = int(state.tiers.get(flag, 0)) + 1
+		state.tiers[flag] = int(state.tiers.get(flag, 0)) + design.ingredient_tier(iid)
+		state._copies[flag] = int(state._copies.get(flag, 0)) + 1
+		state._absorb_params(design.ingredient_params(iid))
+		state._absorb_tradeoffs(design.ingredient_tradeoffs(iid))
 	return state
+
+
+func _absorb_params(p: Dictionary) -> void:
+	for k in p.keys():
+		var key := str(k)
+		var v: Variant = p[k]
+		if typeof(v) != TYPE_FLOAT and typeof(v) != TYPE_INT:
+			continue
+		var f := float(v)
+		if key.ends_with("_mul"):
+			params_mul[key] = float(params_mul.get(key, 1.0)) * f
+		elif key == "rage_hp_threshold":
+			# 阈值取装入件里最宽松的（最大）
+			params_add[key] = maxf(float(params_add.get(key, 0.0)), f)
+		else:
+			params_add[key] = float(params_add.get(key, 0.0)) + f
+
+
+func _absorb_tradeoffs(t: Dictionary) -> void:
+	for k in t.keys():
+		var key := str(k)
+		var v: Variant = t[k]
+		if typeof(v) != TYPE_FLOAT and typeof(v) != TYPE_INT:
+			continue
+		var f := float(v)
+		if key == "condition_hp_below":
+			condition_hp_below = maxf(condition_hp_below, f)
+			continue
+		if key == "drop_weight":
+			continue  # 只影响掉落池，由 DesignCatalog 读取
+		if key.ends_with("_mul"):
+			# 乘数型代价（如 single_target_dmg_mul 0.9）按件相乘
+			tradeoffs[key] = float(tradeoffs.get(key, 1.0)) * f
+			continue
+		tradeoffs[key] = float(tradeoffs.get(key, 0.0)) + f
+
+
+func copies(flag: String) -> int:
+	return int(_copies.get(flag, 0))
+
+
+func param_add(key: String, fallback: float = 0.0) -> float:
+	return float(params_add.get(key, fallback))
+
+
+func param_mul(key: String, fallback: float = 1.0) -> float:
+	return float(params_mul.get(key, fallback))
+
+
+func tradeoff(key: String, fallback: float = 0.0) -> float:
+	return float(tradeoffs.get(key, fallback))
+
+
+## 相对增量 → 乘数，且不低于下限。
+static func _rel(delta: float, floor_mul: float = 0.25) -> float:
+	return maxf(floor_mul, 1.0 + delta)
 
 
 func tier(flag: String) -> int:
@@ -61,148 +126,139 @@ func layered_color(design: DesignCatalog) -> Color:
 
 func damage_multiplier(player_hp_ratio: float = 1.0) -> float:
 	var mult := 1.0
-	# rage：低血增伤（原 blacksugar <30%）
-	var rage_t := tier("rage")
-	if rage_t > 0 and player_hp_ratio < 0.3:
-		mult *= 1.0 + 0.5 * float(rage_t)
-	# heavy/light 对立净值（若未来有，本版只读净值；未实装效果也先数值化）
-	var heavy := tier("heavy")
-	var light := tier("light")
-	var net_mass := heavy - light
-	if net_mass > 0:
-		mult *= 1.0 + 0.15 * float(net_mass)
-	elif net_mass < 0:
-		mult *= maxf(0.5, 1.0 + 0.08 * float(net_mass))
+	# rage：低血增伤；阈值与倍率读 params（rage_hp_threshold / rage_dmg_mul）
+	if has_flag("rage"):
+		var threshold := param_add("rage_hp_threshold", 0.3)
+		if condition_hp_below > 0.0:
+			threshold = maxf(threshold, condition_hp_below)
+		if player_hp_ratio < threshold:
+			mult *= param_mul("rage_dmg_mul", 1.0 + 0.5 * float(copies("rage")))
+	# heavy：params.dmg_mul；未装入时为 1
+	mult *= param_mul("dmg_mul", 1.0)
+	# tradeoffs.dmg：相对单发伤害增量
+	mult *= _rel(tradeoff("dmg"))
+	# tradeoffs.single_target_dmg_mul：对主目标伤害乘数（chain 代价，已是乘数）
+	if tradeoffs.has("single_target_dmg_mul"):
+		mult *= maxf(0.25, tradeoff("single_target_dmg_mul"))
 	return mult
 
 
 func speed_multiplier() -> float:
-	var mult := 1.0
-	var haste_t := tier("haste")
-	if haste_t > 0:
-		mult *= 1.0 + 0.18 * float(haste_t)
-	# aoe 代价：弹速↓
-	var aoe_t := tier("aoe")
-	if aoe_t > 0:
-		mult *= maxf(0.45, 1.0 - 0.12 * float(aoe_t))
-	# sticky 偏重
-	var sticky_t := tier("sticky")
-	if sticky_t > 0:
-		mult *= maxf(0.55, 1.0 - 0.08 * float(sticky_t))
-	var heavy := tier("heavy")
-	var light := tier("light")
-	var net := heavy - light
-	if net > 0:
-		mult *= maxf(0.4, 1.0 - 0.12 * float(net))
-	elif net < 0:
-		mult *= 1.0 - 0.1 * float(net) # net 负 → 加速
+	var mult := param_mul("bullet_speed_mul", 1.0)  # haste
+	mult *= _rel(tradeoff("bullet_speed"), 0.3)
 	return mult
 
 
 func scale_multiplier() -> float:
-	var mult := 1.0
-	var aoe_t := tier("aoe")
+	var mult := param_mul("bullet_scale_mul", 1.0)  # heavy / light
+	mult *= _rel(tradeoff("bullet_scale"), 0.3)
+	var aoe_t := copies("aoe")
 	if aoe_t > 0:
 		mult *= 1.0 + 0.12 * float(aoe_t)
-	var heavy := tier("heavy")
-	var light := tier("light")
-	var net := heavy - light
-	if net > 0:
-		mult *= 1.0 + 0.15 * float(net)
-	elif net < 0:
-		mult *= maxf(0.5, 1.0 + 0.1 * float(net))
 	return mult
 
 
 func lifetime_multiplier() -> float:
-	# burn 代价：射程↓ → 寿命缩短
-	var burn_t := tier("burn")
-	if burn_t <= 0:
-		return 1.0
-	return maxf(0.5, 1.0 - 0.1 * float(burn_t))
+	# tradeoffs.range：相对射程增量 → 寿命
+	return _rel(tradeoff("range"), 0.3)
+
+
+func fire_rate_multiplier() -> float:
+	return _rel(tradeoff("fire_rate"), 0.3)
+
+
+func release_delay() -> float:
+	return maxf(0.0, tradeoff("release_delay"))
 
 
 func homing_strength() -> float:
-	var haste_t := tier("haste")
-	if haste_t <= 0:
+	## 追踪是独立 flag homing（v0.0.3 从 haste 拆出）
+	if not has_flag("homing"):
 		return 0.0
-	return 0.9 * float(haste_t)
+	return param_add("homing_turn_rate", 1.2 * float(copies("homing")))
+
+
+func homing_range() -> float:
+	if not has_flag("homing"):
+		return 0.0
+	return param_add("homing_range", 180.0)
 
 
 func curve_strength() -> float:
-	var t := tier("curve")
-	if t <= 0:
+	if not has_flag("curve"):
 		return 0.0
-	return 1.6 * float(t)
+	# params.curve_radians 为弧度；旧实现 tier1 ≈ 1.6 rad/s
+	return param_add("curve_radians", 0.35) * 4.5
 
 
 func pierce_count() -> int:
-	return tier("pierce")
+	if not has_flag("pierce"):
+		return 0
+	return int(round(param_add("pierce_count", float(copies("pierce")))))
 
 
 func split_count() -> int:
-	## 命中分裂出的子弹数：tier1→2，之后每档+1
-	var t := tier("split")
-	if t <= 0:
+	## 命中分裂出的子弹数：读 params.split_count（blueberry 2 / kiwi 3 / pomegranate 5）
+	if not has_flag("split"):
 		return 0
-	return 1 + t
+	return int(round(param_add("split_count", 1.0 + float(copies("split")))))
+
+
+func split_damage_ratio() -> float:
+	if not has_flag("split"):
+		return 0.45
+	var n := copies("split")
+	var total := param_add("split_dmg_ratio", 0.45 * float(n))
+	return clampf(total / float(maxi(1, n)), 0.1, 1.0)
 
 
 func aoe_radius() -> float:
-	var t := tier("aoe")
-	if t <= 0:
+	if not has_flag("aoe"):
 		return 0.0
-	return 36.0 + 14.0 * float(t - 1)
+	return param_add("aoe_radius", 36.0 + 14.0 * float(copies("aoe") - 1))
 
 
 func aoe_damage_ratio() -> float:
-	var t := tier("aoe")
-	if t <= 0:
+	if not has_flag("aoe"):
 		return 0.0
-	return 0.55 + 0.1 * float(t - 1)
+	return param_add("aoe_dmg_ratio", 0.55 + 0.1 * float(copies("aoe") - 1))
 
 
 func burn_dps() -> float:
-	var t := tier("burn")
-	if t <= 0:
+	if not has_flag("burn"):
 		return 0.0
-	return 3.0 + 2.0 * float(t - 1)
+	return param_add("burn_dps", 3.0 + 2.0 * float(copies("burn") - 1))
 
 
 func burn_duration() -> float:
-	var t := tier("burn")
-	if t <= 0:
+	if not has_flag("burn"):
 		return 0.0
-	return 1.6 + 0.4 * float(t - 1)
+	return param_add("burn_duration", 1.6 + 0.4 * float(copies("burn") - 1))
 
 
 func slow_factor() -> float:
-	## 乘在移速上；越小越慢
-	var slow_t := tier("slow")
-	var sticky_t := tier("sticky")
-	if slow_t <= 0 and sticky_t <= 0:
-		return 1.0
+	## 乘在移速上；越小越慢。slow 读 params.move_speed_mul（相乘）。
 	var f := 1.0
-	if slow_t > 0:
-		f *= maxf(0.35, 1.0 - 0.22 * float(slow_t))
-	if sticky_t > 0:
-		f *= maxf(0.25, 1.0 - 0.28 * float(sticky_t))
+	if has_flag("slow"):
+		f *= param_mul("move_speed_mul", 1.0)
+	# sticky：v0.0.3 只给黏着时长，没有移速字段；沿用旧的按件数减速
+	var sticky_n := copies("sticky")
+	if sticky_n > 0:
+		f *= maxf(0.25, 1.0 - 0.28 * float(sticky_n))
 	return f
 
 
 func slow_duration() -> float:
-	var slow_t := tier("slow")
-	var sticky_t := tier("sticky")
 	var d := 0.0
-	if slow_t > 0:
-		d = maxf(d, 1.2 + 0.35 * float(slow_t - 1))
-	if sticky_t > 0:
-		d = maxf(d, 1.8 + 0.45 * float(sticky_t - 1))
+	if has_flag("slow"):
+		d = maxf(d, param_add("slow_duration", 1.2))
+	var sticky_n := copies("sticky")
+	if sticky_n > 0:
+		d = maxf(d, param_add("stick_duration", 1.8 + 0.45 * float(sticky_n - 1)))
 	return d
 
 
 func harvest_bonus_chance() -> float:
-	var t := tier("harvest")
-	if t <= 0:
+	if not has_flag("harvest"):
 		return 0.0
-	return clampf(0.2 + 0.15 * float(t - 1), 0.0, 0.85)
+	return clampf(param_add("drop_bonus", 0.2 + 0.15 * float(copies("harvest") - 1)), 0.0, 0.85)

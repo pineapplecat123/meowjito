@@ -156,22 +156,137 @@ func flag_count() -> int:
 	return _flags.size()
 
 
+## ---- item_catalog v0.0.3 结构化字段 ----
+
+## 战斗侧已实装的 flag（原 10 个 + 拆出的 homing）。其余创意 flag 留在表里，代码侧不进掉落池。
+const LIVE_FLAGS := [
+	"pierce", "split", "aoe", "burn", "slow", "haste", "homing", "sticky", "curve", "harvest", "rage",
+]
+
+
+static func is_live_flag(flag: String) -> bool:
+	return LIVE_FLAGS.has(flag)
+
+
+func ingredient_in_drop_pool(id: String) -> bool:
+	return is_live_flag(ingredient_flag(id))
+
+
+func ingredient_tier(id: String) -> int:
+	var d: Dictionary = get_ingredient(id)
+	return maxi(1, int(d.get("tier", d.get("quality", 1))))
+
+
+func ingredient_params(id: String) -> Dictionary:
+	var d: Dictionary = get_ingredient(id)
+	var p: Variant = d.get("params", {})
+	return p if typeof(p) == TYPE_DICTIONARY else {}
+
+
+func ingredient_tradeoffs(id: String) -> Dictionary:
+	var d: Dictionary = get_ingredient(id)
+	var t: Variant = d.get("tradeoffs", {})
+	return t if typeof(t) == TYPE_DICTIONARY else {}
+
+
+## rules.drops[kind]：{chance, count, extra_chance, quality_weights, extra_quality_weights}
+func drop_rule(kind: String) -> Dictionary:
+	var drops: Variant = rules.get("drops", {})
+	if typeof(drops) != TYPE_DICTIONARY:
+		return {}
+	var r: Variant = (drops as Dictionary).get(kind, {})
+	return r if typeof(r) == TYPE_DICTIONARY else {}
+
+
+## rules.patterns[pattern]：{projectiles_per_shot, spread_deg, spacing_px, cone_deg, dmg_apply}
+func pattern_rule(pattern: String) -> Dictionary:
+	var pats: Variant = rules.get("patterns", {})
+	if typeof(pats) != TYPE_DICTIONARY:
+		return {}
+	var r: Variant = (pats as Dictionary).get(pattern, {})
+	return r if typeof(r) == TYPE_DICTIONARY else {}
+
+
+func shaker_params(id: String) -> Dictionary:
+	var d: Dictionary = get_shaker(id)
+	var p: Variant = d.get("params", {})
+	return p if typeof(p) == TYPE_DICTIONARY else {}
+
+
+## ---- 开局调酒器三选一（item_catalog v0.0.4 rules.start_shaker_pick）----
+
+func start_pick_rule() -> Dictionary:
+	var r: Variant = rules.get("start_shaker_pick", {})
+	return r if typeof(r) == TYPE_DICTIONARY else {}
+
+
+func start_pick_enabled() -> bool:
+	return bool(start_pick_rule().get("enabled", false))
+
+
+## 开局可选杯：rules.start_shaker_pick.choices，过滤掉表里不存在的 id。
+func start_pick_choices() -> PackedStringArray:
+	var out := PackedStringArray()
+	var raw: Variant = start_pick_rule().get("choices", [])
+	if typeof(raw) == TYPE_ARRAY:
+		for c in raw:
+			var id := str(c)
+			if _shakers.has(id) and not out.has(id):
+				out.append(id)
+	return out
+
+
+## 卡面文案：card_ui[id] 覆盖 shaker 自身字段。
+func start_card(id: String) -> Dictionary:
+	var cup := get_shaker(id)
+	var ui: Variant = start_pick_rule().get("card_ui", {})
+	var card: Dictionary = {}
+	if typeof(ui) == TYPE_DICTIONARY and (ui as Dictionary).get(id) is Dictionary:
+		card = (ui as Dictionary)[id]
+	return {
+		"id": id,
+		"name": str(card.get("name", cup.get("name", id))),
+		"shots": int(card.get("shots", cup.get("shots", 0))),
+		"pattern_text": str(card.get("pattern_text", cup.get("pattern", ""))),
+		"feel": str(card.get("feel", cup.get("start_card", ""))),
+	}
+
+
+## 局内可掉落的杯子池。开局三选一只决定初始装备：未选中的开局杯仍可掉；twin/mortar/atomizer 仍掉。
+## 只排除本局已装备的杯子。
+func droppable_shaker_ids(equipped_id: String = "") -> PackedStringArray:
+	var out := PackedStringArray()
+	for id in all_shaker_ids():
+		if str(id) == equipped_id:
+			continue
+		out.append(str(id))
+	return out
+
+
 ## 品质加权抽一个素材；weights: {quality_int: weight_float}
 func pick_ingredient_by_quality(weights: Dictionary, rng: RandomNumberGenerator) -> String:
 	var pool: Array[String] = []
 	var wts: Array[float] = []
 	for id in _ingredients.keys():
+		if not ingredient_in_drop_pool(str(id)):
+			continue
 		var q := ingredient_quality(str(id))
 		var w := float(weights.get(q, weights.get(str(q), 0.0)))
+		if w <= 0.0:
+			continue
+		# tradeoffs.drop_weight：该素材进入掉落池的相对权重乘数
+		var dw: Variant = ingredient_tradeoffs(str(id)).get("drop_weight", 1.0)
+		w *= maxf(0.0, float(dw))
 		if w <= 0.0:
 			continue
 		pool.append(str(id))
 		wts.append(w)
 	if pool.is_empty():
-		# 回退：任意素材等权
+		# 回退：已实装 flag 的素材等权
 		for id in _ingredients.keys():
-			pool.append(str(id))
-			wts.append(1.0)
+			if ingredient_in_drop_pool(str(id)):
+				pool.append(str(id))
+				wts.append(1.0)
 	if pool.is_empty():
 		return ""
 	var total := 0.0

@@ -20,6 +20,11 @@ var _bg: ColorRect
 var _kills: int = 0
 var _running: bool = true
 var _drop_rng := RandomNumberGenerator.new()
+## 开局三选一（rules.start_shaker_pick）
+var _pick_layer: Control
+var awaiting_start_pick: bool = false
+## 局内掉到的杯子（解锁记录；v0 不中途换杯）
+var unlocked_shakers: Array[String] = []
 
 
 func _ready() -> void:
@@ -36,6 +41,7 @@ func _ready() -> void:
 	_build_player()
 	_build_spawner()
 	_build_ui()
+	_begin_start_pick_if_needed()
 	_refresh_hud()
 
 
@@ -121,6 +127,10 @@ func _try_drop(enemy: Enemy) -> void:
 		return
 	var kind := enemy.tier if enemy.tier != "" else "normal"
 	var ids := DropTable.roll_drops(design, kind, _drop_rng)
+	var equipped := _player.equipped_shaker_id if _player else ""
+	var cup_drop := DropTable.roll_shaker_drop(design, kind, equipped, _drop_rng)
+	if cup_drop != "":
+		ids.append(cup_drop)
 	# harvest：额外一次普通掉落掷骰
 	if _player and _player.current_shot_state() != null:
 		var chance := _player.current_shot_state().harvest_bonus_chance()
@@ -129,10 +139,19 @@ func _try_drop(enemy: Enemy) -> void:
 			for b in bonus:
 				ids.append(b)
 	for id in ids:
+		if design.has_shaker(id) and not design.has_ingredient(id):
+			_unlock_shaker(id)
+			continue
 		if deck.free_slots() <= 0:
 			break
 		if deck.add_to_backpack(id, 1) > 0 and _player:
 			_player.ingredient_gained.emit(id)
+
+
+func _unlock_shaker(id: String) -> void:
+	if not unlocked_shakers.has(id):
+		unlocked_shakers.append(id)
+	_refresh_hud()
 
 
 func _on_ingredient_gained(ingredient_id: String) -> void:
@@ -200,6 +219,8 @@ func _build_ui() -> void:
 
 
 func _on_joystick_dir(dir: Vector2) -> void:
+	if awaiting_start_pick:
+		return
 	if _player and _player.is_alive():
 		_player.set_move_intent(dir)
 
@@ -226,6 +247,141 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventScreenTouch and event.pressed:
 		_restart()
 		get_viewport().set_input_as_handled()
+
+
+## ---- 开局调酒器三选一 ----
+
+func _begin_start_pick_if_needed() -> void:
+	if design == null or not design.start_pick_enabled():
+		return
+	var choices := design.start_pick_choices()
+	if choices.is_empty():
+		return
+	awaiting_start_pick = true
+	if _player:
+		_player.combat_locked = true
+	if _spawner:
+		_spawner.enabled = false
+	_build_start_pick_ui(choices)
+
+
+func _build_start_pick_ui(choices: PackedStringArray) -> void:
+	var layer := CanvasLayer.new()
+	layer.name = "StartPickLayer"
+	layer.layer = 20
+	add_child(layer)
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_STOP
+	layer.add_child(root)
+	_pick_layer = root
+
+	var dim := ColorRect.new()
+	dim.color = Color(0.03, 0.03, 0.06, 0.72)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	root.add_child(dim)
+
+	var box := VBoxContainer.new()
+	box.set_anchors_preset(Control.PRESET_CENTER)
+	box.offset_left = -300
+	box.offset_right = 300
+	box.offset_top = -420
+	box.offset_bottom = 420
+	box.add_theme_constant_override("separation", 26)
+	box.alignment = BoxContainer.ALIGNMENT_CENTER
+	root.add_child(box)
+
+	var title := Label.new()
+	title.text = "开局调酒器三选一"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UiFont.apply_to_control(title, 44)
+	box.add_child(title)
+
+	for id in choices:
+		box.add_child(_make_pick_card(str(id)))
+
+
+func _make_pick_card(id: String) -> Button:
+	var card := design.start_card(id)
+	var btn := Button.new()
+	btn.custom_minimum_size = Vector2(560, 200)
+	btn.focus_mode = Control.FOCUS_NONE
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.16, 0.15, 0.2, 0.96)
+	sb.border_color = Color(1, 1, 1, 0.85)
+	sb.set_border_width_all(3)
+	sb.set_corner_radius_all(22)
+	var sb_hover := sb.duplicate() as StyleBoxFlat
+	sb_hover.bg_color = Color(0.26, 0.24, 0.32, 0.98)
+	btn.add_theme_stylebox_override("normal", sb)
+	btn.add_theme_stylebox_override("hover", sb_hover)
+	btn.add_theme_stylebox_override("pressed", sb_hover)
+	btn.add_theme_stylebox_override("focus", sb)
+
+	var row := HBoxContainer.new()
+	row.set_anchors_preset(Control.PRESET_FULL_RECT)
+	row.offset_left = 28
+	row.offset_right = -28
+	row.add_theme_constant_override("separation", 24)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	btn.add_child(row)
+
+	var icon := TextureRect.new()
+	icon.texture = load("res://assets/characters/parts/shaker.png") as Texture2D
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.custom_minimum_size = Vector2(120, 170)
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(icon)
+
+	var col := VBoxContainer.new()
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.alignment = BoxContainer.ALIGNMENT_CENTER
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(col)
+
+	var name_l := Label.new()
+	name_l.text = str(card.get("name", id))
+	UiFont.apply_to_control(name_l, 38)
+	col.add_child(name_l)
+	var shots_l := Label.new()
+	shots_l.text = "%d 发 · %s" % [int(card.get("shots", 0)), str(card.get("pattern_text", ""))]
+	shots_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	UiFont.apply_to_control(shots_l, 26)
+	col.add_child(shots_l)
+	var feel := str(card.get("feel", ""))
+	if feel != "":
+		var feel_l := Label.new()
+		feel_l.text = feel
+		feel_l.modulate = Color(1.0, 0.86, 0.5, 1.0)
+		UiFont.apply_to_control(feel_l, 26)
+		col.add_child(feel_l)
+	for l in col.get_children():
+		(l as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	btn.pressed.connect(func() -> void: choose_start_shaker(id))
+	return btn
+
+
+## 点选即定：设为本局杯子，开始刷怪与装填。本局不可在开局屏改杯。
+func choose_start_shaker(id: String) -> void:
+	if not awaiting_start_pick:
+		return
+	if design and not design.has_shaker(id):
+		return
+	awaiting_start_pick = false
+	if _player:
+		_player.equip_shaker(id)
+		_player.combat_locked = false
+	if _spawner and _running:
+		_spawner.enabled = true
+	if _pick_layer:
+		var layer := _pick_layer.get_parent()
+		if layer:
+			layer.queue_free()
+		_pick_layer = null
+	_refresh_hud()
 
 
 func _restart() -> void:

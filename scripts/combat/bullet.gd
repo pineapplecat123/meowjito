@@ -32,6 +32,7 @@ var slow_duration: float = 0.0
 var homing: float = 0.0
 var curve_rate: float = 0.0
 var is_split_child: bool = false
+var split_dmg_ratio: float = 0.45
 var harvest_chance: float = 0.0
 
 var _age: float = 0.0
@@ -190,7 +191,7 @@ func _apply_status(node: Node) -> void:
 func _spawn_splits(parent_dmg: float) -> void:
 	var n := split_on_hit
 	var base_ang := velocity.angle() if velocity.length_squared() > 0.0 else rotation
-	var child_dmg := parent_dmg * 0.45
+	var child_dmg := parent_dmg * split_dmg_ratio
 	for i in n:
 		var t := 0.0 if n == 1 else float(i) / float(n - 1)
 		var ang := lerpf(-0.55, 0.55, t) if n > 1 else 0.0

@@ -45,7 +45,9 @@ func test_rage_multiplier_only_when_low_hp() -> void:
 	var st := ShotState.merge(_design, ["blacksugar"])
 	assert_eq(st.tier("rage"), 1)
 	assert_lt(absf(st.damage_multiplier(1.0) - 1.0), 0.001)
-	assert_gt(st.damage_multiplier(0.2), 1.4)
+	# blacksugar params.rage_dmg_mul = 1.35（catalog v0.0.3）
+	assert_gt(st.damage_multiplier(0.2), 1.3)
+	assert_lt(absf(st.damage_multiplier(0.2) - 1.35), 0.001)
 
 
 func test_unknown_flags_still_enter_state() -> void:
