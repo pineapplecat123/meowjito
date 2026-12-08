@@ -12,7 +12,8 @@
     "bounce_hz": 6.2,
     "idle_bob_amp": 2.5,
     "idle_bob_hz": 1.6,
-    "squash": 0.18
+    "squash": 0.18,
+    "aim_turn_deg_per_sec": 450
   },
   "enemy": {
     "max_hp": 12,

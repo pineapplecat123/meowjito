@@ -30,6 +30,8 @@ var _phase: int = Phase.IDLE
 var _cycle: ReloadCycle = ReloadCycle.new()
 var _current_load: Array[String] = []
 var _facing: float = 1.0
+## 枪口连续朝向（单位向量）；出弹用这个，逐帧限速转向最近敌。
+var _aim_dir: Vector2 = Vector2.RIGHT
 var _last_show_index: int = -1
 var _shot_state: ShotState
 var _shots_left: int = 0
@@ -125,8 +127,7 @@ func _physics_process(delta: float) -> void:
 	var speed := inventory.get_stat(StatIds.MOVE_SPEED) if inventory else 220.0
 	velocity = JoystickMath.move_intent(move_intent, speed)
 	move_and_slide()
-	if move_intent.length_squared() > 0.0001:
-		_facing = 1.0 if move_intent.x >= 0.0 else -1.0
+	_update_aim(delta)
 	var moving := velocity.length_squared() > 4.0
 	if _visual:
 		_visual.scale.x = absf(_visual.scale.y) * _facing
@@ -291,7 +292,15 @@ func _sync_visual_to_cycle() -> void:
 			pass
 
 
-func _aim_direction() -> Vector2:
+func _aim_turn_rate_rad() -> float:
+	var deg := 450.0
+	if balance:
+		deg = balance.get_float("player", "aim_turn_deg_per_sec", 450.0)
+	return deg_to_rad(maxf(1.0, deg))
+
+
+func _desired_aim_dir() -> Vector2:
+	## 期望朝向：优先当前最近敌；无敌人时跟移动意图；再否则保持。
 	var max_range := inventory.get_stat(StatIds.RANGE) if inventory else 420.0
 	var enemies: Array = _enemies_provider.call() if _enemies_provider.is_valid() else []
 	var target := Targeting.find_nearest(global_position, enemies, max_range)
@@ -299,11 +308,32 @@ func _aim_direction() -> Vector2:
 		target = Targeting.find_nearest(global_position, enemies, INF)
 	if target != null:
 		var dir := Targeting.direction_toward(global_position, target.global_position)
-		if dir != Vector2.ZERO:
-			_facing = 1.0 if dir.x >= 0.0 else -1.0
-			if _visual:
-				_visual.scale.x = absf(_visual.scale.y) * _facing
-			return dir
+		if dir.length_squared() > 0.0001:
+			return dir.normalized()
+	if move_intent.length_squared() > 0.0001:
+		return move_intent.normalized()
+	if _aim_dir.length_squared() > 0.0001:
+		return _aim_dir.normalized()
+	return Vector2.RIGHT
+
+
+func _update_aim(delta: float) -> void:
+	var desired := _desired_aim_dir()
+	if _aim_dir.length_squared() < 0.0001:
+		_aim_dir = desired
+	var max_step := _aim_turn_rate_rad() * maxf(delta, 0.0)
+	var cur := _aim_dir.angle()
+	var want := desired.angle()
+	var diff := wrapf(want - cur, -PI, PI)
+	var step := clampf(diff, -max_step, max_step)
+	_aim_dir = Vector2.from_angle(cur + step)
+	_facing = 1.0 if _aim_dir.x >= 0.0 else -1.0
+
+
+func _aim_direction() -> Vector2:
+	## 出弹用当前枪口朝向（已限速）；逐发仍由 _update_aim 追最近敌。
+	if _aim_dir.length_squared() > 0.0001:
+		return _aim_dir.normalized()
 	return Vector2.RIGHT * _facing
 
 
