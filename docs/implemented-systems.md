@@ -5,15 +5,14 @@
 | 机制 | 状态 | 说明 |
 |---|---|---|
 | 工程骨架 | 已实现 | Godot 4.7.2、GUT、Web 导出预设、门禁脚本、CI |
-| 显示分辨率 | 已确认 | 手机竖屏 720×1280（窗口预览 540×960，`canvas_items` + `keep`） |
-| 版本号单一来源 | 已实现 | `scripts/game_version.gd` → `GameVersion.STRING`（当前 0.0.2） |
-| 道具目录加载 | 已实现 | `ItemCatalog` 读 `data/items/*.json` |
-| 属性管道 | 已实现 | add / multiply / override，稳定排序 |
-| 事件钩子 | 已实现 | on_pickup/remove/fire/hit/kill/hurt/tick；骨架内置若干 action |
-| 背包重建 | 已实现 | 拾取/移除后重算属性与钩子 |
-| 幸存者基础循环 | 已实现 | 摇杆移动、自动射击最近敌人、持续刷怪靠近、接触/子弹伤害、阵亡提示 |
-| 虚拟摇杆 | 已实现 | 画面下方偏左固定常显；鼠标 + 触屏 |
-| 战斗数值表 | 已实现 | `data/combat_defaults.json` |
-| 完整关卡 / 波次表 / 选道具 | 未做 | 本阶段不做 |
-| 道具掉落与成长 UI | 未做 | 本阶段不做 |
-| GitHub Pages 在线试玩 | 已启用 | 发布源是 `gh-pages` 分支根目录（legacy）。地址：https://pineapplecat123.github.io/meowjito/ 。内容来自 `feat/survivor-basic-loop` 的 Web 导出。`.github/workflows/pages.yml` 仍是 Actions 部署，当前 Source 不是 Actions，功能分支 push 不要自动跑它。 |
+| 显示分辨率 | 已确认 | 手机竖屏 720×1280（窗口预览 540×960） |
+| 版本号单一来源 | 已实现 | `GameVersion.STRING`（当前 0.0.3） |
+| 道具/属性管道 | 已实现 | Inventory + Stat pipeline + hooks |
+| 幸存者基础循环 | 已实现 | 刷怪、靠近、摇杆移动、阵亡重开 |
+| 小猫调酒器角色 | 已实现 | 程序化二头身猫 + 调酒器，移动弹跳，粗描边 |
+| 背包弹药循环 | 已实现 | 抽最多3→摇杯→多弹体射击→弃牌→立刻再装填；空则洗回 |
+| 橘子瓣弹药 | 已实现 | 初始1枚；伤害=本轮装填数量；瓣状弹体 |
+| 虚拟摇杆 | 已实现 | 画面**下方居中**固定常显 |
+| 中文 UI 字体 | 已实现 | HUD/提示强制使用 `NotoSansSC-UI` 子集，避免默认英文字体缺字 |
+| GitHub Pages | 已启用 | `gh-pages` 分支发布；本次功能未更新线上包 |
+| 选道具 / 多种新弹药 / 波次表 | 未做 | |

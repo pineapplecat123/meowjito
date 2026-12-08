@@ -1,0 +1,8 @@
+{
+  "id": "orange_slice",
+  "name": "橘子瓣",
+  "tags": ["fruit", "slice"],
+  "damage_mode": "count_in_load",
+  "visual": "orange_slice",
+  "color": [1.0, 0.55, 0.12, 1]
+}

@@ -35,3 +35,9 @@
 - 内容：`feat/survivor-basic-loop` 提交 `2e9df41` 的 Web 导出，version.txt 为 0.0.2。
 - 用 PAT 调用启用 Pages 的 API 返回 403（需要 Pages 写权限）。没有改默认分支（仍是 `feat/project-skeleton`）。
 - `.github/workflows/pages.yml` 的 Actions 部署在 Pages 未启用时失败过；已去掉功能分支 push 触发，避免以后每次推送都红。
+
+## 2026-12-08（调酒器弹药）
+
+- 实现小猫调酒器表现、背包弹药循环、橘子瓣伤害公式；摇杆改下方居中。
+- 修复战斗 HUD 中文缺字：Label 改用 `assets/fonts/NotoSansSC-UI.ttf`。
+- 版本 0.0.3；分支 `feat/shaker-ammo-deck`。未更新 gh-pages。
