@@ -1,7 +1,7 @@
 {
-  "version": "0.0.3",
-  "updated": "2026-12-08",
-  "title": "meowjito 可兼容道具设计案 v0.0.3（结构化 params/tradeoffs）",
+  "version": "0.0.4",
+  "updated": "2026-12-08（开局调酒器三选一）",
+  "title": "meowjito 可兼容道具设计案 v0.0.4（结构化 params/tradeoffs）",
   "rules": {
     "slots": 3,
     "shake_consumes": true,
@@ -103,6 +103,49 @@
       "haste_vs_homing": "haste 只改 bullet_speed_mul；追踪是独立 flag homing。",
       "light_vs_haste": "light 只改 bullet_scale_mul / hitbox_mul（判定变小），不改弹速。",
       "trail_vs_burn": "burn 挂在敌人身上的 DoT；trail 在地面留伤害痕迹。"
+    },
+    "start_shaker_pick": {
+      "enabled": true,
+      "choices": [
+        "tin",
+        "wide",
+        "flute"
+      ],
+      "count": 3,
+      "flow": [
+        "进局",
+        "弹出选杯 UI（三选一，点选即定）",
+        "开始刷怪 / 装填"
+      ],
+      "can_change_on_pick_screen": false,
+      "mid_run_swap": "靠掉落解锁；v0 可不做换杯",
+      "late_shakers": [
+        "twin",
+        "mortar",
+        "atomizer"
+      ],
+      "late_shakers_note": "后置掉落，不开局出现",
+      "note": "开局三选一，选定后开跑",
+      "card_ui": {
+        "tin": {
+          "name": "标准锡杯",
+          "shots": 10,
+          "pattern_text": "直线 1 弹",
+          "feel": "均衡"
+        },
+        "wide": {
+          "name": "阔口杯",
+          "shots": 5,
+          "pattern_text": "每发齐射 3 小弹（spread 22°）",
+          "feel": "齐射清杂"
+        },
+        "flute": {
+          "name": "细颈瓶",
+          "shots": 16,
+          "pattern_text": "直线小快弹（射速 ×1.4，弹体 ×0.7）",
+          "feel": "小快弹"
+        }
+      }
     }
   },
   "flags": [
@@ -2027,13 +2070,15 @@
       "dmg": 1.0,
       "fire_rate": 1.0,
       "bullet_scale": 1.0,
-      "unlock": "start",
+      "unlock": "start_pick",
       "params": {
         "projectiles_per_shot": 1,
         "volley_damage_units": 10.0
       },
-      "special": "开局默认，10 发直线（纸面 10×1.0=10）",
-      "note": "开局默认，10 发直线（纸面 10×1.0=10）"
+      "special": "开局三选一之一，10 发直线（纸面 10×1.0=10）",
+      "note": "开局三选一之一，10 发直线（纸面 10×1.0=10）",
+      "start_offer": true,
+      "start_card": "均衡"
     },
     {
       "id": "wide",
@@ -2043,14 +2088,16 @@
       "dmg": 0.85,
       "fire_rate": 1.0,
       "bullet_scale": 1.0,
-      "unlock": "elite_or_chest",
+      "unlock": "start_pick",
       "params": {
         "projectiles_per_shot": 3,
         "spread_deg": 22,
         "volley_damage_units": 12.75
       },
       "special": "每发齐射 3 小弹（split3）；纸面 5×3×0.85=12.75，高于 tin",
-      "note": "每发齐射 3 小弹（split3）；纸面 5×3×0.85=12.75，高于 tin"
+      "note": "每发齐射 3 小弹（split3）；纸面 5×3×0.85=12.75，高于 tin",
+      "start_offer": true,
+      "start_card": "齐射清杂"
     },
     {
       "id": "flute",
@@ -2060,13 +2107,15 @@
       "dmg": 0.55,
       "fire_rate": 1.4,
       "bullet_scale": 0.7,
-      "unlock": "elite_or_chest",
+      "unlock": "start_pick",
       "params": {
         "projectiles_per_shot": 1,
         "volley_damage_units": 8.8
       },
       "special": "16 发小快弹；纸面 16×0.55=8.8，靠射速补",
-      "note": "16 发小快弹；纸面 16×0.55=8.8，靠射速补"
+      "note": "16 发小快弹；纸面 16×0.55=8.8，靠射速补",
+      "start_offer": true,
+      "start_card": "小快弹"
     },
     {
       "id": "twin",
@@ -2083,7 +2132,8 @@
         "volley_damage_units": 14.4
       },
       "special": "左右双道；纸面 8×2×0.9=14.4",
-      "note": "左右双道；纸面 8×2×0.9=14.4"
+      "note": "左右双道；纸面 8×2×0.9=14.4",
+      "start_offer": false
     },
     {
       "id": "mortar",
@@ -2101,7 +2151,8 @@
         "volley_damage_units": 5.4
       },
       "special": "少发重弹；纸面直伤 3×1.8=5.4，但自带 aoe_radius=64（爆溅半径），打中群时总伤高于纸面",
-      "note": "少发重弹；纸面直伤 3×1.8=5.4，但自带 aoe_radius=64（爆溅半径），打中群时总伤高于纸面"
+      "note": "少发重弹；纸面直伤 3×1.8=5.4，但自带 aoe_radius=64（爆溅半径），打中群时总伤高于纸面",
+      "start_offer": false
     },
     {
       "id": "atomizer",
@@ -2118,7 +2169,8 @@
         "volley_damage_units": 27.0
       },
       "special": "锥形五向；纸面 12×5×0.45=27（近中距），远端易空",
-      "note": "锥形五向；纸面 12×5×0.45=27（近中距），远端易空"
+      "note": "锥形五向；纸面 12×5×0.45=27（近中距），远端易空",
+      "start_offer": false
     }
   ],
   "counts": {

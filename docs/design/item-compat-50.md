@@ -205,12 +205,14 @@
 
 | id | 名 | shots | pattern | dmg | fire_rate | scale | unlock | 特殊 |
 |---|---|---|---|---|---|---|---|---|
-| `tin` | 标准锡杯 | 10 | `straight` | 1.0 | 1.0 | 1.0 | start | 开局默认，10 发直线（纸面 10×1.0=10） |
-| `wide` | 阔口杯 | 5 | `split3` | 0.85 | 1.0 | 1.0 | elite_or_chest | 每发齐射 3 小弹（split3）；纸面 5×3×0.85=12.75，高于 tin |
-| `flute` | 细颈瓶 | 16 | `straight` | 0.55 | 1.4 | 0.7 | elite_or_chest | 16 发小快弹；纸面 16×0.55=8.8，靠射速补 |
+| `tin` | 标准锡杯 | 10 | `straight` | 1.0 | 1.0 | 1.0 | start_pick | 开局三选一之一，10 发直线（纸面 10×1.0=10） |
+| `wide` | 阔口杯 | 5 | `split3` | 0.85 | 1.0 | 1.0 | start_pick | 每发齐射 3 小弹（split3）；纸面 5×3×0.85=12.75，高于 tin |
+| `flute` | 细颈瓶 | 16 | `straight` | 0.55 | 1.4 | 0.7 | start_pick | 16 发小快弹；纸面 16×0.55=8.8，靠射速补 |
 | `twin` | 双联杯 | 8 | `dual` | 0.9 | 1.0 | 0.95 | elite_or_chest | 左右双道；纸面 8×2×0.9=14.4 |
 | `mortar` | 研钵杯 | 3 | `straight` | 1.8 | 0.7 | 1.45 | boss_or_chest | 少发重弹；纸面直伤 3×1.8=5.4，但自带 aoe_radius=64（爆溅半径），打中群时总伤高于纸面 |
 | `atomizer` | 喷雾壶 | 12 | `cone5` | 0.45 | 1.25 | 0.55 | elite_or_chest | 锥形五向；纸面 12×5×0.45=27（近中距），远端易空 |
+
+> v0.0.4：开局调酒器三选一 = tin / wide / flute（`start_pick`，`start_offer: true`）；twin / mortar / atomizer 后置掉落。详见 `docs/design/start-shaker-pick.md`。
 
 ## 掉落权重（摘要）
 
