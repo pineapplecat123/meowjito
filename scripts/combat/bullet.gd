@@ -132,11 +132,11 @@ func _draw_liquid() -> void:
 	var r := radius
 	var outline := Color(0.08, 0.06, 0.05, color.a)
 	# 拖尾：沿本地 -X（飞行方向后方）画若干渐小渐淡的圆。
-	var trail_n := 5
+	var trail_n := 8
 	for i in range(trail_n, 0, -1):
 		var t := float(i) / float(trail_n)
 		var trail_r := r * lerpf(0.35, 0.85, 1.0 - t)
-		var trail_x := -r * (0.55 + t * 1.55)
+		var trail_x := -r * (0.55 + t * 2.6)
 		var wobble_y := sin(_spin * 2.1 + float(i)) * r * 0.06 * t
 		var tc := Color(color.r, color.g, color.b, color.a * lerpf(0.15, 0.55, 1.0 - t))
 		draw_circle(Vector2(trail_x, wobble_y), trail_r, tc)
