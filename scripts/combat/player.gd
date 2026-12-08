@@ -1,23 +1,25 @@
 extends CharacterBody2D
 class_name Player
 
-## 小猫调酒师（定稿 B）：待机/走路动画 + 一发一发装填展示 → 摇杯 → 射击。
+## 小猫调酒师：展示入杯 → 摇杯 merge(flags) → 按杯子 shots/pattern 连射液体弹。
 
 signal died
 signal stats_changed
 signal fired(bullet: Bullet)
 signal load_changed(load_ids: Array)
+signal ingredient_gained(ingredient_id: String)
 
 enum Phase { IDLE, RELOADING, FIRING }
 
 var inventory: Inventory
 var balance: CombatBalance
-var ammo_catalog: AmmoCatalog
+var design: DesignCatalog
 var deck: AmmoDeck
 
 var move_intent: Vector2 = Vector2.ZERO
 var hp: float = 100.0
 var max_hp: float = 100.0
+var equipped_shaker_id: String = "tin"
 
 var _alive: bool = true
 var _radius: float = 30.0
@@ -29,8 +31,12 @@ var _cycle: ReloadCycle = ReloadCycle.new()
 var _current_load: Array[String] = []
 var _facing: float = 1.0
 var _last_show_index: int = -1
-var _fire_timer: float = 0.0
-var _fire_hold_s: float = 0.25
+var _shot_state: ShotState
+var _shots_left: int = 0
+var _shot_interval: float = 0.08
+var _shot_timer: float = 0.0
+var _fire_tail: float = 0.12
+var _shaker_cache: Dictionary = {}
 
 
 func setup(
@@ -39,14 +45,18 @@ func setup(
 	bullet_container: Node,
 	enemies_provider: Callable,
 	p_deck: AmmoDeck,
-	p_ammo_catalog: AmmoCatalog
+	p_design: DesignCatalog,
+	p_shaker_id: String = "tin"
 ) -> void:
 	inventory = p_inventory
 	balance = p_balance
 	_bullet_container = bullet_container
 	_enemies_provider = enemies_provider
 	deck = p_deck
-	ammo_catalog = p_ammo_catalog
+	design = p_design
+	equipped_shaker_id = p_shaker_id if p_shaker_id != "" else "tin"
+	if design and not design.has_shaker(equipped_shaker_id):
+		equipped_shaker_id = design.default_shaker_id()
 	_radius = balance.get_float("player", "radius", 30.0)
 	_sync_from_stats()
 
@@ -77,6 +87,10 @@ func get_phase_name() -> String:
 
 func current_load_ids() -> Array[String]:
 	return _current_load.duplicate()
+
+
+func current_shot_state() -> ShotState:
+	return _shot_state
 
 
 func _ready() -> void:
@@ -116,7 +130,6 @@ func _physics_process(delta: float) -> void:
 	var moving := velocity.length_squared() > 4.0
 	if _visual:
 		_visual.scale.x = absf(_visual.scale.y) * _facing
-		# 武器段也持续同步腿部走/停（手臂/杯子另走武器关键帧）。
 		_visual.set_locomotion(moving)
 	_update_weapon(delta)
 
@@ -167,6 +180,9 @@ func _start_load_cycle() -> void:
 	_cycle.start(_current_load, show_s, shake_s)
 	_phase = Phase.RELOADING
 	_last_show_index = -1
+	_shot_state = null
+	if _visual:
+		_visual.begin_reload_slots(mini(3, _current_load.size() if _current_load.size() > 0 else 3))
 	_sync_visual_to_cycle()
 
 
@@ -174,26 +190,82 @@ func _tick_reload(delta: float) -> void:
 	_cycle.tick(delta)
 	_sync_visual_to_cycle()
 	if _cycle.phase == ReloadCycle.Phase.FIRING:
-		_begin_fire_pose()
+		_begin_fire_volley()
 
 
-func _begin_fire_pose() -> void:
+func _shaker_def() -> Dictionary:
+	if not _shaker_cache.is_empty() and str(_shaker_cache.get("id", "")) == equipped_shaker_id:
+		return _shaker_cache
+	if design:
+		_shaker_cache = design.get_shaker(equipped_shaker_id).duplicate(true)
+	else:
+		_shaker_cache = {
+			"id": "tin",
+			"shots": 10,
+			"pattern": "straight",
+			"dmg": 1.0,
+			"fire_rate": 1.0,
+			"bullet_scale": 1.0,
+		}
+	if _shaker_cache.is_empty():
+		_shaker_cache = {
+			"id": equipped_shaker_id,
+			"shots": 10,
+			"pattern": "straight",
+			"dmg": 1.0,
+			"fire_rate": 1.0,
+			"bullet_scale": 1.0,
+		}
+	return _shaker_cache
+
+
+func _begin_fire_volley() -> void:
+	# 摇杯消耗装填并锁定 shotState
+	_shot_state = ShotState.merge(design, _current_load)
+	if deck:
+		deck.discard_load(_current_load)
+	var consumed := _current_load.duplicate()
+	_current_load.clear()
+	load_changed.emit(_current_load)
+	stats_changed.emit()
+
+	var cup := _shaker_def()
+	var shots := int(cup.get("shots", 10))
+	var fire_rate := float(cup.get("fire_rate", 1.0))
+	fire_rate = maxf(0.2, fire_rate)
+	_shots_left = maxi(1, shots)
+	_shot_interval = 0.085 / fire_rate
+	_shot_timer = 0.0
+	_fire_tail = balance.get_float("shaker", "fire_seconds", 0.28) if balance else 0.28
 	_phase = Phase.FIRING
-	_fire_hold_s = balance.get_float("shaker", "fire_seconds", 0.25) if balance else 0.25
-	_fire_timer = _fire_hold_s
 	if _visual:
 		_visual.begin_fire()
 		_visual.fire_progress = 0.0
-	_fire_current_load()
+	# 立刻打出第一发
+	_fire_one_shot()
+	_shots_left -= 1
+	_shot_timer = _shot_interval
+	# consumed 仅用于调试引用，避免未用警告
+	consumed = consumed
 
 
 func _tick_fire(delta: float) -> void:
-	_fire_timer = maxf(0.0, _fire_timer - delta)
-	if _visual and _fire_hold_s > 0.0:
-		_visual.fire_progress = 1.0 - clampf(_fire_timer / _fire_hold_s, 0.0, 1.0)
-	elif _visual:
+	if _shots_left > 0:
+		_shot_timer -= delta
+		while _shot_timer <= 0.0 and _shots_left > 0:
+			_fire_one_shot()
+			_shots_left -= 1
+			_shot_timer += _shot_interval
+		if _visual:
+			var cup := _shaker_def()
+			var total := maxf(1.0, float(cup.get("shots", 10)))
+			var done := total - float(_shots_left)
+			_visual.fire_progress = clampf(done / total, 0.0, 1.0)
+		return
+	_fire_tail = maxf(0.0, _fire_tail - delta)
+	if _visual:
 		_visual.fire_progress = 1.0
-	if _fire_timer > 0.0:
+	if _fire_tail > 0.0:
 		return
 	if _visual:
 		_visual.end_weapon_anim(velocity.length_squared() > 4.0)
@@ -208,10 +280,9 @@ func _sync_visual_to_cycle() -> void:
 		ReloadCycle.Phase.SHOWING:
 			if _cycle.show_index != _last_show_index:
 				_last_show_index = _cycle.show_index
-				var ammo_id := _cycle.current_show_id()
-				var def: AmmoDefinition = ammo_catalog.get_ammo(ammo_id) if ammo_catalog else null
-				var visual := def.visual if def else ammo_id
-				_visual.begin_show_ammo(visual)
+				var iid := _cycle.current_show_id()
+				var col := design.ingredient_color(iid) if design else Color(1.0, 0.55, 0.12, 1)
+				_visual.begin_show_ammo(iid, col, _cycle.show_index)
 			_visual.show_progress = _cycle.showing_progress()
 		ReloadCycle.Phase.SHAKING:
 			if not _visual.shake_active:
@@ -236,39 +307,42 @@ func _aim_direction() -> Vector2:
 	return Vector2.RIGHT * _facing
 
 
-func _fire_current_load() -> void:
-	if _current_load.is_empty():
-		return
-	var dir := _aim_direction()
-	var spread := balance.get_float("shaker", "muzzle_spread", 0.12) if balance else 0.12
-	var n := _current_load.size()
-	var load_copy := _current_load.duplicate()
-	for i in n:
-		var ammo_id := _current_load[i]
-		var ang := 0.0
-		if n > 1:
-			ang = lerpf(-spread, spread, float(i) / float(n - 1))
-		_spawn_bullet(dir.rotated(ang), ammo_id, load_copy)
+func _fire_one_shot() -> void:
+	var cup := _shaker_def()
+	var pattern := str(cup.get("pattern", "straight"))
+	var dmg_mul := float(cup.get("dmg", 1.0))
+	var scale_mul := float(cup.get("bullet_scale", 1.0))
+	var aim := _aim_direction()
+	var spread := balance.get_float("shaker", "muzzle_spread", 0.22) if balance else 0.22
+	var dirs := ShakerPattern.directions(pattern, aim, spread)
+	var state := _shot_state if _shot_state else ShotState.new()
+	var hp_ratio := (hp / max_hp) if max_hp > 0.0 else 1.0
+	var base_dmg := 1.0 * dmg_mul * state.damage_multiplier(hp_ratio)
+	if inventory:
+		base_dmg *= maxf(0.25, inventory.get_stat(StatIds.DAMAGE) / 10.0)
+	var speed := (balance.get_float("bullet", "speed", 560.0) if balance else 560.0) * state.speed_multiplier()
+	var life := (balance.get_float("bullet", "lifetime", 1.6) if balance else 1.6) * state.lifetime_multiplier()
+	var br := (balance.get_float("bullet", "radius", 10.0) if balance else 10.0) * scale_mul * state.scale_multiplier()
+	var col := state.layered_color(design)
+	for dir in dirs:
+		_spawn_bullet(dir, base_dmg, speed, life, br, col, state, false)
 	if inventory:
 		var ctx := EffectContext.new()
-		ctx.base_damage = float(n)
+		ctx.base_damage = base_dmg * float(dirs.size())
 		ctx.range_value = inventory.get_stat(StatIds.RANGE)
 		inventory.emit_hook(EffectHooks.ON_FIRE, ctx)
-	deck.discard_load(_current_load)
-	_current_load.clear()
-	load_changed.emit(_current_load)
-	stats_changed.emit()
 
 
-func _spawn_bullet(dir: Vector2, ammo_id: String, load_ids: Array) -> void:
-	var def: AmmoDefinition = ammo_catalog.get_ammo(ammo_id) if ammo_catalog else null
-	var dmg := AmmoDamage.damage_for_load(ammo_id, load_ids)
-	var speed := balance.get_float("bullet", "speed", 560.0)
-	var life := balance.get_float("bullet", "lifetime", 1.6)
-	var br := balance.get_float("bullet", "radius", 10.0)
-	var col := def.color if def else Color(1.0, 0.55, 0.12, 1)
-	# 射出的是调酒液体弹，不是刚拿出的素材外形；颜色仍跟素材走（flag 叠色钩子）。
-	var visual := "liquid"
+func _spawn_bullet(
+	dir: Vector2,
+	dmg: float,
+	speed: float,
+	life: float,
+	br: float,
+	col: Color,
+	state: ShotState,
+	as_child: bool
+) -> void:
 	var bullet := Bullet.new()
 	bullet.setup(
 		global_position + dir * (_radius + 6.0),
@@ -278,11 +352,16 @@ func _spawn_bullet(dir: Vector2, ammo_id: String, load_ids: Array) -> void:
 		life,
 		br,
 		col,
-		visual,
-		ammo_id
+		"liquid",
+		equipped_shaker_id
 	)
+	bullet.is_split_child = as_child
+	bullet.apply_shot_flags(state)
+	if as_child:
+		bullet.split_on_hit = 0
+		bullet.pierce_left = 0
 	bullet.damage_resolver = func(_target: Node) -> float:
-		var base := AmmoDamage.damage_for_load(ammo_id, load_ids)
+		var base := dmg
 		if inventory == null:
 			return base
 		var ctx := EffectContext.new()
@@ -294,6 +373,36 @@ func _spawn_bullet(dir: Vector2, ammo_id: String, load_ids: Array) -> void:
 			var ctx := EffectContext.new()
 			ctx.base_damage = dealt
 			inventory.emit_hook(EffectHooks.ON_KILL, ctx)
+		if state and state.harvest_bonus_chance() > 0.0:
+			ingredient_gained.emit("__harvest__")
+	bullet.homing_target = func() -> Node2D:
+		var enemies: Array = _enemies_provider.call() if _enemies_provider.is_valid() else []
+		return Targeting.find_nearest(bullet.global_position, enemies, 520.0)
+	bullet.aoe_query = func(origin: Vector2, rad: float) -> Array:
+		var out: Array = []
+		var enemies: Array = _enemies_provider.call() if _enemies_provider.is_valid() else []
+		for e in enemies:
+			if e == null or not is_instance_valid(e):
+				continue
+			if e is Node2D and (e as Node2D).global_position.distance_to(origin) <= rad:
+				out.append(e)
+		return out
+	bullet.spawn_child = func(origin: Vector2, child_dir: Vector2, child_dmg: float) -> void:
+		var child := Bullet.new()
+		child.setup(origin, child_dir, speed * 0.85, child_dmg, life * 0.7, br * 0.75, col, "liquid", "split")
+		child.is_split_child = true
+		child.apply_shot_flags(state)
+		child.split_on_hit = 0
+		child.pierce_left = 0
+		child.damage_resolver = bullet.damage_resolver
+		child.on_killed = bullet.on_killed
+		child.homing_target = bullet.homing_target
+		child.aoe_query = bullet.aoe_query
+		if _bullet_container:
+			_bullet_container.add_child(child)
+		else:
+			add_child(child)
+		fired.emit(child)
 	if _bullet_container:
 		_bullet_container.add_child(bullet)
 	else:

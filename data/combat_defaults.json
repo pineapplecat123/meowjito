@@ -37,13 +37,15 @@
     "show_seconds": 0.65,
     "shake_seconds": 0.48,
     "fire_seconds": 0.28,
-    "muzzle_spread": 0.12
+    "muzzle_spread": 0.22
   },
   "starting_ammo": [
-    {
-      "id": "orange_slice",
-      "count": 1
-    }
+    { "id": "lemon", "count": 2 },
+    { "id": "blueberry", "count": 2 },
+    { "id": "ice", "count": 2 },
+    { "id": "soda", "count": 2 },
+    { "id": "chili", "count": 1 },
+    { "id": "mint", "count": 1 }
   ],
   "spawner": {
     "interval": 0.55,

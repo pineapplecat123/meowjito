@@ -6,13 +6,15 @@ class_name AmmoDeck
 signal changed
 
 var load_max: int = 3
+var backpack_max: int = 12
 var _backpack: Array[String] = []
 var _discard: Array[String] = []
 var _rng := RandomNumberGenerator.new()
 
 
-func _init(p_load_max: int = 3, seed_value: int = -1) -> void:
+func _init(p_load_max: int = 3, seed_value: int = -1, p_backpack_max: int = 12) -> void:
 	load_max = maxi(1, p_load_max)
+	backpack_max = maxi(1, p_backpack_max)
 	if seed_value >= 0:
 		_rng.seed = seed_value
 	else:
@@ -25,10 +27,25 @@ func clear() -> void:
 	changed.emit()
 
 
-func add_to_backpack(ammo_id: String, count: int = 1) -> void:
+func add_to_backpack(ammo_id: String, count: int = 1) -> int:
+	## 返回实际加入数量（受 backpack_max 限制）。
+	var added := 0
 	for _i in range(maxi(0, count)):
+		if total_count() >= backpack_max:
+			break
 		_backpack.append(ammo_id)
-	changed.emit()
+		added += 1
+	if added > 0:
+		changed.emit()
+	return added
+
+
+func can_add(count: int = 1) -> bool:
+	return total_count() + maxi(0, count) <= backpack_max
+
+
+func free_slots() -> int:
+	return maxi(0, backpack_max - total_count())
 
 
 func backpack_count() -> int:

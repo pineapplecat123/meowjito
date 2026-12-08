@@ -1,11 +1,11 @@
 extends Node2D
 class_name CombatRun
 
-## 一场可玩的幸存者循环：小猫调酒器、背包弹药、刷怪、HUD、居中摇杆。
+## 一场可玩的幸存者循环：小猫调酒器、背包素材、刷怪、HUD、居中摇杆。
 
 var balance: CombatBalance
 var inventory: Inventory
-var ammo_catalog: AmmoCatalog
+var design: DesignCatalog
 var deck: AmmoDeck
 
 var _world: Node2D
@@ -19,14 +19,18 @@ var _joystick: HudJoystick
 var _bg: ColorRect
 var _kills: int = 0
 var _running: bool = true
+var _drop_rng := RandomNumberGenerator.new()
 
 
 func _ready() -> void:
 	balance = CombatBalance.load_defaults()
 	inventory = Inventory.new(ItemCatalog, balance.player_base_stats())
-	ammo_catalog = AmmoCatalog.new()
-	ammo_catalog.reload()
-	deck = AmmoDeck.new(int(balance.get_float("shaker", "load_max", 3.0)))
+	design = DesignCatalog.new()
+	design.reload()
+	var load_max := int(balance.get_float("shaker", "load_max", 3.0))
+	var bag_max := design.backpack_max() if design else 12
+	deck = AmmoDeck.new(load_max, -1, bag_max)
+	_drop_rng.randomize()
 	_give_starting_ammo()
 	_build_world()
 	_build_player()
@@ -38,7 +42,10 @@ func _ready() -> void:
 func _give_starting_ammo() -> void:
 	var arr: Variant = balance.raw.get("starting_ammo", [])
 	if typeof(arr) != TYPE_ARRAY or arr.is_empty():
-		deck.add_to_backpack("orange_slice", 1)
+		# 默认给一批 Q1 素材，保证能进摇杯循环
+		for id in ["lemon", "blueberry", "ice", "soda", "lemon", "ice"]:
+			if design == null or design.has_ingredient(id):
+				deck.add_to_backpack(id, 1)
 		return
 	for entry in arr:
 		if typeof(entry) != TYPE_DICTIONARY:
@@ -70,19 +77,24 @@ func _build_world() -> void:
 
 func _build_player() -> void:
 	_player = Player.new()
+	var start_cup := "tin"
+	if design:
+		start_cup = design.default_shaker_id()
 	_player.setup(
 		inventory,
 		balance,
 		_bullets,
 		func() -> Array: return _spawner.get_alive_enemies() if _spawner else [],
 		deck,
-		ammo_catalog
+		design,
+		start_cup
 	)
 	_player.global_position = Vector2.ZERO
 	_entities.add_child(_player)
 	_player.stats_changed.connect(_refresh_hud)
 	_player.load_changed.connect(func(_ids: Array) -> void: _refresh_hud())
 	_player.died.connect(_on_player_died)
+	_player.ingredient_gained.connect(_on_ingredient_gained)
 	deck.changed.connect(_refresh_hud)
 
 
@@ -96,11 +108,44 @@ func _build_spawner() -> void:
 	_spawner.setup(balance, _player, _entities, cam)
 	add_child(_spawner)
 	_spawner.enemy_spawned.connect(func(e: Enemy) -> void:
-		e.died.connect(func(_ee: Enemy) -> void:
+		e.died.connect(func(ee: Enemy) -> void:
 			_kills += 1
+			_try_drop(ee)
 			_refresh_hud()
 		)
 	)
+
+
+func _try_drop(enemy: Enemy) -> void:
+	if design == null or deck == null or enemy == null:
+		return
+	var kind := enemy.tier if enemy.tier != "" else "normal"
+	var ids := DropTable.roll_drops(design, kind, _drop_rng)
+	# harvest：额外一次普通掉落掷骰
+	if _player and _player.current_shot_state() != null:
+		var chance := _player.current_shot_state().harvest_bonus_chance()
+		if chance > 0.0 and _drop_rng.randf() < chance:
+			var bonus := DropTable.roll_drops(design, "normal", _drop_rng)
+			for b in bonus:
+				ids.append(b)
+	for id in ids:
+		if deck.free_slots() <= 0:
+			break
+		if deck.add_to_backpack(id, 1) > 0 and _player:
+			_player.ingredient_gained.emit(id)
+
+
+func _on_ingredient_gained(ingredient_id: String) -> void:
+	if ingredient_id == "__harvest__":
+		# 击杀钩子：再掷一次普通掉落
+		if design and deck and deck.free_slots() > 0:
+			var ids := DropTable.roll_drops(design, "normal", _drop_rng)
+			for id in ids:
+				if deck.add_to_backpack(id, 1) > 0:
+					pass
+		_refresh_hud()
+		return
+	_refresh_hud()
 
 
 func _build_ui() -> void:
@@ -117,7 +162,7 @@ func _build_ui() -> void:
 	_hud_label.offset_left = 20
 	_hud_label.offset_top = 16
 	_hud_label.offset_right = -20
-	_hud_label.offset_bottom = 260
+	_hud_label.offset_bottom = 280
 	_hud_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_hud_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	UiFont.apply_to_control(_hud_label, 22)
@@ -146,7 +191,6 @@ func _build_ui() -> void:
 		balance.get_float("joystick", "deadzone", 0.12)
 	)
 	root.add_child(_joystick)
-	# 固定在下方居中
 	_joystick.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	_joystick.position = Vector2(
 		720.0 * jx - _joystick.size.x * 0.5,
@@ -198,14 +242,34 @@ func _refresh_hud() -> void:
 	var load_ids := _player.current_load_ids()
 	var load_txt := "空"
 	if not load_ids.is_empty():
-		load_txt = "%d发（伤害%d）" % [load_ids.size(), int(AmmoDamage.damage_for_load("orange_slice", load_ids))]
+		var names: Array[String] = []
+		for id in load_ids:
+			names.append(design.ingredient_name(id) if design else str(id))
+		load_txt = "+".join(names)
+	var cup_id := _player.equipped_shaker_id
+	var cup_name := cup_id
+	var shots := 0
+	var pattern := "?"
+	if design:
+		var cup := design.get_shaker(cup_id)
+		cup_name = str(cup.get("name", cup_id))
+		shots = int(cup.get("shots", 0))
+		pattern = str(cup.get("pattern", "?"))
+	var flags_txt := "-"
+	var st := _player.current_shot_state()
+	if st != null and not st.tiers.is_empty():
+		var parts: Array[String] = []
+		for fid in st.flag_ids():
+			parts.append("%s×%d" % [fid, st.tier(fid)])
+		flags_txt = ", ".join(parts)
 	_hud_label.text = "\n".join(PackedStringArray([
 		"meowjito v%s  %s  %s" % [GameVersion.STRING, state, _player.get_phase_name()],
 		"生命 %s   击杀 %d   场上敌人 %d" % [hp_txt, _kills, alive],
-		"背包 %d   弃牌 %d   本轮 %s" % [deck.backpack_count(), deck.discard_count(), load_txt],
+		"背包 %d/%d   弃牌 %d   本轮 %s" % [deck.backpack_count(), deck.backpack_max, deck.discard_count(), load_txt],
+		"杯子 %s  %d发/%s   shotState %s" % [cup_name, shots, pattern, flags_txt],
 		"射程 %.0f  移速 %.0f" % [
 			float(stats.get(StatIds.RANGE, 0.0)),
 			float(stats.get(StatIds.MOVE_SPEED, 0.0)),
 		],
-		"下方居中摇杆移动；一发一发装填展示后摇杯射击",
+		"下方居中摇杆移动；三槽装填→摇杯 merge→按杯型连射液体弹",
 	]))

@@ -37,6 +37,11 @@ var idle_bob_hz: float = 1.6
 var squash: float = 0.18
 var show_progress: float = 0.0
 var show_ammo_visual: String = ""
+var show_ammo_color: Color = ORANGE
+var show_slot_index: int = 0
+## 三槽装填预览：Color.a<=0 表示空槽；装入后保留缩略色。
+var slot_colors: Array[Color] = []
+var slots_visible: bool = false
 ## 与武器段独立：装弹/摇杯/射击时腿仍按这个走/停。
 var locomotion_moving: bool = false
 var shake_active: bool = false
@@ -194,23 +199,56 @@ func is_weapon_anim() -> bool:
 	return anim == Anim.SHOW_AMMO or anim == Anim.SHAKE or anim == Anim.FIRE
 
 
-func begin_show_ammo(ammo_visual: String) -> void:
+func begin_reload_slots(slot_count: int = 3) -> void:
+	## 新一轮装填：举起杯子，显示最多 3 个虚线槽位。
+	slots_visible = true
+	slot_colors.clear()
+	var n := clampi(slot_count, 1, 3)
+	for _i in n:
+		slot_colors.append(Color(0, 0, 0, 0))
+	show_slot_index = 0
+
+
+func begin_show_ammo(ammo_visual: String, ammo_color: Color = ORANGE, slot_index: int = 0) -> void:
+	_commit_active_slot_if_needed()
 	anim = Anim.SHOW_AMMO
 	show_ammo_visual = ammo_visual
+	show_ammo_color = ammo_color
+	if slot_colors.is_empty():
+		begin_reload_slots(3)
+	show_slot_index = clampi(slot_index, 0, maxi(0, slot_colors.size() - 1))
 	show_progress = 0.0
 	fire_progress = 0.0
 	shake_active = false
 	_shake_phase = 0.0
+	slots_visible = true
 	_apply_shaker_tex(true)
 
 
+func _commit_active_slot_if_needed() -> void:
+	if show_ammo_visual.is_empty():
+		return
+	if show_slot_index < 0 or show_slot_index >= slot_colors.size():
+		return
+	if show_progress >= 0.58 or anim != Anim.SHOW_AMMO:
+		slot_colors[show_slot_index] = Color(show_ammo_color.r, show_ammo_color.g, show_ammo_color.b, 1.0)
+
+
+func commit_current_slot() -> void:
+	if show_slot_index < 0 or show_slot_index >= slot_colors.size():
+		return
+	slot_colors[show_slot_index] = Color(show_ammo_color.r, show_ammo_color.g, show_ammo_color.b, 1.0)
+
+
 func begin_shake() -> void:
+	commit_current_slot()
 	anim = Anim.SHAKE
 	shake_active = true
 	show_ammo_visual = ""
 	show_progress = 0.0
 	fire_progress = 0.0
 	_shake_phase = 0.0
+	slots_visible = true
 	_apply_shaker_tex(false)
 
 
@@ -221,6 +259,7 @@ func begin_fire() -> void:
 	show_ammo_visual = ""
 	show_progress = 0.0
 	fire_progress = 0.0
+	slots_visible = false
 	_apply_shaker_tex(false)
 
 
@@ -230,6 +269,8 @@ func end_weapon_anim(moving: bool) -> void:
 	show_progress = 0.0
 	fire_progress = 0.0
 	_shake_phase = 0.0
+	slots_visible = false
+	slot_colors.clear()
 	locomotion_moving = moving
 	anim = Anim.WALK if moving else Anim.IDLE
 	_apply_shaker_tex(false)
@@ -496,11 +537,12 @@ func _update_pose() -> void:
 		arm_l_extra = 0.22 + absf(kf(SHAKE_CUP_ROT, sp)) * 0.18
 	elif anim == Anim.SHOW_AMMO:
 		var tp := clampf(show_progress, 0.0, 1.0)
-		shaker_pos += Vector2(2.0 + kf(SHOW_CUP_X, tp) * 3.0, kf(SHOW_CUP_Y, tp) * 5.0)
-		shaker_rot = kf(SHOW_CUP_ROT, tp) * 0.28
+		# 装弹时明显举起杯子（抬高 + 略前），方便看槽位白圈
+		shaker_pos += Vector2(2.0 + kf(SHOW_CUP_X, tp) * 3.0, -10.0 + kf(SHOW_CUP_Y, tp) * 10.0)
+		shaker_rot = kf(SHOW_CUP_ROT, tp) * 0.22
 		var al := kf(SHOW_ARM_L, tp)
 		arm_l_extra = al * 0.55
-		arm_l_lift = Vector2(-al * 4.0, -al * 10.0)
+		arm_l_lift = Vector2(-al * 4.0, -al * 12.0)
 	elif anim == Anim.FIRE:
 		var fp2 := clampf(fire_progress, 0.0, 1.0)
 		shaker_pos += Vector2(kf(FIRE_CUP_X, fp2) * 8.0, kf(FIRE_CUP_Y, fp2) * 4.0)
@@ -593,44 +635,96 @@ class ShowAmmoLayer extends Node2D:
 
 
 func _draw_show_ammo(ci: CanvasItem) -> void:
+	var cup := _cup_mouth_local()
+	# 举杯期间：杯子上方 3 个虚线白圈（横向微拱）
+	if slots_visible and not slot_colors.is_empty():
+		_draw_slot_rings(ci, cup)
 	if anim != Anim.SHOW_AMMO or show_ammo_visual.is_empty():
 		return
-	## 举起展示（加长停顿）→ 明显弧线丢进开盖调酒器。坐标含 rig 的 FOOT_Y 偏移。
-	var shaker_local := Vector2(0, FOOT_Y) + _BODY_POS + _SHAKER_OFF
-	var cup := shaker_local + Vector2(2.0, -232.0 * PART_SCALE * SHAKER_MUL * 0.5 + 2.0)
-	# 跟当前杯子二次位移大致对齐，入杯更易读
-	if _spr.has("shaker"):
-		cup = Vector2(0, FOOT_Y) + (_spr["shaker"].position as Vector2) + Vector2(0.0, -14.0)
+	## 素材：变大 → 缩小 → 弧线丢进开盖调酒器。
 	var hand := Vector2(-16.0, FOOT_Y + _BODY_POS.y - 40.0)
 	var t := clampf(show_progress, 0.0, 1.0)
-	# 0–0.16 举起，0.16–0.58 高举展示，0.58–1.0 抛入杯
-	var lift := smoothstep(0.0, 0.16, t)
-	var hold := smoothstep(0.16, 0.58, t)
+	# 0–0.14 举起；0.14–0.42 放大展示；0.42–0.58 缩小蓄力；0.58–1.0 抛入杯
+	var lift := smoothstep(0.0, 0.14, t)
+	var grow := smoothstep(0.14, 0.42, t)
+	var shrink := smoothstep(0.42, 0.58, t)
 	var toss := smoothstep(0.58, 1.0, t)
-	var show_pos := hand + Vector2(-4.0, -28.0)
+	var show_pos := hand + Vector2(-4.0, -34.0)
 	var pos := hand.lerp(show_pos, lift)
-	# 展示期稳定停在顶点（hold 越大越贴近 show_pos）
-	pos = pos.lerp(show_pos, hold)
-	# 抛物线入杯：抬高弧线，末端对准杯口
+	pos = pos.lerp(show_pos, grow)
 	var mid := show_pos.lerp(cup, 0.45) + Vector2(-2.0, -26.0)
 	var arc_pos := show_pos.lerp(mid, smoothstep(0.0, 0.45, toss)).lerp(cup, smoothstep(0.35, 1.0, toss))
 	arc_pos.y -= 18.0 * sin(clampf(toss, 0.0, 1.0) * PI)
 	pos = pos.lerp(arc_pos, toss)
-	var radius := lerpf(12.0, 6.5, toss * toss)
+	# 半径：抬起后放大，再缩小，抛入时继续缩小
+	var radius := lerpf(8.0, 12.0, lift)
+	radius = lerpf(radius, 18.0, grow)
+	radius = lerpf(radius, 9.0, shrink)
+	radius = lerpf(radius, 5.5, toss * toss)
 	var pts := PackedVector2Array([pos])
 	var a0 := -PI * 0.55
 	var a1 := PI * 0.55
 	for i in 11:
 		var a := lerpf(a0, a1, float(i) / 10.0)
 		pts.append(pos + Vector2(cos(a), sin(a)) * radius)
-	var col := ORANGE
-	col.a = lerpf(1.0, 0.4, toss * toss)
+	var col := show_ammo_color
+	col.a = lerpf(1.0, 0.35, toss * toss)
 	ci.draw_colored_polygon(pts, col)
 	for i in pts.size():
 		ci.draw_line(pts[i], pts[(i + 1) % pts.size()], Color(0.08, 0.07, 0.06, col.a), 2.2, true)
-	# 入杯瞬间：杯口附近小溅点，强化「放进去了」
+	# 入杯瞬间：杯口溅点 + 当前槽写入缩略图
 	if toss > 0.82:
 		var splash_a := (toss - 0.82) / 0.18
 		var sc := Color(col.r, col.g, col.b, 0.55 * splash_a)
 		ci.draw_circle(cup + Vector2(-3.0, 1.0), 2.2 + splash_a, sc)
 		ci.draw_circle(cup + Vector2(3.5, -1.5), 1.6 + splash_a * 0.8, sc)
+		if show_slot_index >= 0 and show_slot_index < slot_colors.size():
+			slot_colors[show_slot_index] = Color(show_ammo_color.r, show_ammo_color.g, show_ammo_color.b, 1.0)
+
+
+func _cup_mouth_local() -> Vector2:
+	var shaker_local := Vector2(0, FOOT_Y) + _BODY_POS + _SHAKER_OFF
+	var cup := shaker_local + Vector2(2.0, -232.0 * PART_SCALE * SHAKER_MUL * 0.5 + 2.0)
+	if _spr.has("shaker"):
+		cup = Vector2(0, FOOT_Y) + (_spr["shaker"].position as Vector2) + Vector2(0.0, -14.0)
+	return cup
+
+
+func _draw_slot_rings(ci: CanvasItem, cup: Vector2) -> void:
+	## 三圈横向微向上拱形，悬在杯口上方。
+	var n := slot_colors.size()
+	if n <= 0:
+		return
+	var base := cup + Vector2(0.0, -28.0)
+	var spacing := 16.0
+	var arch := 5.0
+	for i in n:
+		var t := 0.0 if n == 1 else float(i) / float(n - 1)
+		var x := lerpf(-(n - 1) * spacing * 0.5, (n - 1) * spacing * 0.5, t)
+		var y := -arch * (1.0 - absf(t * 2.0 - 1.0))  # 中间更高
+		var c := base + Vector2(x, y)
+		var filled: Color = slot_colors[i]
+		_draw_dashed_circle(ci, c, 7.0, Color(1, 1, 1, 0.9), 1.6, 10)
+		if filled.a > 0.01:
+			# 已装填：圈内缩略图（小瓣）
+			var thumb_r := 4.2
+			var pts := PackedVector2Array([c])
+			for k in 9:
+				var a := lerpf(-PI * 0.55, PI * 0.55, float(k) / 8.0)
+				pts.append(c + Vector2(cos(a), sin(a)) * thumb_r)
+			ci.draw_colored_polygon(pts, filled)
+			for k in pts.size():
+				ci.draw_line(pts[k], pts[(k + 1) % pts.size()], Color(0.1, 0.08, 0.06, 0.85), 1.2, true)
+		elif i == show_slot_index and anim == Anim.SHOW_AMMO and show_progress < 0.58:
+			# 当前正在装的空槽：略亮
+			_draw_dashed_circle(ci, c, 7.4, Color(1, 1, 1, 1.0), 2.0, 10)
+
+
+func _draw_dashed_circle(ci: CanvasItem, center: Vector2, radius: float, color: Color, width: float, dashes: int) -> void:
+	var segs := maxi(6, dashes * 2)
+	for i in segs:
+		if i % 2 == 1:
+			continue
+		var a0 := TAU * float(i) / float(segs)
+		var a1 := TAU * float(i + 1) / float(segs)
+		ci.draw_line(center + Vector2(cos(a0), sin(a0)) * radius, center + Vector2(cos(a1), sin(a1)) * radius, color, width, true)

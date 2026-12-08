@@ -43,3 +43,11 @@ func test_empty_deck_draws_nothing() -> void:
 	var deck := AmmoDeck.new(3, 5)
 	var load := deck.draw_load()
 	assert_eq(load.size(), 0)
+
+
+func test_backpack_max_cap() -> void:
+	var deck := AmmoDeck.new(3, 9, 5)
+	var added := deck.add_to_backpack("lemon", 10)
+	assert_eq(added, 5)
+	assert_eq(deck.total_count(), 5)
+	assert_eq(deck.free_slots(), 0)
