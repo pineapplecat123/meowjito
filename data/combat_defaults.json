@@ -7,9 +7,12 @@
     "max_hp": 100
   },
   "player": {
-    "radius": 28,
-    "bounce_amp": 7,
-    "bounce_hz": 7.5
+    "radius": 30,
+    "bounce_amp": 11,
+    "bounce_hz": 6.2,
+    "idle_bob_amp": 2.5,
+    "idle_bob_hz": 1.6,
+    "squash": 0.18
   },
   "enemy": {
     "max_hp": 12,
@@ -17,7 +20,12 @@
     "radius": 18,
     "contact_damage": 8,
     "contact_cooldown": 0.5,
-    "color": [0.35, 0.75, 0.95, 1]
+    "color": [
+      0.35,
+      0.75,
+      0.95,
+      1
+    ]
   },
   "bullet": {
     "speed": 560,
@@ -26,11 +34,15 @@
   },
   "shaker": {
     "load_max": 3,
-    "shake_seconds": 0.42,
+    "show_seconds": 0.32,
+    "shake_seconds": 0.48,
     "muzzle_spread": 0.12
   },
   "starting_ammo": [
-    { "id": "orange_slice", "count": 1 }
+    {
+      "id": "orange_slice",
+      "count": 1
+    }
   ],
   "spawner": {
     "interval": 0.55,

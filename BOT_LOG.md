@@ -41,3 +41,9 @@
 - 实现小猫调酒器表现、背包弹药循环、橘子瓣伤害公式；摇杆改下方居中。
 - 修复战斗 HUD 中文缺字：Label 改用 `assets/fonts/NotoSansSC-UI.ttf`。
 - 版本 0.0.3；分支 `feat/shaker-ammo-deck`。未更新 gh-pages。
+
+## 2026-12-08（定稿 B 动画）
+
+- 采用设计稿 B：白猫光环 + 马甲；资产 `assets/characters/cat-b-approved.jpg`。
+- 落地待机/走路/装弹一发一发展示→摇杯→射击；版本 0.0.4；分支 `feat/cat-b-anims`。
+- 未更新 gh-pages。

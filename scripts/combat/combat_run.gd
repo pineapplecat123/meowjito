@@ -207,5 +207,5 @@ func _refresh_hud() -> void:
 			float(stats.get(StatIds.RANGE, 0.0)),
 			float(stats.get(StatIds.MOVE_SPEED, 0.0)),
 		],
-		"下方居中摇杆移动；调酒器自动装填、摇杯、射击最近敌人",
+		"下方居中摇杆移动；一发一发装填展示后摇杯射击",
 	]))

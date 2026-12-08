@@ -1,14 +1,14 @@
 extends CharacterBody2D
 class_name Player
 
-## 小猫调酒师：摇杆移动 + 背包弹药装填/摇杯/连射循环。
+## 小猫调酒师（定稿 B）：待机/走路动画 + 一发一发装填展示 → 摇杯 → 射击。
 
 signal died
 signal stats_changed
 signal fired(bullet: Bullet)
 signal load_changed(load_ids: Array)
 
-enum Phase { IDLE, SHAKING, FIRING }
+enum Phase { IDLE, RELOADING, FIRING }
 
 var inventory: Inventory
 var balance: CombatBalance
@@ -20,14 +20,15 @@ var hp: float = 100.0
 var max_hp: float = 100.0
 
 var _alive: bool = true
-var _radius: float = 28.0
+var _radius: float = 30.0
 var _bullet_container: Node
 var _enemies_provider: Callable
 var _visual: CatVisual
 var _phase: int = Phase.IDLE
-var _shake_left: float = 0.0
+var _cycle: ReloadCycle = ReloadCycle.new()
 var _current_load: Array[String] = []
 var _facing: float = 1.0
+var _last_show_index: int = -1
 
 
 func setup(
@@ -44,7 +45,7 @@ func setup(
 	_enemies_provider = enemies_provider
 	deck = p_deck
 	ammo_catalog = p_ammo_catalog
-	_radius = balance.get_float("player", "radius", 28.0)
+	_radius = balance.get_float("player", "radius", 30.0)
 	_sync_from_stats()
 
 
@@ -58,12 +59,18 @@ func set_move_intent(dir: Vector2) -> void:
 
 func get_phase_name() -> String:
 	match _phase:
-		Phase.SHAKING:
-			return "摇杯"
+		Phase.RELOADING:
+			match _cycle.phase:
+				ReloadCycle.Phase.SHOWING:
+					return "装弹展示"
+				ReloadCycle.Phase.SHAKING:
+					return "摇杯"
+				_:
+					return "装填"
 		Phase.FIRING:
 			return "射击"
 		_:
-			return "装填"
+			return "待机"
 
 
 func current_load_ids() -> Array[String]:
@@ -79,8 +86,12 @@ func _ready() -> void:
 	cs.shape = shape
 	add_child(cs)
 	_visual = CatVisual.new()
-	_visual.bounce_amp = balance.get_float("player", "bounce_amp", 7.0) if balance else 7.0
-	_visual.bounce_hz = balance.get_float("player", "bounce_hz", 7.5) if balance else 7.5
+	if balance:
+		_visual.bounce_amp = balance.get_float("player", "bounce_amp", 11.0)
+		_visual.bounce_hz = balance.get_float("player", "bounce_hz", 6.2)
+		_visual.idle_bob_amp = balance.get_float("player", "idle_bob_amp", 2.5)
+		_visual.idle_bob_hz = balance.get_float("player", "idle_bob_hz", 1.6)
+		_visual.squash = balance.get_float("player", "squash", 0.18)
 	add_child(_visual)
 	var cam := Camera2D.new()
 	cam.position_smoothing_enabled = true
@@ -93,16 +104,24 @@ func _physics_process(delta: float) -> void:
 	if not _alive:
 		velocity = Vector2.ZERO
 		if _visual:
-			_visual.moving = false
+			_visual.set_locomotion(false)
 		return
 	var speed := inventory.get_stat(StatIds.MOVE_SPEED) if inventory else 220.0
 	velocity = JoystickMath.move_intent(move_intent, speed)
 	move_and_slide()
 	if move_intent.length_squared() > 0.0001:
 		_facing = 1.0 if move_intent.x >= 0.0 else -1.0
+	var moving := velocity.length_squared() > 4.0
 	if _visual:
-		_visual.moving = velocity.length_squared() > 4.0
-		_visual.facing = _facing
+		_visual.scale.x = absf(_visual.scale.y) * _facing
+		if _phase == Phase.IDLE:
+			_visual.set_locomotion(moving)
+		elif _phase == Phase.RELOADING and (
+			_cycle.phase == ReloadCycle.Phase.SHOWING or _cycle.phase == ReloadCycle.Phase.SHAKING
+		):
+			pass
+		else:
+			_visual.set_locomotion(moving)
 	_update_weapon(delta)
 
 
@@ -133,20 +152,13 @@ func _update_weapon(delta: float) -> void:
 	match _phase:
 		Phase.IDLE:
 			_start_load_cycle()
-		Phase.SHAKING:
-			_shake_left -= delta
-			if _shake_left <= 0.0:
-				_phase = Phase.FIRING
-				_fire_current_load()
-				_phase = Phase.IDLE
-				# 立刻进入下一轮：同帧再尝试装填
-				_start_load_cycle()
+		Phase.RELOADING:
+			_tick_reload(delta)
 		Phase.FIRING:
 			pass
 
 
 func _start_load_cycle() -> void:
-	## 没弹药就停；有弹药则抽装并进入摇杯。无目标时仍装填/射击（方向取最近或面朝）。
 	if deck.total_count() <= 0 and _current_load.is_empty():
 		return
 	_current_load = deck.draw_load()
@@ -154,10 +166,43 @@ func _start_load_cycle() -> void:
 	stats_changed.emit()
 	if _current_load.is_empty():
 		return
-	_phase = Phase.SHAKING
-	_shake_left = balance.get_float("shaker", "shake_seconds", 0.42) if balance else 0.42
-	if _visual:
-		_visual.shake_t = _shake_left
+	var show_s := balance.get_float("shaker", "show_seconds", 0.32) if balance else 0.32
+	var shake_s := balance.get_float("shaker", "shake_seconds", 0.48) if balance else 0.48
+	_cycle.start(_current_load, show_s, shake_s)
+	_phase = Phase.RELOADING
+	_last_show_index = -1
+	_sync_visual_to_cycle()
+
+
+func _tick_reload(delta: float) -> void:
+	_cycle.tick(delta)
+	_sync_visual_to_cycle()
+	if _cycle.phase == ReloadCycle.Phase.FIRING:
+		_phase = Phase.FIRING
+		_fire_current_load()
+		if _visual:
+			_visual.end_weapon_anim(velocity.length_squared() > 4.0)
+		_phase = Phase.IDLE
+		_start_load_cycle()
+
+
+func _sync_visual_to_cycle() -> void:
+	if _visual == null:
+		return
+	match _cycle.phase:
+		ReloadCycle.Phase.SHOWING:
+			if _cycle.show_index != _last_show_index:
+				_last_show_index = _cycle.show_index
+				var ammo_id := _cycle.current_show_id()
+				var def: AmmoDefinition = ammo_catalog.get_ammo(ammo_id) if ammo_catalog else null
+				var visual := def.visual if def else ammo_id
+				_visual.begin_show_ammo(visual)
+			_visual.show_progress = _cycle.showing_progress()
+		ReloadCycle.Phase.SHAKING:
+			if not _visual.shake_active:
+				_visual.begin_shake()
+		_:
+			pass
 
 
 func _aim_direction() -> Vector2:
@@ -171,7 +216,7 @@ func _aim_direction() -> Vector2:
 		if dir != Vector2.ZERO:
 			_facing = 1.0 if dir.x >= 0.0 else -1.0
 			if _visual:
-				_visual.facing = _facing
+				_visual.scale.x = absf(_visual.scale.y) * _facing
 			return dir
 	return Vector2.RIGHT * _facing
 
@@ -182,13 +227,13 @@ func _fire_current_load() -> void:
 	var dir := _aim_direction()
 	var spread := balance.get_float("shaker", "muzzle_spread", 0.12) if balance else 0.12
 	var n := _current_load.size()
+	var load_copy := _current_load.duplicate()
 	for i in n:
 		var ammo_id := _current_load[i]
 		var ang := 0.0
 		if n > 1:
 			ang = lerpf(-spread, spread, float(i) / float(n - 1))
-		var shot_dir := dir.rotated(ang)
-		_spawn_bullet(shot_dir, ammo_id, _current_load.duplicate())
+		_spawn_bullet(dir.rotated(ang), ammo_id, load_copy)
 	if inventory:
 		var ctx := EffectContext.new()
 		ctx.base_damage = float(n)
@@ -220,7 +265,6 @@ func _spawn_bullet(dir: Vector2, ammo_id: String, load_ids: Array) -> void:
 		visual,
 		ammo_id
 	)
-	## 命中伤害以装填公式为准；仍抛 on_hit 钩子供未来道具协同（不改伤害基线除非钩子自己加）。
 	bullet.damage_resolver = func(_target: Node) -> float:
 		var base := AmmoDamage.damage_for_load(ammo_id, load_ids)
 		if inventory == null:
