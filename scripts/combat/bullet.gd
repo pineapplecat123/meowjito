@@ -51,12 +51,17 @@ const BOUNCE_SEPARATION := 4.0
 
 var _age: float = 0.0
 var _spent: bool = false
+
 var _spin: float = 0.0
 var _hit_ids: Dictionary = {}
 var _bounce_sep: Dictionary = {} ## nid -> enemy; bounced-off enemies waiting to separate
 var _drill_queue: Array = [] ## scheduled drill judgements: {target, left, timer}
 var _drill_pending_free: bool = false
 var _drill_anchor: Dictionary = {} ## enemies this bullet drilled into; while parked, others are ignored
+
+
+func is_in_flight() -> bool:
+	return not _spent and is_inside_tree()
 
 
 func setup(
@@ -166,25 +171,9 @@ func _draw() -> void:
 
 
 func _draw_liquid() -> void:
-	## 圆形弹头 + 后方渐隐拖尾，颜色保留素材叠色。
-	var r := radius
-	var outline := Color(0.08, 0.06, 0.05, color.a)
-	# 拖尾：沿本地 -X（飞行方向后方）画若干渐小渐淡的圆。
-	var trail_n := 8
-	for i in range(trail_n, 0, -1):
-		var t := float(i) / float(trail_n)
-		var trail_r := r * lerpf(0.35, 0.85, 1.0 - t)
-		var trail_x := -r * (0.55 + t * 2.6)
-		var wobble_y := sin(_spin * 2.1 + float(i)) * r * 0.06 * t
-		var tc := Color(color.r, color.g, color.b, color.a * lerpf(0.15, 0.55, 1.0 - t))
-		draw_circle(Vector2(trail_x, wobble_y), trail_r, tc)
-	# 主体圆
-	draw_circle(Vector2.ZERO, r, color)
-	draw_arc(Vector2.ZERO, r, 0.0, TAU, 28, outline, 2.0, true)
-	var hi := color.lightened(0.42)
-	hi.a = color.a * 0.8
-	draw_circle(Vector2(r * 0.28, -r * 0.28), r * 0.32, hi)
-
+	## 飞行中的液体外形由 BulletLiquidField 的 metaball 场绘制（随速度形变、多弹黏连）。
+	## 这里不再画圆形弹头和后方拖尾。
+	pass
 
 func _on_hit_node(node: Node) -> void:
 	if _spent or node == null or not node.has_method("receive_hit"):

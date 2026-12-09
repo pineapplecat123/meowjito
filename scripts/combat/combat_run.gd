@@ -83,6 +83,9 @@ func _build_world() -> void:
 	_bullets = Node2D.new()
 	_bullets.name = "Bullets"
 	_world.add_child(_bullets)
+	var liquid_field := BulletLiquidField.new()
+	liquid_field.name = "LiquidField"
+	_bullets.add_child(liquid_field)
 
 
 func _build_player() -> void:
