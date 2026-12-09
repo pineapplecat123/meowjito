@@ -27,6 +27,12 @@ var _slow_timer: float = 0.0
 var _burn_dps: float = 0.0
 var _burn_timer: float = 0.0
 var _charm_timer: float = 0.0
+var _freeze_timer: float = 0.0
+var _poison_dps: float = 0.0
+var _poison_timer: float = 0.0
+var _mark_timer: float = 0.0
+var _mark_vuln: float = 0.0
+var _mark_source: int = 0 ## instance id of the bullet that applied the brand (its own later hits get no bonus)
 var _charm_mark: Node2D
 ## 血条（受伤后才显示；满血或 2.5s 无伤隐藏；死亡立刻清）
 var _hp_bar: _HpBar
@@ -81,6 +87,64 @@ func apply_charm(duration: float) -> void:
 	_refresh_charm_visual()
 
 
+func apply_freeze(duration: float) -> void:
+	## freeze: hard stun. Stops movement; does not touch _slow_factor.
+	if duration <= 0.0 or not _alive:
+		return
+	_freeze_timer = maxf(_freeze_timer, duration)
+
+
+func is_frozen() -> bool:
+	return _alive and _freeze_timer > 0.0
+
+
+func freeze_time_left() -> float:
+	return _freeze_timer
+
+
+func apply_poison(dps: float, duration: float) -> void:
+	## poison: sustained DoT with its own timer/dps, independent of burn.
+	if duration <= 0.0 or dps <= 0.0 or not _alive:
+		return
+	_poison_dps = maxf(_poison_dps, dps)
+	_poison_timer = maxf(_poison_timer, duration)
+
+
+func is_poisoned() -> bool:
+	return _alive and _poison_timer > 0.0 and _poison_dps > 0.0
+
+
+func is_burning() -> bool:
+	return _alive and _burn_timer > 0.0 and _burn_dps > 0.0
+
+
+func apply_mark(duration: float, vuln: float, source: int = 0) -> void:
+	## mark: refresh duration on reapply; keep the stronger vuln if one is already there.
+	if duration <= 0.0 or vuln <= 0.0 or not _alive:
+		return
+	if not is_marked():
+		_mark_source = source
+	_mark_timer = maxf(_mark_timer, duration)
+	_mark_vuln = maxf(_mark_vuln, vuln)
+
+
+func is_marked() -> bool:
+	return _alive and _mark_timer > 0.0 and _mark_vuln > 0.0
+
+
+func mark_vuln() -> float:
+	return _mark_vuln if is_marked() else 0.0
+
+
+func mark_vuln_for(source: int) -> float:
+	## Bonus for a hit from `source`. The bullet that applied the brand gets no bonus on its own later hits.
+	if not is_marked():
+		return 0.0
+	if source != 0 and source == _mark_source:
+		return 0.0
+	return _mark_vuln
+
+
 func is_charmed() -> bool:
 	return _alive and _charm_timer > 0.0
 
@@ -122,6 +186,11 @@ func _physics_process(delta: float) -> void:
 		return
 	_contact_timer = maxf(0.0, _contact_timer - delta)
 	_tick_status(delta)
+	if not _alive:
+		return
+	if is_frozen():
+		velocity = Vector2.ZERO
+		return
 	var spd := _base_speed * _slow_factor
 	if is_charmed():
 		_tick_charmed(spd)
@@ -247,11 +316,23 @@ func _tick_status(delta: float) -> void:
 		_charm_timer = maxf(0.0, _charm_timer - delta)
 		if _charm_timer <= 0.0:
 			_refresh_charm_visual()
+	if _freeze_timer > 0.0:
+		_freeze_timer = maxf(0.0, _freeze_timer - delta)
+	if _mark_timer > 0.0:
+		_mark_timer = maxf(0.0, _mark_timer - delta)
+		if _mark_timer <= 0.0:
+			_mark_vuln = 0.0
+			_mark_source = 0
 	if _burn_timer > 0.0 and _burn_dps > 0.0:
 		_burn_timer = maxf(0.0, _burn_timer - delta)
 		receive_hit(_burn_dps * delta, false)  # 灼烧逐帧微量伤害：不逐帧弹数字
 		if _burn_timer <= 0.0:
 			_burn_dps = 0.0
+	if _alive and _poison_timer > 0.0 and _poison_dps > 0.0:
+		_poison_timer = maxf(0.0, _poison_timer - delta)
+		receive_hit(_poison_dps * delta, false)  # poison tick: no per-frame popup
+		if _poison_timer <= 0.0:
+			_poison_dps = 0.0
 
 
 func receive_hit(amount: float, show_popup: bool = true) -> void:
@@ -294,7 +375,7 @@ func _on_hitbox_body_entered(body: Node) -> void:
 
 
 func _apply_contact(body: Node) -> void:
-	if not _alive or _contact_timer > 0.0 or is_charmed():
+	if not _alive or _contact_timer > 0.0 or is_charmed() or is_frozen():
 		return
 	if body != null and body.has_method("receive_hit") and body.has_method("is_alive") and body.is_alive():
 		body.receive_hit(contact_damage)

@@ -35,11 +35,28 @@ var is_split_child: bool = false
 var split_dmg_ratio: float = 0.45
 var harvest_chance: float = 0.0
 var charm_duration: float = 0.0
+var freeze_duration: float = 0.0
+var poison_dps: float = 0.0
+var poison_duration: float = 0.0
+var bounces_left: int = 0
+var chain_jumps: int = 0
+var chain_dmg_ratio: float = 0.0
+var mark_duration: float = 0.0
+var mark_vuln: float = 0.0
+var drill_hits: int = 1
+
+const DRILL_REHIT_INTERVAL := 0.12 ## drill: gap between judgements on the same enemy
+const CHAIN_RANGE := 260.0 ## chain: max jump distance (catalog has no range field)
+const BOUNCE_SEPARATION := 4.0
 
 var _age: float = 0.0
 var _spent: bool = false
 var _spin: float = 0.0
 var _hit_ids: Dictionary = {}
+var _bounce_sep: Dictionary = {} ## nid -> enemy; bounced-off enemies waiting to separate
+var _drill_queue: Array = [] ## scheduled drill judgements: {target, left, timer}
+var _drill_pending_free: bool = false
+var _drill_anchor: Dictionary = {} ## enemies this bullet drilled into; while parked, others are ignored
 
 
 func setup(
@@ -79,6 +96,15 @@ func apply_shot_flags(state: ShotState) -> void:
 	curve_rate = state.curve_strength()
 	harvest_chance = state.harvest_bonus_chance()
 	charm_duration = state.charm_duration()
+	freeze_duration = state.freeze_duration()
+	poison_dps = state.poison_dps()
+	poison_duration = state.poison_duration()
+	bounces_left = state.bounce_count()
+	chain_jumps = state.chain_jumps()
+	chain_dmg_ratio = state.chain_dmg_ratio()
+	mark_duration = state.mark_duration()
+	mark_vuln = state.mark_vuln()
+	drill_hits = state.drill_hits()
 
 
 func _ready() -> void:
@@ -115,8 +141,18 @@ func _physics_process(delta: float) -> void:
 	_spin += delta * 10.0
 	_age += delta
 	queue_redraw()
+	if bounces_left > 0:
+		_bounce_on_view_edges()
+	_release_separated_bounces()
+	_tick_drill(delta)
 	if _age >= lifetime:
-		_expire()
+		if _drill_queue.is_empty():
+			_expire()
+		else:
+			velocity = Vector2.ZERO
+	elif _drill_pending_free and _drill_queue.is_empty():
+		_spent = true
+		queue_free()
 
 
 func _draw() -> void:
@@ -154,10 +190,14 @@ func _on_hit_node(node: Node) -> void:
 	if _spent or node == null or not node.has_method("receive_hit"):
 		return
 	var nid := node.get_instance_id()
+	# Parked for drill: do not pick up another enemy just because this bullet lingers.
+	if _drill_pending_free and not _drill_anchor.has(nid) and pierce_left <= 0 and bounces_left <= 0:
+		return
 	if _hit_ids.has(nid):
 		return
 	_hit_ids[nid] = true
 	var dmg := _resolve_damage(node)
+	dmg = _marked_damage(node, dmg)
 	var was_alive := true
 	if node.has_method("is_alive"):
 		was_alive = node.is_alive()
@@ -165,15 +205,38 @@ func _on_hit_node(node: Node) -> void:
 	_apply_status(node)
 	if was_alive and node.has_method("is_alive") and not node.is_alive() and on_killed.is_valid():
 		on_killed.call(node, dmg)
+	if chain_jumps > 0:
+		_do_chain(node, dmg)
 	if split_on_hit > 0 and spawn_child.is_valid():
 		_spawn_splits(dmg)
 	if aoe_radius > 0.0:
 		_do_aoe(dmg, node)
+	# drill: extra judgements of this same bullet on this same enemy, spaced in time.
+	if drill_hits > 1 and was_alive and _node_alive(node):
+		_drill_anchor[nid] = true
+		_drill_queue.append({"target": node, "left": drill_hits - 1, "timer": DRILL_REHIT_INTERVAL})
+	if bounces_left > 0:
+		bounces_left -= 1
+		_reflect_off_enemy(node)
+		return
 	if pierce_left > 0:
 		pierce_left -= 1
 		return
+	if not _drill_queue.is_empty():
+		# Keep the bullet alive (parked) until its drill judgements are done.
+		_drill_pending_free = true
+		velocity = Vector2.ZERO
+		return
 	_spent = true
 	queue_free()
+
+
+func _node_alive(node: Node) -> bool:
+	if node == null or not is_instance_valid(node):
+		return false
+	if node.has_method("is_alive"):
+		return node.is_alive()
+	return true
 
 
 func _resolve_damage(node: Node) -> float:
@@ -190,6 +253,12 @@ func _apply_status(node: Node) -> void:
 		node.apply_slow(slow_factor, slow_duration)
 	if node.has_method("apply_charm") and charm_duration > 0.0:
 		node.apply_charm(charm_duration)
+	if node.has_method("apply_freeze") and freeze_duration > 0.0:
+		node.apply_freeze(freeze_duration)
+	if node.has_method("apply_poison") and poison_dps > 0.0 and poison_duration > 0.0:
+		node.apply_poison(poison_dps, poison_duration)
+	if node.has_method("apply_mark") and mark_duration > 0.0 and mark_vuln > 0.0:
+		node.apply_mark(mark_duration, mark_vuln, get_instance_id())
 
 
 func _spawn_splits(parent_dmg: float) -> void:
@@ -222,6 +291,157 @@ func _do_aoe(parent_dmg: float, exclude: Node) -> void:
 		_hit_ids[nid] = true
 		node.receive_hit(splash)
 		_apply_status(node)
+
+
+func _marked_damage(node: Node, dmg: float) -> float:
+	## mark: bonus only if the target was branded before this hit, by a different bullet.
+	if node != null and is_instance_valid(node) and node.has_method("mark_vuln_for"):
+		var vuln := float(node.mark_vuln_for(get_instance_id()))
+		if vuln > 0.0:
+			return dmg * (1.0 + vuln)
+	return dmg
+
+
+func _enemy_radius(node: Node) -> float:
+	var r: Variant = node.get("radius")
+	if typeof(r) == TYPE_FLOAT or typeof(r) == TYPE_INT:
+		return float(r)
+	return 18.0
+
+
+func view_rect() -> Rect2:
+	## Visible screen rect in world coords (camera follows the player).
+	var vp := get_viewport()
+	if vp == null:
+		return Rect2(Vector2.ZERO, Vector2(720.0, 1280.0))
+	var size := vp.get_visible_rect().size
+	var cam := vp.get_camera_2d()
+	if cam != null and is_instance_valid(cam):
+		var z := cam.zoom
+		if z.x > 0.0 and z.y > 0.0:
+			size = Vector2(size.x / z.x, size.y / z.y)
+		var c := cam.get_screen_center_position()
+		return Rect2(c - size * 0.5, size)
+	var inv := vp.get_canvas_transform().affine_inverse()
+	var vr := vp.get_visible_rect()
+	var a := inv * vr.position
+	var b := inv * vr.end
+	return Rect2(a, b - a).abs()
+
+
+func _bounce_on_view_edges() -> void:
+	if bounces_left <= 0:
+		return
+	var vr := view_rect().grow(-radius)
+	if vr.size.x <= 0.0 or vr.size.y <= 0.0:
+		return
+	var bounced := false
+	if global_position.x - vr.position.x <= 0.0 and velocity.x < 0.0:
+		velocity.x = -velocity.x
+		global_position.x = vr.position.x
+		bounced = true
+	elif vr.end.x - global_position.x <= 0.0 and velocity.x > 0.0:
+		velocity.x = -velocity.x
+		global_position.x = vr.end.x
+		bounced = true
+	if global_position.y - vr.position.y <= 0.0 and velocity.y < 0.0:
+		velocity.y = -velocity.y
+		global_position.y = vr.position.y
+		bounced = true
+	elif vr.end.y - global_position.y <= 0.0 and velocity.y > 0.0:
+		velocity.y = -velocity.y
+		global_position.y = vr.end.y
+		bounced = true
+	if bounced:
+		bounces_left -= 1
+
+
+func _reflect_off_enemy(node: Node) -> void:
+	if not (node is Node2D):
+		return
+	var e := node as Node2D
+	var n := global_position - e.global_position
+	if n.length_squared() < 0.0001:
+		n = -velocity
+	if n.length_squared() < 0.0001:
+		return
+	n = n.normalized()
+	if velocity.dot(n) < 0.0:
+		velocity = velocity.bounce(n)
+	var sep := radius + _enemy_radius(node) + 1.0
+	if global_position.distance_to(e.global_position) < sep:
+		global_position = e.global_position + n * sep
+	_bounce_sep[node.get_instance_id()] = node
+
+
+func _release_separated_bounces() -> void:
+	for nid in _bounce_sep.keys():
+		var e: Variant = _bounce_sep[nid]
+		if e == null or not is_instance_valid(e) or not _node_alive(e):
+			_bounce_sep.erase(nid)
+			_hit_ids.erase(nid)
+			continue
+		var need := radius + _enemy_radius(e) + BOUNCE_SEPARATION
+		if global_position.distance_to((e as Node2D).global_position) > need:
+			_bounce_sep.erase(nid)
+			_hit_ids.erase(nid)
+
+
+func _tick_drill(delta: float) -> void:
+	for i in range(_drill_queue.size() - 1, -1, -1):
+		var job: Dictionary = _drill_queue[i]
+		var t: Variant = job.get("target")
+		if t == null or not is_instance_valid(t) or not _node_alive(t):
+			_drill_queue.remove_at(i)
+			continue
+		job["timer"] = float(job.get("timer", 0.0)) - delta
+		if float(job["timer"]) > 0.0:
+			continue
+		var node: Node = t
+		var dmg := _marked_damage(node, _resolve_damage(node))
+		var was_alive := _node_alive(node)
+		node.receive_hit(dmg)
+		_apply_status(node)
+		if was_alive and not _node_alive(node) and on_killed.is_valid():
+			on_killed.call(node, dmg)
+		var left := int(job.get("left", 1)) - 1
+		if left <= 0 or not _node_alive(node):
+			_drill_queue.remove_at(i)
+		else:
+			job["left"] = left
+			job["timer"] = DRILL_REHIT_INTERVAL
+
+
+func _do_chain(origin: Node, hit_dmg: float) -> void:
+	## chain: from the hit enemy, jump to the nearest other living enemy, chain_jumps times.
+	## No target is struck twice in one chain. Status (freeze/poison/mark/...) only on the direct hit.
+	if chain_jumps <= 0 or chain_dmg_ratio <= 0.0 or not is_inside_tree():
+		return
+	if not (origin is Node2D):
+		return
+	var visited := {origin.get_instance_id(): true}
+	var from := origin as Node2D
+	var dmg := hit_dmg * chain_dmg_ratio
+	for _j in chain_jumps:
+		var best: Node2D = null
+		var best_d := CHAIN_RANGE
+		for n in get_tree().get_nodes_in_group("enemies"):
+			if not (n is Node2D) or visited.has(n.get_instance_id()):
+				continue
+			if not _node_alive(n) or not n.has_method("receive_hit"):
+				continue
+			var d := from.global_position.distance_to((n as Node2D).global_position)
+			if d <= best_d:
+				best_d = d
+				best = n
+		if best == null:
+			return
+		visited[best.get_instance_id()] = true
+		var was_alive := _node_alive(best)
+		best.receive_hit(dmg)
+		if was_alive and not _node_alive(best) and on_killed.is_valid():
+			on_killed.call(best, dmg)
+		from = best
 
 
 func _expire() -> void:

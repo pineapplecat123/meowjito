@@ -270,3 +270,65 @@ func charm_duration() -> float:
 	if not has_flag("charm"):
 		return 0.0
 	return maxf(0.0, param_add("charm_duration", 0.5 * float(copies("charm"))))
+
+
+## ---- 第二批 flag（catalog v0.0.5）：freeze / poison / bounce / chain / mark / drill ----
+## params 按件相加（与 charm_duration / burn_dps 同一方式）。
+
+
+func freeze_duration() -> float:
+	## freeze = 硬直停住；不改 move_speed，与 slow 分开。
+	if not has_flag("freeze"):
+		return 0.0
+	return maxf(0.0, param_add("freeze_duration", 0.35 * float(copies("freeze"))))
+
+
+func poison_dps() -> float:
+	if not has_flag("poison"):
+		return 0.0
+	return maxf(0.0, param_add("poison_dps", 2.0 * float(copies("poison"))))
+
+
+func poison_duration() -> float:
+	if not has_flag("poison"):
+		return 0.0
+	return maxf(0.0, param_add("poison_duration", 2.2 * float(copies("poison"))))
+
+
+func bounce_count() -> int:
+	if not has_flag("bounce"):
+		return 0
+	return maxi(0, int(round(param_add("bounce_count", float(copies("bounce"))))))
+
+
+func chain_jumps() -> int:
+	if not has_flag("chain"):
+		return 0
+	return maxi(0, int(round(param_add("chain_jumps", float(copies("chain"))))))
+
+
+func chain_dmg_ratio() -> float:
+	## 按件相加（与其他 params 一致）
+	if not has_flag("chain"):
+		return 0.0
+	return maxf(0.0, param_add("chain_dmg_ratio", 0.5 * float(copies("chain"))))
+
+
+func mark_duration() -> float:
+	if not has_flag("mark"):
+		return 0.0
+	return maxf(0.0, param_add("mark_duration", 2.0 * float(copies("mark"))))
+
+
+func mark_vuln() -> float:
+	## 按件相加（与其他 params 一致）
+	if not has_flag("mark"):
+		return 0.0
+	return maxf(0.0, param_add("mark_vuln", 0.12 * float(copies("mark"))))
+
+
+func drill_hits() -> int:
+	## 同一发弹对同一只怪的总判定次数（含第一次命中）
+	if not has_flag("drill"):
+		return 1
+	return maxi(1, int(round(param_add("drill_hits", 2.0 * float(copies("drill"))))))

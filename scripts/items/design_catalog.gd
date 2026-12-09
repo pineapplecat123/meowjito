@@ -162,6 +162,7 @@ func flag_count() -> int:
 const LIVE_FLAGS := [
 	"pierce", "split", "aoe", "burn", "slow", "haste", "homing", "sticky", "curve", "harvest", "rage",
 	"charm",
+	"freeze", "poison", "bounce", "chain", "mark", "drill",
 ]
 
 
