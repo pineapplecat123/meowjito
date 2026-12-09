@@ -53,22 +53,21 @@ func test_fear_confuse_still_not_live() -> void:
 
 func test_batch2_params_from_catalog_and_stack() -> void:
 	assert_almost_eq(ShotState.merge(_design, ["dry_ice"]).freeze_duration(), 0.6, 0.001)
-	assert_almost_eq(ShotState.merge(_design, ["absolute_zero"]).freeze_duration(), 1.2, 0.001)
-	assert_almost_eq(ShotState.merge(_design, ["frost_bead"]).freeze_duration(), 0.35, 0.001)
-	assert_almost_eq(ShotState.merge(_design, ["dry_ice", "frost_bead"]).freeze_duration(), 0.95, 0.001)
-	var p := ShotState.merge(_design, ["venom_melon"])
-	assert_almost_eq(p.poison_dps(), 5.5, 0.001)
-	assert_almost_eq(p.poison_duration(), 4.0, 0.001)
-	assert_eq(ShotState.merge(_design, ["pingpong_candy"]).bounce_count(), 4)
-	assert_eq(ShotState.merge(_design, ["rubber_bead", "jelly_orb"]).bounce_count(), 3)
+	# 同 flag 叠同一件：干冰 0.6 × 2
+	assert_almost_eq(ShotState.merge(_design, ["dry_ice", "dry_ice"]).freeze_duration(), 1.2, 0.001)
+	var p := ShotState.merge(_design, ["nightshade"])
+	assert_almost_eq(p.poison_dps(), 3.0, 0.001)
+	assert_almost_eq(p.poison_duration(), 3.0, 0.001)
+	assert_eq(ShotState.merge(_design, ["rubber_bead"]).bounce_count(), 2)
+	assert_eq(ShotState.merge(_design, ["rubber_bead", "rubber_bead"]).bounce_count(), 4)
 	var c := ShotState.merge(_design, ["thunder_fruit"])
 	assert_eq(c.chain_jumps(), 2)
 	assert_almost_eq(c.chain_dmg_ratio(), 0.6, 0.001)
 	assert_almost_eq(c.damage_multiplier(), 0.9, 0.001, "single_target_dmg_mul applied once in ShotState")
-	var m := ShotState.merge(_design, ["blood_stamp"])
-	assert_almost_eq(m.mark_duration(), 4.5, 0.001)
-	assert_almost_eq(m.mark_vuln(), 0.3, 0.001)
-	assert_eq(ShotState.merge(_design, ["auger_candy"]).drill_hits(), 3)
+	var m := ShotState.merge(_design, ["brand_ink"])
+	assert_almost_eq(m.mark_duration(), 3.0, 0.001)
+	assert_almost_eq(m.mark_vuln(), 0.2, 0.001)
+	assert_eq(ShotState.merge(_design, ["corkscrew"]).drill_hits(), 2)
 	assert_eq(ShotState.merge(_design, ["lemon"]).drill_hits(), 1)
 
 
@@ -116,7 +115,7 @@ func test_freeze_skips_contact_damage() -> void:
 
 func test_bullet_freeze_hit_freezes_enemy() -> void:
 	var e := _enemy(Vector2(300, 300))
-	var b := _bullet(["absolute_zero"], Vector2(200, 300))
+	var b := _bullet(["dry_ice"], Vector2(200, 300))
 	await _frames(20)
 	assert_true(e.is_frozen(), "freeze bullet freezes on hit")
 
@@ -164,7 +163,9 @@ func test_bounce_reflects_on_view_edge_and_counts() -> void:
 
 func test_bounce_off_enemy_reflects_and_can_rehit_after_separation() -> void:
 	var e := _enemy(Vector2(300, 300))
-	var b := _bullet(["jelly_orb"], Vector2(200, 300), Vector2.RIGHT, 600.0, 10.0)
+	var b := _bullet(["rubber_bead"], Vector2(200, 300), Vector2.RIGHT, 600.0, 10.0)
+	# 精简后没有只弹 1 次的道具；这里把剩余弹跳设成 1，继续测“弹完就消失”
+	b.bounces_left = 1
 	assert_eq(b.bounces_left, 1)
 	var frames := 0
 	while b.velocity.x > 0.0 and frames < 30 and is_instance_valid(b):
@@ -208,7 +209,7 @@ func test_chain_jumps_to_neighbors() -> void:
 func test_chain_does_not_apply_status_to_jumped_targets() -> void:
 	var a := _enemy(Vector2(300, 300))
 	var n1 := _enemy(Vector2(380, 300))
-	var b := _bullet(["static_berry", "dry_ice"], Vector2(200, 300))
+	var b := _bullet(["thunder_fruit", "dry_ice"], Vector2(200, 300))
 	for f in 30:
 		await get_tree().physics_frame
 		if a.hp < 1000.0:
@@ -255,10 +256,10 @@ func test_mark_reapply_keeps_stronger_vuln_and_refreshes_duration() -> void:
 func test_drill_multi_hits_same_enemy_but_does_not_pierce() -> void:
 	var a := _enemy(Vector2(300, 300))
 	var behind := _enemy(Vector2(420, 300))
-	var b := _bullet(["auger_candy"], Vector2(200, 300), Vector2.RIGHT, 600.0, 10.0)
-	assert_eq(b.drill_hits, 3)
+	var b := _bullet(["corkscrew"], Vector2(200, 300), Vector2.RIGHT, 600.0, 10.0)
+	assert_eq(b.drill_hits, 2)
 	await _frames(40)
-	assert_almost_eq(1000.0 - a.hp, 30.0, 0.01, "3 judgements on the same enemy")
+	assert_almost_eq(1000.0 - a.hp, 20.0, 0.01, "2 judgements on the same enemy")
 	assert_almost_eq(behind.hp, 1000.0, 0.01, "drill does not pass to next enemy")
 	assert_true(not is_instance_valid(b) or b.is_queued_for_deletion(), "bullet spent after drill")
 

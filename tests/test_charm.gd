@@ -22,33 +22,31 @@ func test_charm_is_live_and_distinct_from_fear_confuse() -> void:
 	assert_true(DesignCatalog.is_live_flag("charm"))
 	assert_false(DesignCatalog.is_live_flag("fear"))
 	assert_false(DesignCatalog.is_live_flag("confuse"))
-	var st := ShotState.merge(_design, ["cupid_sugar"])
+	var st := ShotState.merge(_design, ["rose_syrup"])
 	assert_true(st.has_flag("charm"))
 	assert_false(st.has_flag("fear"))
 	assert_false(st.has_flag("confuse"))
 
 
 func test_charm_duration_from_catalog_params_and_stacks() -> void:
-	assert_almost_eq(ShotState.merge(_design, ["cupid_sugar"]).charm_duration(), 0.5, 0.001)
 	assert_almost_eq(ShotState.merge(_design, ["rose_syrup"]).charm_duration(), 0.9, 0.001)
-	assert_almost_eq(ShotState.merge(_design, ["charm_nectar"]).charm_duration(), 1.4, 0.001)
-	# 同 flag 多件：params 相加
-	assert_almost_eq(ShotState.merge(_design, ["cupid_sugar", "rose_syrup"]).charm_duration(), 1.4, 0.001)
+	# 同 flag 叠同一件：params 相加（玫瑰糖浆 0.9 × 2）
+	assert_almost_eq(ShotState.merge(_design, ["rose_syrup", "rose_syrup"]).charm_duration(), 1.8, 0.001)
 	assert_almost_eq(ShotState.merge(_design, ["lemon"]).charm_duration(), 0.0, 0.001)
 
 
 func test_charm_tradeoff_reduces_damage() -> void:
 	assert_almost_eq(ShotState.merge(_design, ["rose_syrup"]).damage_multiplier(), 0.92, 0.001)
-	assert_almost_eq(ShotState.merge(_design, ["charm_nectar"]).damage_multiplier(), 0.88, 0.001)
+	assert_almost_eq(ShotState.merge(_design, ["rose_syrup", "rose_syrup"]).damage_multiplier(), 0.84, 0.001)
 
 
 func test_bullet_carries_charm_from_shot_state() -> void:
-	var st := ShotState.merge(_design, ["charm_nectar"])
+	var st := ShotState.merge(_design, ["rose_syrup"])
 	var b := Bullet.new()
 	add_child_autofree(b)
 	b.setup(Vector2.ZERO, Vector2.RIGHT, 100.0, 1.0, 1.0, 8.0, Color.WHITE)
 	b.apply_shot_flags(st)
-	assert_almost_eq(b.charm_duration, 1.4, 0.001)
+	assert_almost_eq(b.charm_duration, 0.9, 0.001)
 
 
 func test_bullet_hit_charms_enemy_then_expires() -> void:

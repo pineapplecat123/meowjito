@@ -9,11 +9,11 @@ func before_all() -> void:
 
 
 func test_pierce_reads_params_pierce_count() -> void:
-	# glass_shard: pierce tier 2, params.pierce_count = 2
-	var st := ShotState.merge(_design, ["glass_shard"])
-	assert_eq(st.pierce_count(), 2)
-	var st2 := ShotState.merge(_design, ["lemon", "glass_shard"])
-	assert_eq(st2.pierce_count(), 3)
+	# 精简后每个 flag 只留一件：柠檬 pierce_count = 1，叠两件 = 2
+	var st := ShotState.merge(_design, ["lemon"])
+	assert_eq(st.pierce_count(), 1)
+	var st2 := ShotState.merge(_design, ["lemon", "lemon"])
+	assert_eq(st2.pierce_count(), 2)
 
 
 func test_homing_is_separate_from_haste() -> void:

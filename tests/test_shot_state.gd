@@ -9,8 +9,8 @@ func before_all() -> void:
 	assert_true(_design.reload())
 
 
-func test_catalog_loads_50_and_cups() -> void:
-	assert_gte(_design.ingredient_count(), 50)
+func test_catalog_loads_35_and_cups() -> void:
+	assert_eq(_design.ingredient_count(), 35)
 	assert_gte(_design.shaker_count(), 3)
 	assert_true(_design.has_shaker("tin"))
 	assert_true(_design.has_shaker("wide"))
