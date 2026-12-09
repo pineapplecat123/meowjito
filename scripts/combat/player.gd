@@ -26,6 +26,7 @@ var _radius: float = 30.0
 var _bullet_container: Node
 var _enemies_provider: Callable
 var _visual: CatVisual
+var _hurt_tween: Tween
 var _phase: int = Phase.IDLE
 var _cycle: ReloadCycle = ReloadCycle.new()
 var _current_load: Array[String] = []
@@ -141,6 +142,7 @@ func receive_hit(amount: float) -> void:
 	if not _alive:
 		return
 	hp = maxf(0.0, hp - amount)
+	_play_hurt_feedback()
 	stats_changed.emit()
 	if inventory:
 		var ctx := EffectContext.new()
@@ -479,6 +481,16 @@ func equip_shaker(id: String) -> void:
 	equipped_shaker_id = id
 	_shaker_cache = {}
 	stats_changed.emit()
+
+
+func _play_hurt_feedback() -> void:
+	if _visual == null:
+		return
+	if _hurt_tween != null and _hurt_tween.is_valid():
+		_hurt_tween.kill()
+	_visual.modulate = Color(1.0, 0.45, 0.42, 1.0)
+	_hurt_tween = create_tween()
+	_hurt_tween.tween_property(_visual, "modulate", Color.WHITE, 0.22).set_ease(Tween.EASE_OUT)
 
 
 func _die() -> void:

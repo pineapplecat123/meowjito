@@ -32,6 +32,7 @@ var _charm_mark: Node2D
 var _hp_bar: _HpBar
 var _hp_bar_timer: float = 0.0
 var _popup_seq: int = 0
+var _hit_tween: Tween
 
 const CHARM_TINT := Color(0.957, 0.561, 0.694, 1.0) ## #F48FB1 魅粉
 const HP_BAR_GAP := 10.0 ## 血条底边离怪顶（半径上）的距离，8–12
@@ -179,7 +180,7 @@ func _tick_hp_bar(delta: float) -> void:
 		_hp_bar.visible = false
 
 
-func _show_hp_bar() -> void:
+func _show_hp_bar(hp_before: float = -1.0) -> void:
 	if not _alive:
 		return
 	if _hp_bar == null or not is_instance_valid(_hp_bar):
@@ -189,6 +190,8 @@ func _show_hp_bar() -> void:
 		add_child(_hp_bar)
 	_hp_bar.visible = hp < max_hp - 0.001
 	_hp_bar_timer = HP_BAR_HIDE_AFTER
+	if hp_before >= 0.0:
+		_hp_bar.note_damage(hp_before)
 	_hp_bar.queue_redraw()
 
 
@@ -207,25 +210,30 @@ func _spawn_damage_popup(amount: float) -> void:
 	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	lbl.z_index = 30
 	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	UiFont.apply_to_control(lbl, 22)
-	lbl.add_theme_color_override("font_color", Color(1.0, 0.97, 0.78, 1.0))
-	lbl.add_theme_color_override("font_outline_color", Color(0.1, 0.06, 0.04, 0.9))
-	lbl.add_theme_constant_override("outline_size", 4)
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	UiFont.apply_to_control(lbl, 30)
+	lbl.add_theme_color_override("font_color", Color(1.0, 0.96, 0.72, 1.0))
+	lbl.add_theme_color_override("font_outline_color", Color(0.12, 0.05, 0.02, 0.95))
+	lbl.add_theme_constant_override("outline_size", 6)
 	var parent := get_parent()
 	if parent == null:
 		lbl.free()
 		return
 	parent.add_child(lbl)
-	var offsets := [0.0, -14.0, 14.0, -7.0, 7.0]
+	var offsets := [0.0, -16.0, 16.0, -8.0, 8.0]
 	var ox: float = offsets[_popup_seq % offsets.size()]
 	_popup_seq += 1
-	var start := global_position + Vector2(ox - 30.0, -radius - HP_BAR_GAP - HP_BAR_HEIGHT - 44.0)  ## 从血条上方起跳，不压血条
-	lbl.size = Vector2(60.0, 30.0)
+	lbl.size = Vector2(72.0, 40.0)
+	lbl.pivot_offset = lbl.size * 0.5
+	var start := global_position + Vector2(ox - 36.0, -radius - HP_BAR_GAP - HP_BAR_HEIGHT - 52.0)
 	lbl.global_position = start
+	lbl.scale = Vector2(0.45, 0.45)
+	var drift := Vector2(ox * 0.35, -DMG_POPUP_RISE - 12.0)
 	var tw := lbl.create_tween()
 	tw.set_parallel(true)
-	tw.tween_property(lbl, "global_position", start + Vector2(0.0, -DMG_POPUP_RISE), DMG_POPUP_TIME).set_ease(Tween.EASE_OUT)
-	tw.tween_property(lbl, "modulate:a", 0.0, DMG_POPUP_TIME).set_ease(Tween.EASE_IN)
+	tw.tween_property(lbl, "scale", Vector2(1.28, 1.28), 0.10).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(lbl, "global_position", start + drift, DMG_POPUP_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(lbl, "modulate:a", 0.0, DMG_POPUP_TIME * 0.55).set_delay(DMG_POPUP_TIME * 0.45).set_ease(Tween.EASE_IN)
 	tw.chain().tween_callback(lbl.queue_free)
 
 
@@ -249,17 +257,29 @@ func _tick_status(delta: float) -> void:
 func receive_hit(amount: float, show_popup: bool = true) -> void:
 	if not _alive:
 		return
+	var before := hp
 	hp -= amount
 	if amount > 0.0:
-		_show_hp_bar()
+		_show_hp_bar(before)
 		if show_popup:
 			_spawn_damage_popup(amount)
-	if _visual:
-		_visual.color = _base_display_color().lightened(0.35)
-		var tw := create_tween()
-		tw.tween_property(_visual, "color", _base_display_color(), 0.08)
+			_play_hit_feedback()
 	if hp <= 0.0:
 		_die()
+
+
+func _play_hit_feedback() -> void:
+	if _visual == null:
+		return
+	_visual.pivot_offset = _visual.size * 0.5
+	if _hit_tween != null and _hit_tween.is_valid():
+		_hit_tween.kill()
+	_visual.color = Color(1.0, 1.0, 1.0, 1.0)
+	_visual.scale = Vector2(1.32, 0.70)
+	_hit_tween = create_tween()
+	_hit_tween.set_parallel(true)
+	_hit_tween.tween_property(_visual, "color", _base_display_color(), 0.16).set_ease(Tween.EASE_OUT)
+	_hit_tween.tween_property(_visual, "scale", Vector2.ONE, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
 func _try_contact_damage() -> void:
@@ -323,21 +343,61 @@ class _CharmHeart extends Node2D:
 		draw_arc(Vector2(r * 0.55, -r * 0.25), r * 0.62, PI * 1.1, PI * 2.2, 10, outline, 1.4, true)
 
 
-## 怪头顶血条：宽≈直径，高 4–5，底暗 + 绿（高血）/黄（低血）比例。
+## 怪头顶血条：宽≈直径，底暗 + 绿/黄/红比例；刚掉的血量用亮色拖影慢慢跟上。
 class _HpBar extends Node2D:
 	var enemy: Enemy
+	var chip_ratio: float = 1.0
+	var chip_wait: float = 0.0
+	var punch: float = 0.0
+
+	func note_damage(hp_before: float) -> void:
+		if enemy == null or not is_instance_valid(enemy):
+			return
+		var before := clampf(hp_before / maxf(0.001, enemy.max_hp), 0.0, 1.0)
+		chip_ratio = maxf(chip_ratio, before)
+		chip_wait = 0.18
+		punch = 1.0
+
+	func _process(delta: float) -> void:
+		if not visible or enemy == null or not is_instance_valid(enemy):
+			return
+		var ratio := clampf(enemy.hp / maxf(0.001, enemy.max_hp), 0.0, 1.0)
+		if chip_wait > 0.0:
+			chip_wait -= delta
+		elif chip_ratio > ratio:
+			chip_ratio = move_toward(chip_ratio, ratio, delta * 1.6)
+		if punch > 0.0:
+			punch = move_toward(punch, 0.0, delta * 6.0)
+		queue_redraw()
 
 	func _draw() -> void:
 		if enemy == null or not is_instance_valid(enemy):
 			return
-		var w := enemy.radius * 2.0
-		var h := Enemy.HP_BAR_HEIGHT
+		var w := enemy.radius * 2.0 + 6.0
+		var h := 7.0 + punch * 2.0
 		var top := -enemy.radius - Enemy.HP_BAR_GAP - h
 		var rect := Rect2(Vector2(-w * 0.5, top), Vector2(w, h))
-		draw_rect(rect.grow(1.0), Color(0.02, 0.02, 0.03, 0.9), true)
-		draw_rect(rect, Color(0.12, 0.1, 0.1, 0.85), true)
+		_round_rect(rect.grow(1.6), Color(0.04, 0.03, 0.03, 0.95))
+		_round_rect(rect, Color(0.16, 0.12, 0.12, 0.92))
 		var ratio := clampf(enemy.hp / maxf(0.001, enemy.max_hp), 0.0, 1.0)
+		if chip_ratio > ratio + 0.004:
+			_round_rect(Rect2(rect.position, Vector2(w * chip_ratio, h)), Color(1.0, 0.93, 0.78, 0.95))
 		if ratio <= 0.0:
 			return
-		var fill := Color(0.35, 0.85, 0.35, 1.0) if ratio > 0.5 else Color(0.98, 0.85, 0.25, 1.0)
-		draw_rect(Rect2(rect.position, Vector2(w * ratio, h)), fill, true)
+		var fill := Color(0.32, 0.86, 0.38, 1.0)
+		if ratio <= 0.28:
+			fill = Color(0.95, 0.32, 0.28, 1.0)
+		elif ratio <= 0.55:
+			fill = Color(0.98, 0.82, 0.22, 1.0)
+		_round_rect(Rect2(rect.position, Vector2(maxf(h, w * ratio), h)), fill)
+
+	func _round_rect(rect: Rect2, color: Color) -> void:
+		var r := rect.size.y * 0.5
+		if rect.size.x <= 1.0 or rect.size.y <= 0.5:
+			return
+		if rect.size.x <= rect.size.y + 0.5:
+			draw_circle(rect.get_center(), r, color)
+			return
+		draw_rect(Rect2(rect.position + Vector2(r, 0.0), Vector2(rect.size.x - r * 2.0, rect.size.y)), color, true)
+		draw_circle(Vector2(rect.position.x + r, rect.position.y + r), r, color)
+		draw_circle(Vector2(rect.end.x - r, rect.position.y + r), r, color)
