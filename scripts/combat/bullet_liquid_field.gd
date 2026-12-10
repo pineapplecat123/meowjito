@@ -107,7 +107,8 @@ func _sync_field(delta: float) -> void:
 		var vis := _visual_state(b, dir, speed, delta)
 		dir = vis["dir"]
 		var skin: PackedFloat32Array = vis["skin"]
-		pos_r[i] = Vector4(local.x, local.y, b.radius, 1.0)
+		# .w = opacity (1 in flight; fades during the range-limit landing splat).
+		pos_r[i] = Vector4(local.x, local.y, b.liquid_visual_radius(), b.liquid_opacity())
 		dir_sq[i] = Vector4(dir.x, dir.y, 0.0, 0.0)
 		cols[i] = b.color
 		# 16 polar radii from the Catmull-Rom spring skin.

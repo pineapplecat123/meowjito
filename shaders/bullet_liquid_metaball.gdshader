@@ -79,6 +79,10 @@ void fragment() {
 		}
 		vec2 center = bullet_pos_r[i].xy;
 		float rad = max(bullet_pos_r[i].z, 1.0);
+		float opacity = clamp(bullet_pos_r[i].w, 0.0, 1.0);
+		if (opacity <= 0.001) {
+			continue;
+		}
 		vec2 dir = bullet_dir_sq[i].xy;
 		float dlen = length(dir);
 		if (dlen < 0.001) {
@@ -97,6 +101,7 @@ void fragment() {
 		float support = rad * influence_mul * skin;
 		float q2 = (along * along + across * across) / max(support * support, 1.0);
 		float k = kernel(q2);
+		k *= opacity;
 		if (k > 0.0) {
 			dens += k;
 			col_acc += col * k;

@@ -49,6 +49,20 @@ const DRILL_REHIT_INTERVAL := 0.12 ## drill: gap between judgements on the same 
 const CHAIN_RANGE := 260.0 ## chain: max jump distance (catalog has no range field)
 const BOUNCE_SEPARATION := 4.0
 
+## Shot feel: muzzle exit faster, then gradual slowdown along the flight path.
+## Defaults; Player overrides from data/combat_defaults.json (bullet.*).
+var muzzle_speed_mul: float = 1.45
+var end_speed_mul: float = 0.75
+var landing_seconds: float = 0.42
+const LANDING_SPLAT_SCALE := 1.45 ## puddle spread at the peak of the splat
+
+var cruise_speed: float = 0.0 ## nominal speed (before the muzzle/end profile)
+var max_travel: float = 0.0 ## range limit as path length = cruise_speed * lifetime
+var traveled: float = 0.0
+var _landing: bool = false
+var _land_t: float = 0.0
+var _range_reached_pending: bool = false
+
 var _age: float = 0.0
 var _spent: bool = false
 
@@ -61,7 +75,48 @@ var _drill_anchor: Dictionary = {} ## enemies this bullet drilled into; while pa
 
 
 func is_in_flight() -> bool:
+	## Also true while landing, so the liquid field keeps drawing the splat.
 	return not _spent and is_inside_tree()
+
+
+func is_landing() -> bool:
+	return _landing and not _spent
+
+
+func speed_profile_mul(progress: float) -> float:
+	## muzzle_speed_mul at the muzzle -> end_speed_mul at the range limit (linear over path length).
+	return lerpf(muzzle_speed_mul, end_speed_mul, clampf(progress, 0.0, 1.0))
+
+
+func landing_progress() -> float:
+	if not _landing or landing_seconds <= 0.0:
+		return 0.0
+	return clampf(_land_t / landing_seconds, 0.0, 1.0)
+
+
+func liquid_visual_radius() -> float:
+	## Landing: splat out quickly, then shrink as the puddle soaks away.
+	if not _landing:
+		return radius
+	var t := landing_progress()
+	const PEAK := 0.22
+	if t < PEAK:
+		var k := t / PEAK
+		k = 1.0 - (1.0 - k) * (1.0 - k)
+		return radius * lerpf(1.0, LANDING_SPLAT_SCALE, k)
+	var k2 := (t - PEAK) / (1.0 - PEAK)
+	k2 = k2 * k2 * (3.0 - 2.0 * k2)
+	return radius * lerpf(LANDING_SPLAT_SCALE, 0.35, k2)
+
+
+func liquid_opacity() -> float:
+	if not _landing:
+		return 1.0
+	var t := landing_progress()
+	if t < 0.25:
+		return 1.0
+	var k := (t - 0.25) / 0.75
+	return clampf(1.0 - k * k, 0.0, 1.0)
 
 
 func setup(
@@ -76,9 +131,12 @@ func setup(
 	p_ammo_id: String = ""
 ) -> void:
 	global_position = p_pos
-	velocity = p_dir.normalized() * p_speed if p_dir.length_squared() > 0.0 else Vector2.ZERO
+	cruise_speed = p_speed
+	velocity = p_dir.normalized() * p_speed * muzzle_speed_mul if p_dir.length_squared() > 0.0 else Vector2.ZERO
 	fallback_damage = p_fallback_damage
 	lifetime = p_lifetime
+	max_travel = maxf(0.0, cruise_speed * lifetime)
+	traveled = 0.0
 	radius = p_radius
 	color = p_color
 	visual_kind = p_visual
@@ -129,6 +187,9 @@ func _ready() -> void:
 func _physics_process(delta: float) -> void:
 	if _spent:
 		return
+	if _landing:
+		_tick_landing(delta)
+		return
 	if curve_rate != 0.0:
 		velocity = velocity.rotated(curve_rate * delta)
 	if homing > 0.0 and homing_target.is_valid():
@@ -140,22 +201,66 @@ func _physics_process(delta: float) -> void:
 				var cur := velocity / speed
 				var blended := cur.lerp(desired, clampf(homing * delta, 0.0, 1.0)).normalized()
 				velocity = blended * speed
-	global_position += velocity * delta
+	var parked := _drill_pending_free or not _drill_queue.is_empty()
+	if not parked:
+		_apply_speed_profile()
+	var step := velocity * delta
+	if not parked and max_travel > 0.0:
+		var remain := max_travel - traveled
+		var step_len := step.length()
+		if step_len >= remain:
+			# Stop exactly at the range limit, then land there.
+			step = step * (maxf(remain, 0.0) / step_len) if step_len > 0.0 else Vector2.ZERO
+			_range_reached_pending = true
+	global_position += step
+	traveled += step.length()
 	if velocity.length_squared() > 0.0001:
 		rotation = velocity.angle()
 	_spin += delta * 10.0
 	_age += delta
 	queue_redraw()
-	if bounces_left > 0:
+	if bounces_left > 0 and not _range_reached_pending:
 		_bounce_on_view_edges()
 	_release_separated_bounces()
 	_tick_drill(delta)
-	if _age >= lifetime:
+	if _range_reached_pending or (max_travel <= 0.0 and _age >= lifetime):
 		if _drill_queue.is_empty():
-			_expire()
+			_begin_landing()
 		else:
 			velocity = Vector2.ZERO
 	elif _drill_pending_free and _drill_queue.is_empty():
+		_spent = true
+		queue_free()
+
+
+func _apply_speed_profile() -> void:
+	## Speed by path progress: fast out of the muzzle, gradually slower toward the range limit.
+	if cruise_speed <= 0.0 or velocity.length_squared() < 0.0001:
+		return
+	var progress := traveled / max_travel if max_travel > 0.0 else 0.0
+	velocity = velocity.normalized() * cruise_speed * speed_profile_mul(progress)
+
+
+func _begin_landing() -> void:
+	## Range limit reached: play the landing (splat) animation instead of vanishing.
+	if _landing or _spent:
+		return
+	if aoe_radius > 0.0:
+		_do_aoe(fallback_damage, null)
+	_landing = true
+	_land_t = 0.0
+	velocity = Vector2.ZERO
+	set_deferred("monitoring", false)
+	queue_redraw()
+	if landing_seconds <= 0.0:
+		_spent = true
+		queue_free()
+
+
+func _tick_landing(delta: float) -> void:
+	_land_t += delta
+	queue_redraw()
+	if _land_t >= landing_seconds:
 		_spent = true
 		queue_free()
 
@@ -176,7 +281,7 @@ func _draw_liquid() -> void:
 	pass
 
 func _on_hit_node(node: Node) -> void:
-	if _spent or node == null or not node.has_method("receive_hit"):
+	if _spent or _landing or node == null or not node.has_method("receive_hit"):
 		return
 	var nid := node.get_instance_id()
 	# Parked for drill: do not pick up another enemy just because this bullet lingers.
@@ -434,9 +539,4 @@ func _do_chain(origin: Node, hit_dmg: float) -> void:
 
 
 func _expire() -> void:
-	if _spent:
-		return
-	if aoe_radius > 0.0:
-		_do_aoe(fallback_damage, null)
-	_spent = true
-	queue_free()
+	_begin_landing()

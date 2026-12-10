@@ -40,6 +40,8 @@ var _shot_interval: float = 0.08
 var _shot_timer: float = 0.0
 var _fire_tail: float = 0.12
 var _shaker_cache: Dictionary = {}
+## Shot feel randomness (aim spread per bullet, fire-cadence jitter per gap). Seedable for tests.
+var _shot_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 ## 开局选杯期间暂停装填/射击循环；选定后解除。
 var combat_locked: bool = false
 
@@ -114,6 +116,7 @@ func _ready() -> void:
 		_visual.idle_bob_hz = balance.get_float("player", "idle_bob_hz", 1.6)
 		_visual.squash = balance.get_float("player", "squash", 0.18)
 	add_child(_visual)
+	_shot_rng.randomize()
 	var cam := Camera2D.new()
 	cam.position_smoothing_enabled = true
 	cam.position_smoothing_speed = 10.0
@@ -256,7 +259,7 @@ func _begin_fire_volley() -> void:
 	# 立刻打出第一发
 	_fire_one_shot()
 	_shots_left -= 1
-	_shot_timer = _shot_interval
+	_shot_timer = _next_shot_interval()
 	# consumed 仅用于调试引用，避免未用警告
 	consumed = consumed
 
@@ -267,7 +270,7 @@ func _tick_fire(delta: float) -> void:
 		while _shot_timer <= 0.0 and _shots_left > 0:
 			_fire_one_shot()
 			_shots_left -= 1
-			_shot_timer += _shot_interval
+			_shot_timer += _next_shot_interval()
 		if _visual:
 			var cup := _shaker_def()
 			var total := maxf(1.0, float(cup.get("shots", 10)))
@@ -364,6 +367,23 @@ func _pattern_spread(pattern: String, fallback: float) -> float:
 	return fallback
 
 
+func _next_shot_interval() -> float:
+	## Gap to the next shot, jittered by ±fire_interval_jitter (symmetric, so the average cadence is unchanged).
+	var jitter := balance.get_float("shaker", "fire_interval_jitter", 0.15) if balance else 0.15
+	jitter = clampf(jitter, 0.0, 0.9)
+	if jitter <= 0.0:
+		return _shot_interval
+	return _shot_interval * _shot_rng.randf_range(1.0 - jitter, 1.0 + jitter)
+
+
+func _apply_aim_spread(dir: Vector2) -> Vector2:
+	## Random angular deviation per bullet, ±aim_spread_deg.
+	var deg := balance.get_float("bullet", "aim_spread_deg", 5.0) if balance else 5.0
+	if deg <= 0.0 or dir.length_squared() < 0.0001:
+		return dir
+	return dir.rotated(deg_to_rad(_shot_rng.randf_range(-deg, deg)))
+
+
 func _fire_one_shot() -> void:
 	var cup := _shaker_def()
 	var pattern := str(cup.get("pattern", "straight"))
@@ -384,7 +404,7 @@ func _fire_one_shot() -> void:
 	var br := (balance.get_float("bullet", "radius", 10.0) if balance else 10.0) * scale_mul * state.scale_multiplier()
 	var col := state.layered_color(design)
 	for dir in dirs:
-		_spawn_bullet(dir, base_dmg, speed, life, br, col, state, false)
+		_spawn_bullet(_apply_aim_spread(dir), base_dmg, speed, life, br, col, state, false)
 	if inventory:
 		var ctx := EffectContext.new()
 		ctx.base_damage = base_dmg * float(dirs.size())
@@ -403,6 +423,7 @@ func _spawn_bullet(
 	as_child: bool
 ) -> void:
 	var bullet := Bullet.new()
+	_apply_bullet_feel(bullet)
 	bullet.setup(
 		global_position + dir * (_radius + 6.0),
 		dir,
@@ -450,6 +471,7 @@ func _spawn_bullet(
 		return out
 	bullet.spawn_child = func(origin: Vector2, child_dir: Vector2, child_dmg: float) -> void:
 		var child := Bullet.new()
+		_apply_bullet_feel(child)
 		child.setup(origin, child_dir, speed * 0.85, child_dmg, life * 0.7, br * 0.75, col, "liquid", "split")
 		child.is_split_child = true
 		child.apply_shot_flags(state)
@@ -470,6 +492,15 @@ func _spawn_bullet(
 	else:
 		add_child(bullet)
 	fired.emit(bullet)
+
+
+func _apply_bullet_feel(bullet: Bullet) -> void:
+	## Must run before setup(): setup uses muzzle_speed_mul for the exit speed.
+	if balance == null:
+		return
+	bullet.muzzle_speed_mul = maxf(0.05, balance.get_float("bullet", "muzzle_speed_mul", bullet.muzzle_speed_mul))
+	bullet.end_speed_mul = maxf(0.05, balance.get_float("bullet", "end_speed_mul", bullet.end_speed_mul))
+	bullet.landing_seconds = maxf(0.0, balance.get_float("bullet", "landing_seconds", bullet.landing_seconds))
 
 
 ## 开局选杯：设为本局杯子并清缓存。
