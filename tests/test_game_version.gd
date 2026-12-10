@@ -8,4 +8,4 @@ func test_version_string_semver() -> void:
 
 
 func test_version_is_013() -> void:
-	assert_eq(GameVersion.STRING.naturalnocasecmp_to("0.0.15"), 0)
+	assert_eq(GameVersion.STRING.naturalnocasecmp_to("0.0.16"), 0)

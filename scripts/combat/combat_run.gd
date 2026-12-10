@@ -19,7 +19,6 @@ var _joystick: HudJoystick
 ## 右下角「背包」按钮 + 只读背包面板
 var _bag_button: Button
 var _bag_panel: PanelContainer
-var _bag_list: VBoxContainer
 var _bg: ColorRect
 var _kills: int = 0
 var _running: bool = true
@@ -177,6 +176,7 @@ func _on_ingredient_gained(ingredient_id: String) -> void:
 func _build_ui() -> void:
 	var layer := CanvasLayer.new()
 	layer.name = "HUD"
+	layer.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(layer)
 	var root := Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -226,7 +226,15 @@ func _build_ui() -> void:
 	_build_backpack_ui(root)
 
 
-## ---- 背包面板（只读：名 / 数量 / flag 色点 / 效果 special·note）----
+## Backpack panel: slides in from the right, shows only the draw pile.
+
+const BAG_PANEL_WIDTH := 400.0
+const BAG_SLIDE_SECONDS := 0.28
+
+var _bag_open: bool = false
+var _bag_tween: Tween
+var _bag_box: BagPhysicsBox
+
 
 func _build_backpack_ui(root: Control) -> void:
 	_bag_button = Button.new()
@@ -256,25 +264,32 @@ func _build_backpack_ui(root: Control) -> void:
 
 	_bag_panel = PanelContainer.new()
 	_bag_panel.name = "BackpackPanel"
-	_bag_panel.visible = false
-	_bag_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	# 右列；整体抬到摇杆上方（摇杆顶约 y=1030），所以可以往左放宽，文字不被裁
-	_bag_panel.offset_left = -400
-	_bag_panel.offset_top = -880
-	_bag_panel.offset_right = -16
-	_bag_panel.offset_bottom = -262
+	_bag_panel.visible = true
+	# Drawer on the right edge.
+	# 文字不被裁
+	_bag_panel.anchor_left = 1.0
+	_bag_panel.anchor_right = 1.0
+	_bag_panel.anchor_top = 0.0
+	_bag_panel.anchor_bottom = 1.0
+	_bag_panel.offset_top = 300
+	_bag_panel.offset_bottom = -124
 	_bag_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_bag_panel.process_mode = Node.PROCESS_MODE_ALWAYS
 	var psb := StyleBoxFlat.new()
-	psb.bg_color = Color(0.08, 0.07, 0.11, 0.94)
-	psb.border_color = Color(1, 1, 1, 0.8)
-	psb.set_border_width_all(3)
-	psb.set_corner_radius_all(20)
-	psb.content_margin_left = 20
-	psb.content_margin_right = 20
-	psb.content_margin_top = 16
+	psb.bg_color = Color(0.24, 0.15, 0.09, 0.97)
+	psb.border_color = Color(0.86, 0.66, 0.36, 0.9)
+	psb.border_width_left = 4
+	psb.border_width_top = 4
+	psb.border_width_bottom = 4
+	psb.corner_radius_top_left = 28
+	psb.corner_radius_bottom_left = 28
+	psb.content_margin_left = 18
+	psb.content_margin_right = 14
+	psb.content_margin_top = 14
 	psb.content_margin_bottom = 16
 	_bag_panel.add_theme_stylebox_override("panel", psb)
 	root.add_child(_bag_panel)
+	_set_bag_slide(0.0)
 
 	var vbox := VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 10)
@@ -286,37 +301,87 @@ func _build_backpack_ui(root: Control) -> void:
 	UiFont.apply_to_control(title, 32)
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vbox.add_child(title)
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	vbox.add_child(scroll)
-	_bag_list = VBoxContainer.new()
-	_bag_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_bag_list.add_theme_constant_override("separation", 8)
-	_bag_list.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	scroll.add_child(_bag_list)
+	_bag_box = BagPhysicsBox.new()
+	_bag_box.name = "BagPhysicsBox"
+	_bag_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_bag_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_bag_box.color_lookup = func(id: String) -> Color:
+		return design.ingredient_color(id) if design else Color(0.85, 0.85, 0.88)
+	_bag_box.name_lookup = func(id: String) -> String:
+		return design.ingredient_name(id) if design else id
+	vbox.add_child(_bag_box)
+	_sync_bag_box()
+
+
+## t=0 hidden off the right, t=1 fully open.
+func _set_bag_slide(t: float) -> void:
+	if _bag_panel == null:
+		return
+	var shift := (1.0 - clampf(t, 0.0, 1.0)) * BAG_PANEL_WIDTH
+	_bag_panel.offset_left = -BAG_PANEL_WIDTH + shift
+	_bag_panel.offset_right = shift
+
+
+func bag_slide_amount() -> float:
+	## 0 = 收在右边外，1 = 完全打开（测试 / 预览用）
+	if _bag_panel == null:
+		return 0.0
+	return 1.0 - clampf(_bag_panel.offset_right / BAG_PANEL_WIDTH, 0.0, 1.0)
+
+
+func _slide_bag_to(open: bool) -> void:
+	if _bag_tween != null and _bag_tween.is_valid():
+		_bag_tween.kill()
+	# Stay laid out off-screen so the physics box has a size while closed.
+	_bag_panel.visible = true
+	var from := bag_slide_amount()
+	var to := 1.0 if open else 0.0
+	_bag_tween = create_tween()
+	# Slide animation still runs while paused.
+	_bag_tween.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	_bag_tween.tween_method(_set_bag_slide, from, to, BAG_SLIDE_SECONDS * absf(to - from) + 0.01) \
+		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
 
 func toggle_backpack_panel() -> void:
 	if _bag_panel == null:
 		return
-	_bag_panel.visible = not _bag_panel.visible
-	if _bag_panel.visible:
+	_bag_open = not _bag_open
+	if _bag_open:
 		refresh_backpack_panel()
+	_slide_bag_to(_bag_open)
+	_sync_backpack_pause()
+
+
+func _sync_backpack_pause() -> void:
+	## 背包打开时暂停战斗；面板和按钮在 HUD 层，保持可点以便关闭。
+	var hud := get_node_or_null("HUD")
+	if hud:
+		hud.process_mode = Node.PROCESS_MODE_ALWAYS
+	# Closing the backpack resumes the tree.
+	get_tree().paused = backpack_panel_visible()
 
 
 func backpack_panel_visible() -> bool:
-	return _bag_panel != null and _bag_panel.visible
+	return _bag_panel != null and _bag_open
 
 
-## 背包条目：背包抽牌堆 + 弃牌堆 + 本轮已抽出的装填，按 id 合并计数。
+## Entries: only bullets still in the draw pile.
+## 返回 [{id, count, name, flag, flag_color, effect}]，按 id 排序。
 func backpack_entries() -> Array:
 	if deck == null:
 		return []
-	var extra: Array = _player.current_load_ids() if _player else []
+	var counts: Dictionary = {}
+	var order: Array[String] = []
+	for raw in deck.backpack_ids():
+		var id := str(raw)
+		if not counts.has(id):
+			counts[id] = 0
+			order.append(id)
+		counts[id] = int(counts[id]) + 1
+	order.sort()
 	var out: Array = []
-	for row in deck.owned_counts(extra):
-		var id := str(row.get("id", ""))
+	for id in order:
 		var flag := design.ingredient_flag(id) if design else ""
 		var effect := ""
 		if design:
@@ -327,7 +392,7 @@ func backpack_entries() -> Array:
 		out.append({
 			"id": id,
 			"name": design.ingredient_name(id) if design else id,
-			"count": int(row.get("count", 0)),
+			"count": int(counts[id]),
 			"flag": flag,
 			"flag_color": design.flag_color(flag) if design and not flag.is_empty() else Color.WHITE,
 			"effect": effect,
@@ -335,68 +400,25 @@ func backpack_entries() -> Array:
 	return out
 
 
-func refresh_backpack_panel() -> void:
-	if _bag_list == null:
+func bag_physics_box() -> BagPhysicsBox:
+	return _bag_box
+
+
+## Keep physics box aligned with the draw pile, including while closed.
+func _sync_bag_box() -> void:
+	if _bag_box == null or deck == null:
 		return
-	for c in _bag_list.get_children():
-		_bag_list.remove_child(c)
-		c.queue_free()
-	var entries := backpack_entries()
-	var total := 0
-	for e in entries:
-		total += int(e.get("count", 0))
+	_bag_box.sync_ammo_ids(deck.backpack_ids())
+
+
+func refresh_backpack_panel() -> void:
+	_sync_bag_box()
+	if _bag_panel == null:
+		return
 	var title := _bag_panel.find_child("Title", true, false) as Label
 	if title:
-		title.text = "背包 %d/%d（只读）" % [total, deck.backpack_max if deck else 12]
-	if entries.is_empty():
-		var empty := Label.new()
-		empty.text = "背包是空的"
-		empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		UiFont.apply_to_control(empty, 26)
-		_bag_list.add_child(empty)
-		return
-	for e in entries:
-		_bag_list.add_child(_make_backpack_row(e))
-
-
-func _make_backpack_row(e: Dictionary) -> Control:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 12)
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var icon := _PropIcon.new()
-	icon.prop_id = str(e.get("id", ""))
-	icon.custom_minimum_size = Vector2(48, 48)
-	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_child(icon)
-	var col := VBoxContainer.new()
-	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	col.add_theme_constant_override("separation", 0)
-	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_child(col)
-	var name_l := Label.new()
-	name_l.text = "%s ×%d" % [str(e.get("name", "")), int(e.get("count", 0))]
-	UiFont.apply_to_control(name_l, 28)
-	name_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col.add_child(name_l)
-	var eff := str(e.get("effect", ""))
-	if not eff.is_empty():
-		var eff_l := Label.new()
-		eff_l.text = eff
-		eff_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		eff_l.modulate = Color(1.0, 0.9, 0.7, 1.0)
-		UiFont.apply_to_control(eff_l, 22)
-		eff_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		col.add_child(eff_l)
-	return row
-
-
-class _PropIcon extends Control:
-	var prop_id: String = ""
-
-	func _draw() -> void:
-		var c := size * 0.5
-		var r := minf(size.x, size.y) * 0.46
-		PropShapes.draw(self, prop_id, c, r, 1.0)
+		var n := deck.backpack_count() if deck else 0
+		title.text = "背包 %d/%d（只读）" % [n, deck.backpack_max if deck else 12]
 
 
 func _on_joystick_dir(dir: Vector2) -> void:
@@ -450,6 +472,7 @@ func _build_start_pick_ui(choices: PackedStringArray) -> void:
 	var layer := CanvasLayer.new()
 	layer.name = "StartPickLayer"
 	layer.layer = 20
+	layer.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(layer)
 	var root := Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -570,8 +593,8 @@ func _restart() -> void:
 
 
 func _refresh_hud() -> void:
-	if _bag_panel != null and _bag_panel.visible:
-		refresh_backpack_panel()
+	# Sync even when closed: reshuffle, load, and discard change the draw pile.
+	refresh_backpack_panel()
 	if _hud_label == null or _player == null:
 		return
 	var stats := inventory.get_stats() if inventory else {}

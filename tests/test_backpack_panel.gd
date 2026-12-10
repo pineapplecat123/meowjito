@@ -1,5 +1,8 @@
 extends GutTest
 
+func after_each() -> void:
+	get_tree().paused = false
+
 
 func _run() -> CombatRun:
 	var main: Node = load("res://scenes/main.tscn").instantiate()
@@ -55,3 +58,167 @@ func test_panel_lists_all_owned_with_catalog_names_and_effect() -> void:
 	await get_tree().process_frame
 	var buttons := run._bag_panel.find_children("*", "Button", true, false)
 	assert_eq(buttons.size(), 0, "panel is read-only: no buttons inside")
+	run.toggle_backpack_panel()
+	assert_false(get_tree().paused)
+
+
+func test_opening_backpack_pauses_combat_and_closing_resumes() -> void:
+	var run := _run()
+	assert_not_null(run)
+	await get_tree().process_frame
+	assert_false(get_tree().paused)
+	run.toggle_backpack_panel()
+	assert_true(run.backpack_panel_visible())
+	assert_true(get_tree().paused, "opening backpack pauses combat")
+	var hud := run.get_node_or_null("HUD")
+	assert_not_null(hud)
+	assert_eq(hud.process_mode, Node.PROCESS_MODE_ALWAYS)
+	run.toggle_backpack_panel()
+	assert_false(run.backpack_panel_visible())
+	assert_false(get_tree().paused, "closing backpack resumes combat")
+
+
+func _ids_in_box(run: CombatRun) -> Array:
+	var ids := Array(run.bag_physics_box().ball_ids())
+	ids.sort()
+	return ids
+
+
+func _sorted(a: Array) -> Array:
+	var out := a.duplicate()
+	out.sort()
+	return out
+
+
+func _fill_bag(run: CombatRun, ids: Array) -> void:
+	run.deck.clear()
+	for id in ids:
+		run.deck.add_to_backpack(id, 1)
+
+
+func test_bag_shows_only_draw_pile_after_load_and_discard() -> void:
+	var run := _run()
+	assert_not_null(run)
+	await get_tree().process_frame
+	var box := run.bag_physics_box()
+	assert_not_null(box)
+	_fill_bag(run, ["lemon", "blueberry", "ice", "soda", "chili", "mint"])
+	assert_eq(box.ball_count(), 6, "all six in draw pile are shown")
+
+	# 装填：从背包抽 3 发进调酒器 → 包里少 3
+	var load1 := run.deck.draw_load(3)
+	assert_eq(load1.size(), 3)
+	assert_eq(box.ball_count(), 3, "loaded bullets leave the bag view")
+	assert_eq(_ids_in_box(run), _sorted(Array(run.deck.backpack_ids())))
+
+	# 打出：装填进弃牌堆 → 仍不显示
+	run.deck.discard_load(load1)
+	assert_eq(run.deck.discard_count(), 3)
+	assert_eq(box.ball_count(), 3, "discarded bullets are not shown")
+
+	var load2 := run.deck.draw_load(3)
+	assert_eq(box.ball_count(), 0, "draw pile empty: bag looks empty")
+	run.deck.discard_load(load2)
+	assert_eq(run.deck.discard_count(), 6)
+	assert_eq(box.ball_count(), 0)
+
+	# 洗回：背包空，下次装填先把弃牌洗回背包，再抽 3 → 剩 3 发回到包里
+	var load3 := run.deck.draw_load(3)
+	assert_eq(load3.size(), 3)
+	assert_eq(run.deck.backpack_count(), 3)
+	assert_eq(box.ball_count(), 3, "reshuffled bullets reappear in the bag")
+	assert_eq(_ids_in_box(run), _sorted(Array(run.deck.backpack_ids())))
+
+
+func test_reshuffled_bullets_spawn_above_bag_mouth_and_fall_in() -> void:
+	var run := _run()
+	assert_not_null(run)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var box := run.bag_physics_box()
+	_fill_bag(run, ["lemon", "blueberry", "ice", "soda", "chili", "mint"])
+	for _i in range(240):
+		box.step(1.0 / 60.0)
+	var r := box.ball_radius()
+	for p in box.ball_positions():
+		assert_gt(p.y, box.size.y * 0.5, "settled bullets rest in the lower half")
+	run.deck.discard_load(run.deck.draw_load(3))
+	run.deck.discard_load(run.deck.draw_load(3))
+	assert_eq(box.ball_count(), 0)
+	run.deck.draw_load(3)  # 洗回 6，抽走 3，剩 3
+	assert_eq(box.ball_count(), 3)
+	for p in box.ball_positions():
+		assert_lt(p.y, 0.0, "returned bullets spawn above the open bag mouth")
+		assert_lt(p.y + r, r, "spawned above the top edge")
+	for _i in range(240):
+		box.step(1.0 / 60.0)
+	for p in box.ball_positions():
+		assert_gt(p.y, box.size.y * 0.5, "they fall down and pile at the bottom")
+		assert_lte(p.y + r, box.size.y, "stay inside the bag floor")
+
+
+func test_bag_slides_in_from_right_and_back_while_paused() -> void:
+	var run := _run()
+	assert_not_null(run)
+	await get_tree().process_frame
+	assert_almost_eq(run.bag_slide_amount(), 0.0, 0.001)
+	run.toggle_backpack_panel()
+	assert_true(run.backpack_panel_visible())
+	assert_true(get_tree().paused)
+	assert_true(run._bag_panel.visible)
+	await get_tree().create_timer(0.6, true, false, true).timeout
+	assert_almost_eq(run.bag_slide_amount(), 1.0, 0.01, "slide-in animates while tree is paused")
+	var vw := run.get_viewport().get_visible_rect().size.x
+	assert_almost_eq(run._bag_panel.get_global_rect().end.x, vw, 1.0, "open panel sits on the right edge")
+	run.toggle_backpack_panel()
+	assert_false(run.backpack_panel_visible())
+	assert_false(get_tree().paused, "closing resumes combat right away")
+	await get_tree().create_timer(0.6, true, false, true).timeout
+	assert_almost_eq(run.bag_slide_amount(), 0.0, 0.01, "slide-out")
+	assert_true(run._bag_panel.visible, "closed panel stays laid out off the right edge")
+	assert_gte(run._bag_panel.get_global_rect().position.x, vw - 1.0, "closed panel is off the right edge")
+
+
+func test_bag_physics_keeps_running_while_backpack_pauses_combat() -> void:
+	var run := _run()
+	assert_not_null(run)
+	await get_tree().process_frame
+	var box := run.bag_physics_box()
+	_fill_bag(run, ["lemon", "blueberry", "ice", "chili"])
+	run.toggle_backpack_panel()
+	assert_true(get_tree().paused)
+	for _i in range(3):
+		await get_tree().process_frame
+	var before: Array = box.ball_positions()
+	assert_eq(before.size(), 4, "balls exist once the open panel has a size")
+	for _i in range(12):
+		await get_tree().physics_frame
+	var after: Array = box.ball_positions()
+	var moved := 0
+	for i in before.size():
+		if (after[i] as Vector2).y > (before[i] as Vector2).y + 5.0:
+			moved += 1
+	assert_gt(moved, 0, "bullets keep falling while combat is paused")
+	assert_eq(box.process_mode, Node.PROCESS_MODE_ALWAYS)
+	run.toggle_backpack_panel()
+
+
+func test_closed_backpack_settles_bullets_before_it_opens() -> void:
+	var run := _run()
+	assert_not_null(run)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var box := run.bag_physics_box()
+	assert_false(run.backpack_panel_visible(), "bag starts closed")
+	assert_true(box.simulate_when_hidden, "closed bag keeps simulating")
+	_fill_bag(run, ["lemon", "blueberry", "ice", "soda", "chili", "mint"])
+	for _i in range(180):
+		await get_tree().physics_frame
+	assert_gt(box.ball_positions().size(), 0, "balls exist while the bag is closed")
+	for p in box.ball_positions():
+		assert_gt(p.y, box.size.y * 0.5, "closed bag already settled bullets at the bottom")
+	run.toggle_backpack_panel()
+	await get_tree().create_timer(0.4, true, false, true).timeout
+	for p in box.ball_positions():
+		assert_gt(p.y, box.size.y * 0.5, "opening shows them already at the bottom")
+	run.toggle_backpack_panel()
