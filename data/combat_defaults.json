@@ -43,28 +43,8 @@
   },
   "starting_ammo": [
     {
-      "id": "lemon",
-      "count": 2
-    },
-    {
-      "id": "blueberry",
-      "count": 2
-    },
-    {
-      "id": "ice",
-      "count": 2
-    },
-    {
-      "id": "soda",
-      "count": 2
-    },
-    {
-      "id": "chili",
-      "count": 1
-    },
-    {
-      "id": "mint",
-      "count": 1
+      "id": "base_spirit",
+      "count": 3
     }
   ],
   "spawner": {

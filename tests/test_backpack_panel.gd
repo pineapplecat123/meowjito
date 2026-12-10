@@ -49,11 +49,9 @@ func test_panel_lists_all_owned_with_catalog_names_and_effect() -> void:
 	for e in entries:
 		by_id[str(e["id"])] = e
 		total += int(e["count"])
-	assert_eq(total, 10, "starting_ammo lemon2 blueberry2 ice2 soda2 chili1 mint1")
-	assert_eq(int(by_id["soda"]["count"]), 2)
-	assert_eq(str(by_id["soda"]["name"]), "气泡水")
-	assert_eq(str(by_id["soda"]["effect"]), "弹速↑")
-	assert_eq(str(by_id["lemon"]["flag"]), "pierce")
+	assert_eq(total, 3, "starting_ammo base_spirit x3")
+	assert_eq(int(by_id["base_spirit"]["count"]), 3)
+	assert_eq(str(by_id["base_spirit"]["name"]), "基酒")
 	run.toggle_backpack_panel()
 	await get_tree().process_frame
 	var buttons := run._bag_panel.find_children("*", "Button", true, false)
