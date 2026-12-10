@@ -28,6 +28,16 @@ var _pick_layer: Control
 var awaiting_start_pick: bool = false
 ## 局内掉到的杯子（解锁记录；v0 不中途换杯）
 var unlocked_shakers: Array[String] = []
+## Ground drops (walk over to pick up) and the pickup close-up.
+var _ground_layer: Node2D
+var _showcase: PickupShowcase
+## Prop taken off the ground while its close-up is showing; enters the backpack on close.
+var _pending_pickup_id: String = ""
+var _pending_pickup_pos: Vector2 = Vector2.ZERO
+
+const PICKUP_REACH := 26.0
+## Where the last enemy died, so harvest bonus drops land there too.
+var _last_kill_pos: Vector2 = Vector2.ZERO
 
 
 func _ready() -> void:
@@ -76,6 +86,10 @@ func _build_world() -> void:
 	_bg.position = Vector2(-4000, -4000)
 	_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_world.add_child(_bg)
+	# Ground drops sit above the floor but under cats and enemies.
+	_ground_layer = Node2D.new()
+	_ground_layer.name = "GroundDrops"
+	_world.add_child(_ground_layer)
 	_entities = Node2D.new()
 	_entities.name = "Entities"
 	_world.add_child(_entities)
@@ -122,6 +136,7 @@ func _build_spawner() -> void:
 	_spawner.enemy_spawned.connect(func(e: Enemy) -> void:
 		e.died.connect(func(ee: Enemy) -> void:
 			_kills += 1
+			_last_kill_pos = ee.global_position
 			_try_drop(ee)
 			_refresh_hud()
 		)
@@ -144,14 +159,128 @@ func _try_drop(enemy: Enemy) -> void:
 			var bonus := DropTable.roll_drops(design, "normal", _drop_rng)
 			for b in bonus:
 				ids.append(b)
+	var spread := 0
 	for id in ids:
 		if design.has_shaker(id) and not design.has_ingredient(id):
 			_unlock_shaker(id)
 			continue
 		if deck.free_slots() <= 0:
 			break
-		if deck.add_to_backpack(id, 1) > 0 and _player:
-			_player.ingredient_gained.emit(id)
+		spawn_ground_pickup(id, _drop_position(enemy, spread))
+		spread += 1
+
+
+## ---- Ground drops and pickup close-up ----
+
+## Offset drops a little so several from one kill do not stack exactly.
+func _drop_position(enemy: Node2D, index: int) -> Vector2:
+	var origin := enemy.global_position if enemy != null and is_instance_valid(enemy) else Vector2.ZERO
+	return _drop_position_at(origin, 64.0, index)
+
+
+func _drop_position_at(origin: Vector2, dist: float, index: int) -> Vector2:
+	if index <= 0:
+		return origin
+	var ang := float(index) * 2.4
+	return origin + Vector2(cos(ang), sin(ang)) * dist
+
+
+func spawn_ground_pickup(id: String, pos: Vector2) -> GroundPickup:
+	if _ground_layer == null:
+		return null
+	var p := GroundPickup.new()
+	p.name = "GroundPickup"
+	p.setup(id)
+	_ground_layer.add_child(p)
+	p.global_position = pos
+	return p
+
+
+func ground_pickups() -> Array:
+	var out: Array = []
+	if _ground_layer == null:
+		return out
+	for c in _ground_layer.get_children():
+		if c is GroundPickup and not c.is_queued_for_deletion():
+			out.append(c)
+	return out
+
+
+func _physics_process(_delta: float) -> void:
+	_try_pickup_nearby()
+
+
+## Walk-over pickup: nearest ground prop within reach opens the close-up.
+func _try_pickup_nearby() -> void:
+	if pickup_showcase_visible() or awaiting_start_pick:
+		return
+	if _player == null or not _player.is_alive() or deck == null:
+		return
+	var reach := _player._radius + PICKUP_REACH
+	var best: GroundPickup = null
+	var best_d := reach
+	for p in ground_pickups():
+		var d: float = _player.global_position.distance_to((p as GroundPickup).global_position)
+		if d <= best_d:
+			best_d = d
+			best = p
+	if best == null:
+		return
+	# Backpack full: leave the prop on the ground.
+	if deck.free_slots() <= 0:
+		return
+	_begin_pickup_showcase(best)
+
+
+func _begin_pickup_showcase(p: GroundPickup) -> void:
+	_pending_pickup_id = p.item_id
+	_pending_pickup_pos = p.global_position
+	p.queue_free()
+	_showcase = PickupShowcase.new()
+	_showcase.name = "PickupShowcase"
+	add_child(_showcase)
+	var item_name := design.ingredient_name(_pending_pickup_id) if design else _pending_pickup_id
+	_showcase.setup(_pending_pickup_id, item_name, ingredient_effect_text(_pending_pickup_id))
+	_showcase.closed.connect(close_pickup_showcase)
+	_sync_pause()
+
+
+func close_pickup_showcase() -> void:
+	if _showcase == null:
+		return
+	var sc := _showcase
+	_showcase = null
+	sc.queue_free()
+	var id := _pending_pickup_id
+	_pending_pickup_id = ""
+	if id != "" and deck != null:
+		if deck.add_to_backpack(id, 1) > 0:
+			if _player:
+				_player.ingredient_gained.emit(id)
+		else:
+			# Filled up meanwhile: put it back on the ground.
+			spawn_ground_pickup(id, _pending_pickup_pos)
+	_sync_pause()
+	_refresh_hud()
+
+
+func pickup_showcase_visible() -> bool:
+	return _showcase != null and is_instance_valid(_showcase)
+
+
+func pickup_showcase() -> PickupShowcase:
+	return _showcase
+
+
+## Same text source as the backpack entries: catalog special, else note.
+func ingredient_effect_text(id: String) -> String:
+	if design == null:
+		return ""
+	var d := design.get_ingredient(id)
+	var effect := str(d.get("special", ""))
+	if effect.is_empty():
+		effect = str(d.get("note", ""))
+	return effect
 
 
 func _unlock_shaker(id: String) -> void:
@@ -165,9 +294,12 @@ func _on_ingredient_gained(ingredient_id: String) -> void:
 		# 击杀钩子：再掷一次普通掉落
 		if design and deck and deck.free_slots() > 0:
 			var ids := DropTable.roll_drops(design, "normal", _drop_rng)
+			var spread := 0
 			for id in ids:
-				if deck.add_to_backpack(id, 1) > 0:
-					pass
+				if deck.free_slots() <= 0:
+					break
+				spawn_ground_pickup(id, _drop_position_at(_last_kill_pos, 64.0, spread + 1))
+				spread += 1
 		_refresh_hud()
 		return
 	_refresh_hud()
@@ -358,8 +490,15 @@ func _sync_backpack_pause() -> void:
 	var hud := get_node_or_null("HUD")
 	if hud:
 		hud.process_mode = Node.PROCESS_MODE_ALWAYS
-	# Closing the backpack resumes the tree.
-	get_tree().paused = backpack_panel_visible()
+	_sync_pause()
+
+
+## Pause while the backpack or the pickup close-up is open.
+func _sync_pause() -> void:
+	var hud := get_node_or_null("HUD")
+	if hud:
+		hud.process_mode = Node.PROCESS_MODE_ALWAYS
+	get_tree().paused = backpack_panel_visible() or pickup_showcase_visible()
 
 
 func backpack_panel_visible() -> bool:
