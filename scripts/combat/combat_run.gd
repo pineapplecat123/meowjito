@@ -363,11 +363,11 @@ func _make_backpack_row(e: Dictionary) -> Control:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 12)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var dot := _FlagDot.new()
-	dot.dot_color = e.get("flag_color", Color.WHITE)
-	dot.custom_minimum_size = Vector2(26, 40)
-	dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_child(dot)
+	var icon := _PropIcon.new()
+	icon.prop_id = str(e.get("id", ""))
+	icon.custom_minimum_size = Vector2(48, 48)
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(icon)
 	var col := VBoxContainer.new()
 	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	col.add_theme_constant_override("separation", 0)
@@ -390,13 +390,13 @@ func _make_backpack_row(e: Dictionary) -> Control:
 	return row
 
 
-class _FlagDot extends Control:
-	var dot_color: Color = Color.WHITE
+class _PropIcon extends Control:
+	var prop_id: String = ""
 
 	func _draw() -> void:
 		var c := size * 0.5
-		draw_circle(c, 10.0, dot_color)
-		draw_arc(c, 10.0, 0.0, TAU, 20, Color(0.05, 0.04, 0.04, 0.9), 2.0, true)
+		var r := minf(size.x, size.y) * 0.46
+		PropShapes.draw(self, prop_id, c, r, 1.0)
 
 
 func _on_joystick_dir(dir: Vector2) -> void:

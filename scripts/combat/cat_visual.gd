@@ -41,6 +41,7 @@ var show_ammo_color: Color = ORANGE
 var show_slot_index: int = 0
 ## 三槽装填预览：Color.a<=0 表示空槽；装入后保留缩略色。
 var slot_colors: Array[Color] = []
+var slot_ids: Array[String] = []
 var slots_visible: bool = false
 ## 与武器段独立：装弹/摇杯/射击时腿仍按这个走/停。
 var locomotion_moving: bool = false
@@ -203,9 +204,11 @@ func begin_reload_slots(slot_count: int = 3) -> void:
 	## 新一轮装填：举起杯子，显示最多 3 个虚线槽位。
 	slots_visible = true
 	slot_colors.clear()
+	slot_ids.clear()
 	var n := clampi(slot_count, 1, 3)
 	for _i in n:
 		slot_colors.append(Color(0, 0, 0, 0))
+		slot_ids.append("")
 	show_slot_index = 0
 
 
@@ -232,12 +235,22 @@ func _commit_active_slot_if_needed() -> void:
 		return
 	if show_progress >= 0.58 or anim != Anim.SHOW_AMMO:
 		slot_colors[show_slot_index] = Color(show_ammo_color.r, show_ammo_color.g, show_ammo_color.b, 1.0)
+		_remember_slot_id(show_slot_index)
 
 
 func commit_current_slot() -> void:
 	if show_slot_index < 0 or show_slot_index >= slot_colors.size():
 		return
 	slot_colors[show_slot_index] = Color(show_ammo_color.r, show_ammo_color.g, show_ammo_color.b, 1.0)
+	_remember_slot_id(show_slot_index)
+
+
+
+func _remember_slot_id(index: int) -> void:
+	while slot_ids.size() < slot_colors.size():
+		slot_ids.append("")
+	if index >= 0 and index < slot_ids.size():
+		slot_ids[index] = show_ammo_visual
 
 
 func begin_shake() -> void:
@@ -271,6 +284,7 @@ func end_weapon_anim(moving: bool) -> void:
 	_shake_phase = 0.0
 	slots_visible = false
 	slot_colors.clear()
+	slot_ids.clear()
 	locomotion_moving = moving
 	anim = Anim.WALK if moving else Anim.IDLE
 	_apply_shaker_tex(false)
@@ -671,17 +685,9 @@ func _draw_show_ammo(ci: CanvasItem) -> void:
 	radius = lerpf(radius, 28.0, grow)
 	radius = lerpf(radius, 12.0, shrink)
 	radius = lerpf(radius, 6.0, toss * toss)
-	var pts := PackedVector2Array([pos])
-	var a0 := -PI * 0.55
-	var a1 := PI * 0.55
-	for i in 11:
-		var a := lerpf(a0, a1, float(i) / 10.0)
-		pts.append(pos + Vector2(cos(a), sin(a)) * radius)
 	var col := show_ammo_color
 	col.a = lerpf(1.0, 0.4, toss * toss)
-	ci.draw_colored_polygon(pts, col)
-	for i in pts.size():
-		ci.draw_line(pts[i], pts[(i + 1) % pts.size()], Color(0.08, 0.07, 0.06, col.a), 2.6, true)
+	PropShapes.draw(ci, show_ammo_visual, pos, radius, col.a)
 	# 入杯瞬间：更大溅点 + 杯口亮圈 + 当前槽写入缩略图
 	if toss > 0.72:
 		var splash_a := clampf((toss - 0.72) / 0.28, 0.0, 1.0)
@@ -692,6 +698,7 @@ func _draw_show_ammo(ci: CanvasItem) -> void:
 		ci.draw_arc(cup, 10.0 + splash_a * 6.0, 0.0, TAU, 24, Color(1, 1, 1, 0.7 * splash_a), 2.2, true)
 		if show_slot_index >= 0 and show_slot_index < slot_colors.size():
 			slot_colors[show_slot_index] = Color(show_ammo_color.r, show_ammo_color.g, show_ammo_color.b, 1.0)
+			_remember_slot_id(show_slot_index)
 
 
 func _head_top_local() -> Vector2:
@@ -726,15 +733,10 @@ func _draw_slot_rings(ci: CanvasItem, _cup: Vector2) -> void:
 		var c := base + Vector2(x, y)
 		var filled: Color = slot_colors[i]
 		if filled.a > 0.01:
-			# 已装填：只画更大缩略图，不画虚线圈
+			# 装填后：画这个道具的外形，不画虚线圈
 			var thumb_r := 12.0
-			var pts := PackedVector2Array([c])
-			for k in 9:
-				var a := lerpf(-PI * 0.55, PI * 0.55, float(k) / 8.0)
-				pts.append(c + Vector2(cos(a), sin(a)) * thumb_r)
-			ci.draw_colored_polygon(pts, filled)
-			for k in pts.size():
-				ci.draw_line(pts[k], pts[(k + 1) % pts.size()], Color(0.1, 0.08, 0.06, 0.9), 1.6, true)
+			var sid := slot_ids[i] if i < slot_ids.size() else ""
+			PropShapes.draw(ci, sid, c, thumb_r, 1.0)
 		else:
 			# 空槽：虚线圈；当前正在装的空槽略亮
 			var bright := i == show_slot_index and anim == Anim.SHOW_AMMO and show_progress < 0.58
