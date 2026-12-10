@@ -164,3 +164,71 @@ func test_drops_do_not_create_bullet_nodes() -> void:
 			bullet_nodes += 1
 	assert_eq(bullet_nodes, 1, "shed drops are field data only — no extra Bullet nodes")
 	assert_gt(w["field"].drop_count(), 0)
+
+
+func _flight_bullet(root: Node2D) -> Bullet:
+	var bal := CombatBalance.load_defaults()
+	var b := Bullet.new()
+	b.muzzle_speed_mul = bal.get_float("bullet", "muzzle_speed_mul", b.muzzle_speed_mul)
+	b.end_speed_mul = bal.get_float("bullet", "end_speed_mul", b.end_speed_mul)
+	b.landing_seconds = bal.get_float("bullet", "landing_seconds", b.landing_seconds)
+	b.setup(Vector2.ZERO, Vector2.RIGHT, CRUISE, 1.0, 0.8, 15.0, Color(0.5, 0.8, 1.0), "liquid", "tin")
+	root.add_child(b)
+	return b
+
+
+func test_teardrop_outline_stays_stable_through_whole_flight() -> void:
+	## Real speed profile (muzzle-fast -> slow). Sample the rendered skin every
+	## frame of the flight: the rear must stay tapered (pointed tail) and the
+	## nose round, without periodic swings back to a round blob.
+	var w := _world_with_field()
+	var b := _flight_bullet(w["root"])
+	var min_rear_ratio := INF
+	var max_rear_ratio := 0.0
+	var min_nose := INF
+	var frames := 0
+	for i in 120:
+		b._physics_process(DT)
+		w["field"]._sync_field(DT)
+		if not is_instance_valid(b) or b.is_queued_for_deletion() or b.is_landing():
+			break
+		var id := b.get_instance_id()
+		if not w["field"]._vis.has(id):
+			continue
+		var skin: PackedFloat32Array = w["field"]._vis[id]["skin"]
+		var eq := 0.5 * (float(skin[4]) + float(skin[12]))
+		# Rear-quarter polar samples (+-135 deg): small vs equator = tapered tail.
+		var rear := 0.5 * (float(skin[2]) + float(skin[14]))
+		var ratio := rear / maxf(eq, 0.001)
+		min_rear_ratio = minf(min_rear_ratio, ratio)
+		max_rear_ratio = maxf(max_rear_ratio, ratio)
+		min_nose = minf(min_nose, float(skin[8]) / maxf(eq, 0.001))
+		frames += 1
+	gut.p("frames=%d rear/eq %.2f..%.2f  min nose/eq %.2f" % [frames, min_rear_ratio, max_rear_ratio, min_nose])
+	assert_gt(frames, 30, "sampled the flight")
+	assert_lt(max_rear_ratio, 0.86, "rear stays tapered (pointed tail) every frame")
+	assert_gt(min_nose, 1.05, "nose stays the full round head every frame")
+
+
+func test_drop_is_born_on_tail_tip_and_slips_back_slowly() -> void:
+	var w := _world_with_field()
+	var b := _flight_bullet(w["root"])
+	var field: BulletLiquidField = w["field"]
+	var born_lag := -1.0
+	var born_age_frame := -1
+	var lag_after := -1.0
+	for i in 60:
+		b._physics_process(DT)
+		field._sync_field(DT)
+		if b.is_landing():
+			break
+		if born_age_frame < 0 and field.drop_count() > 0:
+			born_age_frame = i
+			born_lag = float(field._drops[0]["lag"])
+		elif born_age_frame >= 0 and i == born_age_frame + 6 and field.drop_count() > 0:
+			lag_after = float(field._drops[0]["lag"])
+	assert_gte(born_age_frame, 0, "a drop was squeezed out")
+	assert_lt(born_lag, 1.0, "drop is born on the tail tip (merged)")
+	# 0.1s later it has slipped back, but only a little: still near the tip.
+	assert_gt(lag_after, born_lag, "drop slips backward relative to the tip")
+	assert_lt(lag_after, 12.0, "slip is slow at first so a neck is visible")

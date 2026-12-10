@@ -18,7 +18,6 @@ const SKIN := 16
 ## How hard the rear rest radius shrinks toward a tip (at REF_SPEED).
 const TAIL_PINCH := 0.82
 ## Extra lateral spring on the rear so the tip stays on the flight axis.
-const K_TAIL_AXIS := 90.0
 ## Mild rearward drive on the rear arc (helps the tip trail behind).
 const DRIVE_TAIL := 6.0
 
@@ -237,14 +236,62 @@ func _rest_point(i: int, speed_frac: float) -> Vector2:
 	return Vector2(x, y)
 
 
+func _settle_springs(st: Dictionary, speed_frac: float) -> void:
+	## Start a new bullet already settled in its flight teardrop instead of a
+	## circle, so the muzzle does not begin with a collapse transient.
+	var px: PackedFloat32Array = st["px"]
+	var py: PackedFloat32Array = st["py"]
+	var vx: PackedFloat32Array = st["vx"]
+	var vy: PackedFloat32Array = st["vy"]
+	for i in RING:
+		var r := _rest_point(i, speed_frac)
+		px[i] = r.x
+		py[i] = r.y
+		vx[i] = 0.0
+		vy[i] = 0.0
+	_recenter(px, py, vx, vy)
+	st["px"] = px
+	st["py"] = py
+	st["vx"] = vx
+	st["vy"] = vy
+	st["skin"] = _spline_skin(px, py)
+
+
+func _recenter(px: PackedFloat32Array, py: PackedFloat32Array, vx: PackedFloat32Array, vy: PackedFloat32Array) -> void:
+	var cx := 0.0
+	var cy := 0.0
+	var cvx := 0.0
+	var cvy := 0.0
+	for i in RING:
+		cx += px[i]
+		cy += py[i]
+		cvx += vx[i]
+		cvy += vy[i]
+	cx /= float(RING)
+	cy /= float(RING)
+	cvx /= float(RING)
+	cvy /= float(RING)
+	for i in RING:
+		px[i] -= cx
+		py[i] -= cy
+		vx[i] -= cvx
+		vy[i] -= cvy
+
+
 func _step_springs(st: Dictionary, speed: float, delta: float) -> void:
 	## Closed chain of spring segments.
-	## Only the flight-direction nodes get a forward drive (shoulders + tip).
-	## Neighbor springs carry that pull backward, so the rear lags.
-	## Front bending/shape stay strong so the nose stays blunt and round.
-	## Rear rest + axis pinch pull the tail into a point (teardrop).
+	## Every spring's rest state is the speed-aware teardrop rest shape:
+	## - neighbor springs use the rest chord between the two rest points,
+	## - bending keeps each node's rest curvature (offset from neighbor midpoint),
+	## - shape memory pulls nodes to their rest points.
+	## Previously the neighbor chords were shortened ad hoc (by rw, not by the
+	## rest shape) and an extra axis-pinch force pushed the rear nodes; the two
+	## fought the shape memory, and with very low damping the ring kept
+	## oscillating between an over-pinched needle tail and a re-opened round
+	## rear. Now the forces agree on one teardrop and damping is near critical,
+	## so only a small elastic wobble remains.
 	var dt_frame := clampf(delta, 0.0, 0.05)
-	var steps := 2
+	var steps := 4
 	var dt := dt_frame / float(steps)
 
 	var px: PackedFloat32Array = st["px"]
@@ -254,26 +301,17 @@ func _step_springs(st: Dictionary, speed: float, delta: float) -> void:
 	var rng: RandomNumberGenerator = st["rng"]
 
 	var speed_frac := clampf(speed / REF_SPEED, 0.0, 1.8)
-	var rest_chord := 2.0 * sin(PI / float(RING))
 
 	const K_EDGE := 52.0
-	const K_SHAPE := 18.0
-	const K_LAT := 55.0
-	const K_ANG := 12.0
-	const DAMP := 0.28
-	# Milder forward drive than before so high speed stays teardrop, not a long capsule.
-	const DRIVE := 4.5
-	const K_BEND := 48.0
+	const K_BEND := 30.0
+	const K_SHAPE := 26.0
+	const DAMP := 9.0
+	# Gentle lead/lag: front nodes pull a little forward, rear nodes trail a
+	# little. Kept small so it does not stretch the drop into a capsule.
+	const DRIVE := 3.0
+	const DRIVE_TAIL := 2.0
 
 	for _s in steps:
-		var cx := 0.0
-		var cy := 0.0
-		for i in RING:
-			cx += px[i]
-			cy += py[i]
-		cx /= float(RING)
-		cy /= float(RING)
-
 		var fx := PackedFloat32Array()
 		var fy := PackedFloat32Array()
 		fx.resize(RING)
@@ -287,46 +325,32 @@ func _step_springs(st: Dictionary, speed: float, delta: float) -> void:
 			var fw := maxf(cos(ang), 0.0)
 			var rw := maxf(-cos(ang), 0.0)
 
-			# Neighbor springs: the closed chain.
+			# Neighbor springs: rest length = chord of the teardrop rest shape.
 			for step_i in range(2):
 				var step: int = -1 if step_i == 0 else 1
 				var j: int = (i + step + RING) % RING
 				var q := Vector2(px[j], py[j])
+				var rest_len := rest.distance_to(_rest_point(j, speed_frac))
 				var d := p - q
 				var dist := d.length()
 				if dist > 0.0001:
-					# Tail chords shorten with pinch so the tip can close.
-					var chord := rest_chord * (1.0 - 0.42 * rw * clampf(speed_frac, 0.0, 1.5))
-					f += -K_EDGE * (dist - chord) * (d / dist)
+					f += -K_EDGE * (dist - rest_len) * (d / dist)
 
-			# Bending: stronger on the front so the nose stays round / blunt;
-			# softer on the rear so the tip can sharpen.
+			# Bending: keep the rest curvature (teardrop tip stays pointed,
+			# nose stays round) instead of the circle's.
 			var ip: int = (i + RING - 1) % RING
 			var inn: int = (i + 1) % RING
 			var mid := 0.5 * (Vector2(px[ip], py[ip]) + Vector2(px[inn], py[inn]))
 			var rest_mid := 0.5 * (_rest_point(ip, speed_frac) + _rest_point(inn, speed_frac))
-			var kb := K_BEND * (1.0 + 0.55 * fw) * (1.0 - 0.55 * rw)
+			var kb := K_BEND * (1.0 + 0.3 * fw)
 			f += kb * ((mid - p) - (rest_mid - rest))
 
-			# Soft shape memory toward the teardrop rest.
-			var ks := K_SHAPE * (1.0 + 1.2 * fw) * (1.0 + 0.35 * rw)
-			f.x += ks * (rest.x - p.x)
-			f.y += (ks + K_LAT) * (rest.y - p.y)
+			# Shape memory toward the teardrop rest.
+			f += K_SHAPE * (rest - p)
 
-			# Extra axis pinch on the rear: pull y toward 0 so the tip forms.
-			f.y += -K_TAIL_AXIS * speed_frac * pow(rw, 1.8) * p.y
-
-			# Keep nodes ordered around the ring (no bunching / crossing).
-			var cur_ang := atan2(p.y - cy, p.x - cx)
-			var ang_err := wrapf(cur_ang - ang, -PI, PI)
-			var tang := Vector2(-sin(cur_ang), cos(cur_ang))
-			f += -K_ANG * ang_err * tang
-
-			# Flight drive on the forward arc (broad so shoulders lead with the tip).
-			var fw_drive := pow(fw, 0.85)
-			f.x += DRIVE * speed_frac * fw_drive
-			# Mild rearward tug on the rear arc — helps the tip trail into a point.
-			f.x -= DRIVE_TAIL * speed_frac * pow(rw, 1.2)
+			# Mild flight lead / trail.
+			f.x += DRIVE * speed_frac * fw
+			f.x -= DRIVE_TAIL * speed_frac * rw
 
 			f += -DAMP * Vector2(vx[i], vy[i])
 			fx[i] = f.x
@@ -339,77 +363,29 @@ func _step_springs(st: Dictionary, speed: float, delta: float) -> void:
 			py[i] += vy[i] * dt
 
 		# Recenter so the liquid stays on the bullet. Relative lead/lag remains.
-		cx = 0.0
-		cy = 0.0
-		var cvx := 0.0
-		var cvy := 0.0
-		for i in RING:
-			cx += px[i]
-			cy += py[i]
-			cvx += vx[i]
-			cvy += vy[i]
-		cx /= float(RING)
-		cy /= float(RING)
-		cvx /= float(RING)
-		cvy /= float(RING)
-		for i in RING:
-			px[i] -= cx
-			py[i] -= cy
-			vx[i] -= cvx
-			vy[i] -= cvy
+		_recenter(px, py, vx, vy)
 
-		# Keep ends curved: do NOT pin tip/shoulders to the same x (that makes a
-		# flat vertical face). A circle needs tip ahead of ±30° shoulders by ~0.13.
-		# Only shave extreme needle tips; leave normal round noses alone.
-		var tip := 6
-		var s1 := 5
-		var s2 := 7
-		var shoulder := 0.5 * (px[s1] + px[s2])
-		var tip_lead := px[tip] - shoulder
-		# Natural circle lead ≈ 0.134; allow up to ~0.32 before easing back.
-		if tip_lead > 0.20:
-			px[tip] = lerpf(px[tip], shoulder + 0.16, 0.55)
-		# Push nose shoulders out a little so the head stays bulbous.
-		var nose_r := Vector2(px[tip], py[tip]).length()
-		for si in [s1, s2]:
-			var sp := Vector2(px[si], py[si])
-			var want := absf(sin(_rest_angle(si))) * maxf(nose_r, 0.9)
-			if absf(sp.y) < want * 0.85:
-				py[si] = lerpf(py[si], signf(py[si] if py[si] != 0.0 else float(si - tip)) * want, 0.3)
-
-		# Encourage a pointed tail: if the rear nodes fan open, ease them in.
-		var tail := 0
-		var t1 := 1
-		var t2 := RING - 1
-		var tail_span := absf(py[t1] - py[t2])
-		var want_span := lerpf(1.6, 0.38, clampf(speed_frac / 1.1, 0.0, 1.0))
-		if speed_frac > 0.15 and tail_span > want_span:
-			var mid_y := 0.5 * (py[t1] + py[t2])
-			py[t1] = lerpf(py[t1], mid_y + want_span * 0.5, 0.25)
-			py[t2] = lerpf(py[t2], mid_y - want_span * 0.5, 0.25)
-			py[tail] = lerpf(py[tail], mid_y, 0.35)
-			# Pull the tip a bit farther back when the span is tight.
-			if tail_span < want_span * 1.15:
-				px[tail] = minf(px[tail], lerpf(px[tail], -rest_chord * 1.6, 0.2))
-
-	# Living wobble kicks — stronger when slow, travels along the chain.
+	# Living wobble kicks: small, irregular surface-tension motion. Scaled down
+	# in flight so they ripple the skin without erasing the teardrop outline.
 	var wait := float(st["kick_wait"]) - dt_frame
 	if wait <= 0.0:
-		var lively := lerpf(1.0, 0.22, clampf(speed_frac / 1.2, 0.0, 1.0))
-		var amp := rng.randf_range(0.85, 1.70) * lively
+		var lively := lerpf(1.0, 0.35, clampf(speed_frac / 1.2, 0.0, 1.0))
+		var amp := rng.randf_range(0.25, 0.55) * lively
 		var idx := rng.randi_range(0, RING - 1)
-		var ang := _rest_angle(idx)
 		var radial := Vector2(px[idx], py[idx])
 		if radial.length_squared() < 0.0001:
-			radial = Vector2(cos(ang), sin(ang))
+			radial = Vector2(cos(_rest_angle(idx)), sin(_rest_angle(idx)))
 		else:
 			radial = radial.normalized()
 		var tang2 := Vector2(-radial.y, radial.x)
-		var kick_dir := (radial * rng.randf_range(-0.35, 1.0) + tang2 * rng.randf_range(-1.0, 1.0))
+		var kick_dir := radial * rng.randf_range(-0.35, 1.0) + tang2 * rng.randf_range(-1.0, 1.0)
 		if kick_dir.length_squared() < 0.0001:
 			kick_dir = radial
 		else:
 			kick_dir = kick_dir.normalized()
+		# Rear nodes get even smaller kicks so the tip is not knocked open.
+		var rear_scale := 1.0 - 0.6 * maxf(-cos(_rest_angle(idx)), 0.0)
+		amp *= rear_scale
 		vx[idx] += kick_dir.x * amp
 		vy[idx] += kick_dir.y * amp
 		var n0: int = (idx + RING - 1) % RING
@@ -552,7 +528,7 @@ func _visual_state(b: Bullet, target_dir: Vector2, speed: float, delta: float) -
 		skin.resize(SKIN)
 		for i in SKIN:
 			skin[i] = 1.0
-		_vis[id] = {
+		var created := {
 			"dir": target_dir,
 			"px": px,
 			"py": py,
@@ -563,6 +539,9 @@ func _visual_state(b: Bullet, target_dir: Vector2, speed: float, delta: float) -
 			"drip_wait": 0.05,
 			"rng": _rng_for(id),
 		}
+		if not b.is_landing():
+			_settle_springs(created, clampf(speed / REF_SPEED, 0.0, 1.8))
+		_vis[id] = created
 	var st: Dictionary = _vis[id]
 	var follow := 1.0 - exp(-10.0 * maxf(delta, 0.0))
 	var lagged_dir: Vector2 = st["dir"]
@@ -579,46 +558,61 @@ func _visual_state(b: Bullet, target_dir: Vector2, speed: float, delta: float) -
 	return st
 
 
+## Visible outline of one metaball = VISIBLE_K * radius * skin (kernel
+## (1-q2)^3 at threshold 0.42, influence_mul 2.35).
+const VISIBLE_K := 1.1776
+const MAX_DROPS_PER_BULLET := 2
+
+
+func _tail_tip_world(b: Bullet, dir: Vector2, skin: PackedFloat32Array) -> Vector2:
+	var tail_skin := float(skin[0]) if skin.size() > 0 else 1.0
+	return b.global_position - dir * (VISIBLE_K * b.liquid_visual_radius() * tail_skin)
+
+
 func _maybe_squeeze(b: Bullet, dir: Vector2, speed: float, st: Dictionary, delta: float) -> void:
-	## Shed small liquid blobs from the tail tip into the same metaball field.
+	## Squeeze a small liquid blob out of the tail tip into the same metaball
+	## field. It is born centered on the tail tip, so it is merged with the
+	## body (a bulge on the tip), then slips backward: a thin neck forms and
+	## breaks, and the free blob slowly shrinks away.
 	var speed_frac := clampf(speed / REF_SPEED, 0.0, 1.8)
 	if speed_frac < 0.18:
 		return
-	var wait := float(st.get("drip_wait", 0.05)) - delta
+	var wait := float(st.get("drip_wait", 0.10)) - delta
 	if wait > 0.0:
 		st["drip_wait"] = wait
 		return
+	var bid := b.get_instance_id()
+	var mine := 0
+	for d in _drops:
+		if int(d.get("owner", 0)) == bid:
+			mine += 1
+	if mine >= MAX_DROPS_PER_BULLET:
+		st["drip_wait"] = 0.04
+		return
 	var rng: RandomNumberGenerator = st["rng"]
-	# Faster flight sheds more often, with irregular gaps (not a metronome).
-	var gap := rng.randf_range(0.045, 0.110) / (0.45 + speed_frac * 0.55)
-	gap *= rng.randf_range(0.75, 1.35)
+	# Irregular spacing; only a few per flight.
+	var gap := rng.randf_range(0.22, 0.36) / (0.7 + 0.3 * speed_frac)
 	st["drip_wait"] = gap
 
 	var skin: PackedFloat32Array = st["skin"]
-	var tail_r := float(skin[0]) if skin.size() > 0 else 1.0
-	# Emit just behind the current tail tip, in world space.
-	# Skin is in the lagged flight frame (+x = dir).
-	var local_tail := Vector2(-tail_r, 0.0) * b.radius
-	# Rotate local (+x forward) into world using dir.
-	var world_tail := b.global_position + dir * local_tail.x + Vector2(-dir.y, dir.x) * local_tail.y
-	# Nudge a touch further back so the blob starts free of the body.
-	world_tail -= dir * b.radius * rng.randf_range(0.15, 0.40)
-
-	var lag := rng.randf_range(0.22, 0.48)
-	var side := Vector2(-dir.y, dir.x) * rng.randf_range(-55.0, 55.0) * (0.4 + 0.6 * speed_frac)
-	var drop_vel := b.velocity * lag - dir * rng.randf_range(20.0, 90.0) * speed_frac + side
-	var drop_r := b.radius * rng.randf_range(0.18, 0.38) * lerpf(0.85, 1.15, clampf(speed_frac / 1.5, 0.0, 1.0))
-	var life := rng.randf_range(0.28, 0.55)
+	var tip := _tail_tip_world(b, dir, skin)
+	var perp := Vector2(-dir.y, dir.x)
+	var side_amt := rng.randf_range(-0.06, 0.06) * b.radius
+	var drop_r := b.radius * rng.randf_range(0.30, 0.40)
+	var life := rng.randf_range(0.55, 0.70)
 	var dskin := PackedFloat32Array()
 	dskin.resize(SKIN)
-	# Tiny blobs keep a soft circle skin; metaball merge does the liquid look.
-	var wobble := rng.randf_range(0.92, 1.08)
+	var wobble := rng.randf_range(0.95, 1.05)
 	for i in SKIN:
-		dskin[i] = wobble * rng.randf_range(0.94, 1.06)
+		dskin[i] = wobble * rng.randf_range(0.97, 1.03)
 
 	_drops.append({
-		"pos": world_tail,
-		"vel": drop_vel,
+		"owner": bid,
+		"lag": 0.0,
+		"slip": rng.randf_range(0.85, 1.15),
+		"side": side_amt,
+		"pos": tip + perp * side_amt,
+		"vel": b.velocity,
 		"radius": drop_r,
 		"r0": drop_r,
 		"life": life,
@@ -630,6 +624,15 @@ func _maybe_squeeze(b: Bullet, dir: Vector2, speed: float, st: Dictionary, delta
 	})
 
 
+func _drop_slip_speed(age: float) -> float:
+	## Backward slip relative to the tail tip (px/s). Nearly zero while the blob
+	## is still being squeezed out (merged with the tip), then it accelerates
+	## so the neck stretches and snaps.
+	var u := clampf((age - 0.06) / 0.30, 0.0, 1.0)
+	u = u * u * (3.0 - 2.0 * u)
+	return 6.0 + 300.0 * u
+
+
 func _step_drops(delta: float) -> void:
 	if _drops.is_empty():
 		return
@@ -637,15 +640,42 @@ func _step_drops(delta: float) -> void:
 	var keep: Array = []
 	for d in _drops:
 		d["age"] = float(d["age"]) + dt
+		var age := float(d["age"])
 		var life: float = maxf(float(d["life"]), 0.001)
-		var t := clampf(float(d["age"]) / life, 0.0, 1.0)
-		# Ease-in shrink: hold size briefly, then fall off.
-		var shrink := t * t
+		var owner: Object = instance_from_id(int(d.get("owner", 0)))
+		var attached := owner != null and is_instance_valid(owner) and owner is Bullet \
+			and (owner as Bullet).is_in_flight() and not (owner as Bullet).is_landing()
+		if attached:
+			var ob := owner as Bullet
+			var odir: Vector2 = d["dir"]
+			if ob.velocity.length_squared() > 0.0001:
+				odir = ob.velocity.normalized()
+			d["dir"] = odir
+			var tip := ob.global_position - odir * (VISIBLE_K * ob.liquid_visual_radius())
+			var oid := ob.get_instance_id()
+			if _vis.has(oid):
+				tip = _tail_tip_world(ob, odir, _vis[oid]["skin"])
+			# Slip backward relative to the tip: slow at first (still merged),
+			# then faster, so a neck stretches and snaps.
+			var slip_speed := _drop_slip_speed(age) * float(d["slip"])
+			d["lag"] = float(d["lag"]) + slip_speed * dt
+			var perp := Vector2(-odir.y, odir.x)
+			d["pos"] = tip - odir * float(d["lag"]) + perp * float(d["side"])
+			d["vel"] = ob.velocity
+		else:
+			if int(d.get("owner", 0)) != 0:
+				# Released from its bullet (landed / gone): the blob is left
+				# behind in place instead of flying on with the old velocity.
+				d["vel"] = Vector2.ZERO
+			d["owner"] = 0
+			d["vel"] = (d["vel"] as Vector2) * exp(-2.5 * dt)
+			d["pos"] = (d["pos"] as Vector2) + (d["vel"] as Vector2) * dt
+		# Shrink only after it has been pulled free (late part of life).
+		var t := clampf(age / life, 0.0, 1.0)
+		var shrink := clampf((t - 0.40) / 0.60, 0.0, 1.0)
+		shrink = shrink * shrink
 		d["radius"] = float(d["r0"]) * (1.0 - shrink)
 		d["opacity"] = clampf(1.0 - shrink * 1.05, 0.0, 1.0)
-		# Slow down as they shrink (viscous feel).
-		d["vel"] = (d["vel"] as Vector2) * exp(-1.8 * dt)
-		d["pos"] = (d["pos"] as Vector2) + (d["vel"] as Vector2) * dt
 		if float(d["radius"]) > 0.35 and float(d["opacity"]) > 0.04 and t < 1.0:
 			keep.append(d)
 	_drops = keep
