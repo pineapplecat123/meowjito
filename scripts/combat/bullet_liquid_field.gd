@@ -8,6 +8,9 @@ class_name BulletLiquidField
 ## into a teardrop (round nose, pointed tail) instead of a long capsule.
 ## Tail also sheds small code-driven liquid blobs into the same density
 ## field; they lag behind, shrink, and vanish. Visual only.
+## When a bullet stops being drawn (hit and removed, landing splat over,
+## drill over), the body bursts into several small burst beads in the same
+## density field; they scatter outward, slow down, shrink and fade.
 
 const MAX_BULLETS := 32
 const REF_SPEED := 560.0
@@ -27,6 +30,10 @@ var _mat: ShaderMaterial
 var _vis: Dictionary = {}
 ## Shed droplets: {pos, vel, radius, life, age, color, dir, skin, opacity}
 var _drops: Array = []
+## Bullet ids that were drawn last field update and may burst when gone.
+var _tracked: Dictionary = {}
+## Debug / test counter: bursts spawned since the field was created.
+var burst_events: int = 0
 
 
 func _ready() -> void:
@@ -83,6 +90,7 @@ func _sync_field(delta: float) -> void:
 			_maybe_squeeze(b, dir, speed, vis, delta)
 
 	_step_drops(delta)
+	_detect_bursts(bullets, live_ids)
 
 	if bullets.is_empty() and _drops.is_empty():
 		_rect.visible = false
@@ -624,6 +632,115 @@ func _maybe_squeeze(b: Bullet, dir: Vector2, speed: float, st: Dictionary, delta
 	})
 
 
+## Burst beads when a bullet stops being drawn.
+## Shader discards a lone blob whose center density (opacity) is under threshold 0.42.
+const BODY_VISIBLE_OPACITY := 0.42
+const BURST_MIN := 5
+const BURST_MAX := 8
+
+
+func burst_drop_count() -> int:
+	var n := 0
+	for d in _drops:
+		if str(d.get("kind", "")) == "burst":
+			n += 1
+	return n
+
+
+func _detect_bursts(bullets: Array[Bullet], live_ids: Dictionary) -> void:
+	## A tracked bullet that is no longer drawn has ended: hit and removed,
+	## landing splat finished, drill finished, or freed. Burst there.
+	var ended: Array = []
+	for id in _tracked.keys():
+		if not live_ids.has(id):
+			ended.append(id)
+	for id in ended:
+		var info: Dictionary = _tracked[id]
+		_tracked.erase(id)
+		if bool(info.get("burst", false)):
+			continue
+		var obj: Object = instance_from_id(int(id))
+		if obj != null and is_instance_valid(obj) and obj is Bullet:
+			var ob := obj as Bullet
+			if not ob._spent and not ob.is_queued_for_deletion():
+				# Alive but left the field's parent (reparented). Not an end.
+				continue
+			# Still valid this frame: use its exact end position.
+			info["pos"] = ob.global_position
+		_spawn_burst(info, int(id))
+	for b in bullets:
+		var bid := b.get_instance_id()
+		var dir := b.velocity
+		if dir.length_squared() < 0.0001:
+			dir = Vector2.from_angle(b.rotation)
+		# Landing splat fades the puddle under the shader threshold before the
+		# bullet node is freed. Burst at that visual end, once.
+		if b.is_landing() and b.liquid_opacity() < BODY_VISIBLE_OPACITY \
+				and not bool(_tracked.get(bid, {}).get("burst", false)):
+			_spawn_burst({"pos": b.global_position, "radius": b.radius, "color": b.color}, bid)
+			_tracked[bid] = {"burst": true}
+		if bool(_tracked.get(bid, {}).get("burst", false)):
+			continue
+		_tracked[bid] = {
+			"pos": b.global_position,
+			"radius": b.radius,
+			"color": b.color,
+			"dir": dir.normalized(),
+		}
+
+
+func _spawn_burst(info: Dictionary, seed_id: int) -> void:
+	## Several small beads of the same liquid, spread all around the end
+	## point with a little randomness in angle, speed and size.
+	var rng := _rng_for(seed_id + 7919)
+	var n := rng.randi_range(BURST_MIN, BURST_MAX)
+	var center: Vector2 = info["pos"]
+	var base_r: float = maxf(float(info["radius"]), 1.0)
+	var col: Color = info["color"]
+	var base_ang := rng.randf() * TAU
+	var step := TAU / float(n)
+	for i in n:
+		var ang := base_ang + step * float(i) + rng.randf_range(-0.30, 0.30) * step
+		var out := Vector2.from_angle(ang)
+		var spd := rng.randf_range(170.0, 290.0)
+		var drop_r := base_r * rng.randf_range(0.26, 0.46)
+		var life := rng.randf_range(0.50, 0.72)
+		var dskin := PackedFloat32Array()
+		dskin.resize(SKIN)
+		var wobble := rng.randf_range(0.95, 1.05)
+		for k in SKIN:
+			dskin[k] = wobble * rng.randf_range(0.97, 1.03)
+		_drops.append({
+			"kind": "burst",
+			"owner": 0,
+			"pos": center + out * base_r * rng.randf_range(0.15, 0.40),
+			"vel": out * spd,
+			"radius": drop_r,
+			"r0": drop_r,
+			"life": life,
+			"age": 0.0,
+			"color": col,
+			"dir": out,
+			"skin": dskin,
+			"opacity": 1.0,
+		})
+	burst_events += 1
+
+
+func _step_burst_drop(d: Dictionary, dt: float, age: float, life: float, keep: Array) -> void:
+	## Burst bead: flies outward, drag slows it, then it shrinks and fades.
+	d["vel"] = (d["vel"] as Vector2) * exp(-4.5 * dt)
+	d["pos"] = (d["pos"] as Vector2) + (d["vel"] as Vector2) * dt
+	var t := clampf(age / life, 0.0, 1.0)
+	# Hold size briefly so the scatter reads, then shrink away slowly.
+	var shrink := clampf((t - 0.20) / 0.80, 0.0, 1.0)
+	shrink = shrink * shrink * (3.0 - 2.0 * shrink)
+	d["radius"] = float(d["r0"]) * (1.0 - shrink)
+	d["opacity"] = clampf(1.0 - shrink * 1.10, 0.0, 1.0)
+	if float(d["radius"]) > 0.35 and float(d["opacity"]) > 0.04 and t < 1.0:
+		keep.append(d)
+
+
 func _drop_slip_speed(age: float) -> float:
 	## Backward slip relative to the tail tip (px/s). Nearly zero while the blob
 	## is still being squeezed out (merged with the tip), then it accelerates
@@ -642,6 +759,9 @@ func _step_drops(delta: float) -> void:
 		d["age"] = float(d["age"]) + dt
 		var age := float(d["age"])
 		var life: float = maxf(float(d["life"]), 0.001)
+		if str(d.get("kind", "")) == "burst":
+			_step_burst_drop(d, dt, age, life, keep)
+			continue
 		var owner: Object = instance_from_id(int(d.get("owner", 0)))
 		var attached := owner != null and is_instance_valid(owner) and owner is Bullet \
 			and (owner as Bullet).is_in_flight() and not (owner as Bullet).is_landing()
