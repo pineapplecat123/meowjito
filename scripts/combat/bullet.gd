@@ -5,7 +5,7 @@ class_name Bullet
 
 var velocity: Vector2 = Vector2.ZERO
 var fallback_damage: float = 1.0
-var lifetime: float = 1.6
+var lifetime: float = 0.8
 var radius: float = 10.0
 var color: Color = Color(1.0, 0.55, 0.12, 1.0)
 var visual_kind: String = "liquid"

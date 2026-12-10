@@ -399,8 +399,8 @@ func _fire_one_shot() -> void:
 	var base_dmg := shot_base * dmg_mul * state.damage_multiplier(hp_ratio)
 	if inventory:
 		base_dmg *= maxf(0.25, inventory.get_stat(StatIds.DAMAGE) / 10.0)
-	var speed := (balance.get_float("bullet", "speed", 560.0) if balance else 560.0) * state.speed_multiplier()
-	var life := (balance.get_float("bullet", "lifetime", 1.6) if balance else 1.6) * state.lifetime_multiplier()
+	var speed := (balance.get_float("bullet", "speed", 1120.0) if balance else 1120.0) * state.speed_multiplier()
+	var life := (balance.get_float("bullet", "lifetime", 0.8) if balance else 0.8) * state.lifetime_multiplier()
 	var br := (balance.get_float("bullet", "radius", 10.0) if balance else 10.0) * scale_mul * state.scale_multiplier()
 	var col := state.layered_color(design)
 	for dir in dirs:

@@ -3,7 +3,11 @@ extends GutTest
 const DT := 1.0 / 60.0
 
 
-func _bullet(speed: float = 560.0, life: float = 1.6) -> Bullet:
+const CRUISE := 1120.0 ## bullet.speed, doubled on owner request (was 560)
+const LIFE := 0.8 ## halved so range = cruise * lifetime stays 896
+
+
+func _bullet(speed: float = CRUISE, life: float = LIFE) -> Bullet:
 	var b := Bullet.new()
 	add_child_autofree(b)
 	b.setup(Vector2.ZERO, Vector2.RIGHT, speed, 1.0, life, 15.0, Color.WHITE, "liquid", "tin")
@@ -17,12 +21,13 @@ func test_defaults_from_combat_defaults() -> void:
 	assert_almost_eq(bal.get_float("bullet", "end_speed_mul", -1.0), 0.75, 0.001)
 	assert_almost_eq(bal.get_float("bullet", "landing_seconds", -1.0), 0.42, 0.001)
 	assert_almost_eq(bal.get_float("shaker", "fire_interval_jitter", -1.0), 0.15, 0.001)
-	assert_almost_eq(bal.get_float("bullet", "speed", -1.0), 560.0, 0.001)
+	assert_almost_eq(bal.get_float("bullet", "speed", -1.0), 1120.0, 0.001)
+	assert_almost_eq(bal.get_float("bullet", "lifetime", -1.0), 0.8, 0.001)
 
 
 func test_muzzle_exit_faster_then_slows_down() -> void:
 	var b := _bullet()
-	assert_almost_eq(b.velocity.length(), 560.0 * 1.45, 0.01, "exit speed = cruise * muzzle mul")
+	assert_almost_eq(b.velocity.length(), CRUISE * 1.45, 0.01, "exit speed = cruise * muzzle mul")
 	var prev := b.velocity.length()
 	var mid := 0.0
 	for i in 600:
@@ -36,14 +41,17 @@ func test_muzzle_exit_faster_then_slows_down() -> void:
 		prev = cur
 		if mid == 0.0 and b.traveled >= b.max_travel * 0.5:
 			mid = cur
-	assert_gt(mid, 560.0 * 0.75)
-	assert_lt(mid, 560.0 * 1.45)
-	assert_almost_eq(prev, 560.0 * 0.75, 560.0 * 0.02, "near range limit speed ~ cruise * end mul")
+	assert_gt(mid, CRUISE * 0.75)
+	assert_lt(mid, CRUISE * 1.45)
+	# The last sampled in-flight speed is taken at the start of its frame, up to ~2 frames of
+	# travel before the limit; at 2x speed that is a larger slice of the profile, so allow 3%.
+	assert_almost_eq(prev, CRUISE * 0.75, CRUISE * 0.03, "near range limit speed ~ cruise * end mul")
+	assert_almost_eq(b.speed_profile_mul(1.0), 0.75, 0.0001, "profile reaches end mul at the limit")
 
 
 func test_range_limit_is_old_distance_and_lands_there() -> void:
 	var b := _bullet()
-	var expect_range := 560.0 * 1.6
+	var expect_range := 896.0
 	assert_almost_eq(b.max_travel, expect_range, 0.01)
 	var t := 0.0
 	for i in 600:
@@ -56,11 +64,12 @@ func test_range_limit_is_old_distance_and_lands_there() -> void:
 	assert_true(is_instance_valid(b) and not b.is_queued_for_deletion())
 	# Faster overall: flight time shorter than old constant-speed 1.6s.
 	assert_lt(t, 1.6)
-	gut.p("flight time to range limit: %.3fs (old 1.600s)" % t)
+	gut.p("flight time to range limit: %.3fs (previous 1.507s, doubled speed)" % t)
+	assert_almost_eq(t, 0.7534, 2.0 * DT, "time to range halved by doubling speed")
 
 
 func test_landing_animation_then_free() -> void:
-	var b := _bullet(560.0, 0.2)
+	var b := _bullet(CRUISE, 0.1)
 	for i in 600:
 		b._physics_process(DT)
 		if b.is_landing():
@@ -81,7 +90,7 @@ func test_landing_animation_then_free() -> void:
 
 
 func test_landing_puddle_stays_put_and_does_not_hit() -> void:
-	var b := _bullet(560.0, 0.2)
+	var b := _bullet(CRUISE, 0.1)
 	for i in 600:
 		b._physics_process(DT)
 		if b.is_landing():
