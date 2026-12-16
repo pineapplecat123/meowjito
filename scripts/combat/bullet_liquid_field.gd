@@ -2,43 +2,48 @@ extends Node2D
 class_name BulletLiquidField
 
 ## In-flight bullets drawn as a metaball density field.
-## Physics: closed ring of 12 spring nodes. Rest shape is a soft circle.
-## Movement direction and speed tug the surface: forward nodes lead, the
-## rear lags, underdamped stretch/retract with irregular asymmetric kicks
-## and a slow left/right sway. Faster flight deforms more; slowing lets
-## the ball settle back toward round. No baked teardrop rest shape.
-## Rear of the soft ball also sheds small code-driven liquid blobs into
-## the same density field; they lag behind, shrink, and vanish. Visual only.
-## When a bullet stops being drawn (hit and removed, landing splat over,
-## drill over), the body bursts into several small burst beads in the same
-## density field; they scatter outward, slow down, shrink and fade.
-## Outline refraction (screen bend + bright rim) lives in the metaball shader.
+## Physics: small 2D particle fluid per bullet (SPH-like pressure, viscosity,
+## cohesion). Rest packing is a disk. Flight inertia deforms the blob; a rear
+## bead only appears when a particle cluster physically disconnects — those
+## particles leave the body (no separately spawned growing drop).
+## Outline refraction lives in the metaball shader. Particle count is small
+## so web / many bullets stay cheap; rendering stays 1 slot per body/cluster.
 
 const MAX_BULLETS := 32
 const REF_SPEED := 560.0
 const PAD := 140.0
-const RING := 12
 const SKIN := 16
 
-## Flight lead/lag scale (also used as documentation of the soft-drag feel).
-## Actual per-step drive lives inside _step_springs.
+## Particles per in-flight liquid bullet (controllable cost).
+const PCOUNT := 16
+## Interaction radius in "unit blob" space (rest disk radius ≈ 1).
+const H := 0.70
+const MASS := 1.0
+const GAS_K := 52.0
+const REST_DENS := 2.8
+const VISC := 0.55
+const COHESION := 30.0
+const DAMP := 2.4
+const SUBSTEPS := 3
+## Clusters closer than this (× unit scale) stay one body.
+const LINK := 1.05
+const MIN_SHED := 2
+const MAX_SHEDS_PER_BULLET := 2
 
 
 var _rect: ColorRect
 var _mat: ShaderMaterial
 var _vis: Dictionary = {}
-## Shed droplets: {pos, vel, radius, life, age, color, dir, skin, opacity}
+## Free particle clusters + burst beads drawn as metaball slots.
+## Shed: {kind:"shed", px,py,vx,vy, color, opacity, age, life, dir}
+## Burst: {kind:"burst", pos, vel, radius, r0, life, age, color, dir, skin, opacity}
 var _drops: Array = []
-## Bullet ids that were drawn last field update and may burst when gone.
 var _tracked: Dictionary = {}
-## Debug / test counter: bursts spawned since the field was created.
 var burst_events: int = 0
 
 
 func _ready() -> void:
 	z_index = 8
-	# Compatibility: copy the backbuffer before the liquid ColorRect samples it
-	# for outline refraction (hint_screen_texture).
 	var bbc := BackBufferCopy.new()
 	bbc.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT
 	add_child(bbc)
@@ -66,6 +71,14 @@ func drop_count() -> int:
 	return _drops.size()
 
 
+func burst_drop_count() -> int:
+	var n := 0
+	for d in _drops:
+		if str(d.get("kind", "")) == "burst":
+			n += 1
+	return n
+
+
 func _sync_field(delta: float) -> void:
 	var bullets: Array[Bullet] = []
 	var parent := get_parent()
@@ -73,14 +86,14 @@ func _sync_field(delta: float) -> void:
 		for c in parent.get_children():
 			if c is Bullet and is_instance_valid(c) and (c as Bullet).is_in_flight():
 				var bb := c as Bullet
-				# Demo may pin a bullet on-screen while keeping spring drive speed in meta.
 				if bb.has_meta("liquid_pin"):
 					bb.global_position = bb.get_meta("liquid_pin")
 				bullets.append(bb)
 
-	# Step springs / emit for every live bullet first (even if we later clip slots).
 	var live_ids: Dictionary = {}
 	var bullet_vis: Array = []
+	var dt := clampf(delta, 0.0, 0.05)
+
 	for b in bullets:
 		live_ids[b.get_instance_id()] = true
 		var speed := b.velocity.length()
@@ -91,17 +104,22 @@ func _sync_field(delta: float) -> void:
 			dir = Vector2.from_angle(b.rotation)
 		else:
 			dir = dir.normalized()
-		var vis := _visual_state(b, dir, speed, delta)
-		dir = vis["dir"]
-		bullet_vis.append({"b": b, "dir": dir, "speed": speed, "skin": vis["skin"], "st": vis})
-		if not b.is_landing():
-			_maybe_squeeze(b, dir, speed, vis, delta)
+		var st := _fluid_state(b, dir, speed, dt)
+		dir = st["dir"]
+		bullet_vis.append({
+			"b": b,
+			"dir": dir,
+			"speed": speed,
+			"skin": st["skin"],
+			"st": st,
+		})
 
-	_step_drops(delta)
+	_step_sheds(dt)
 	_detect_bursts(bullets, live_ids)
 
 	if bullets.is_empty() and _drops.is_empty():
-		_rect.visible = false
+		if _rect != null:
+			_rect.visible = false
 		_mat.set_shader_parameter("bullet_count", 0)
 		_prune_vis([])
 		return
@@ -116,8 +134,8 @@ func _sync_field(delta: float) -> void:
 		max_p.x = maxf(max_p.x, gp.x + r)
 		max_p.y = maxf(max_p.y, gp.y + r)
 	for d in _drops:
-		var gp2: Vector2 = d["pos"]
-		var r2: float = maxf(float(d["radius"]) * 7.0, 24.0)
+		var gp2: Vector2 = _drop_center(d)
+		var r2: float = maxf(_drop_radius(d) * 7.0, 24.0)
 		min_p.x = minf(min_p.x, gp2.x - r2)
 		min_p.y = minf(min_p.y, gp2.y - r2)
 		max_p.x = maxf(max_p.x, gp2.x + r2)
@@ -149,7 +167,6 @@ func _sync_field(delta: float) -> void:
 	skin_c.resize(MAX_BULLETS)
 	skin_d.resize(MAX_BULLETS)
 
-	# Real bullets take slots first; shed drops fill whatever remains.
 	var slot := 0
 	var n_bullets := mini(bullet_vis.size(), MAX_BULLETS)
 	for i in n_bullets:
@@ -167,21 +184,25 @@ func _sync_field(delta: float) -> void:
 		skin_d[slot] = Vector4(skin[12], skin[13], skin[14], skin[15])
 		slot += 1
 
-	# Prefer larger (more visible) drops when slots are tight; skip tiniest first.
 	var drop_order: Array = []
 	for i in _drops.size():
 		drop_order.append(i)
 	drop_order.sort_custom(func(a: int, b: int) -> bool:
-		return float(_drops[a]["radius"]) > float(_drops[b]["radius"])
+		return _drop_radius(_drops[a]) > _drop_radius(_drops[b])
 	)
 	for di in drop_order:
 		if slot >= MAX_BULLETS:
 			break
 		var d: Dictionary = _drops[di]
-		var local_d := to_local(d["pos"] as Vector2) - local_min
-		var dskin: PackedFloat32Array = d["skin"]
-		pos_r[slot] = Vector4(local_d.x, local_d.y, float(d["radius"]), float(d["opacity"]))
-		var dd: Vector2 = d["dir"]
+		var center := _drop_center(d)
+		var local_d := to_local(center) - local_min
+		var dskin: PackedFloat32Array = _drop_skin(d)
+		pos_r[slot] = Vector4(local_d.x, local_d.y, _drop_radius(d), float(d.get("opacity", 1.0)))
+		var dd: Vector2 = d.get("dir", Vector2.RIGHT)
+		if dd.length_squared() < 0.0001:
+			dd = Vector2.RIGHT
+		else:
+			dd = dd.normalized()
 		dir_sq[slot] = Vector4(dd.x, dd.y, 0.0, 0.0)
 		cols[slot] = d["color"]
 		skin_a[slot] = Vector4(dskin[0], dskin[1], dskin[2], dskin[3])
@@ -226,286 +247,457 @@ func _prune_vis(live: Array) -> void:
 		_vis.erase(id)
 
 
-func _rest_angle(i: int) -> float:
-	# Node 0 = tail (-PI), node 6 = nose (0).
-	return -PI + float(i) * TAU / float(RING)
+func _unit_scale(b: Bullet) -> float:
+	return maxf(b.liquid_visual_radius(), 1.0)
 
 
-func _rest_point(i: int, _speed_frac: float) -> Vector2:
-	## Soft-ball rest target: always the unit circle. Speed must not bake a
-	## teardrop into the rest shape — flight deformation comes only from
-	## spring drive (front pulled by motion, rear lags).
-	var ang := _rest_angle(i)
-	return Vector2(cos(ang), sin(ang))
+func _fluid_state(b: Bullet, target_dir: Vector2, speed: float, delta: float) -> Dictionary:
+	var id := b.get_instance_id()
+	if not _vis.has(id):
+		_vis[id] = _seed_fluid(b, target_dir)
+	var st: Dictionary = _vis[id]
+
+	var follow := 1.0 - exp(-10.0 * maxf(delta, 0.0))
+	var lagged_dir: Vector2 = st["dir"]
+	lagged_dir = lagged_dir.lerp(target_dir, follow)
+	if lagged_dir.length_squared() < 0.0001:
+		lagged_dir = target_dir
+	else:
+		lagged_dir = lagged_dir.normalized()
+	st["dir"] = lagged_dir
+
+	var drive_speed := 0.0 if b.is_landing() else speed
+	var world_vel := lagged_dir * drive_speed
+	if b.has_meta("liquid_speed_override") and not b.is_landing():
+		world_vel = lagged_dir * float(b.get_meta("liquid_speed_override"))
+	elif not b.is_landing() and b.velocity.length_squared() > 0.0001:
+		world_vel = b.velocity
+
+	_step_bullet_fluid(b, st, world_vel, delta)
+	_vis[id] = st
+	return st
 
 
-func _settle_springs(st: Dictionary, speed_frac: float) -> void:
-	## Start a new bullet on the circular rest. Flight drive then tugs it into
-	## a soft dragged ball — no baked teardrop at the muzzle.
-	var px: PackedFloat32Array = st["px"]
-	var py: PackedFloat32Array = st["py"]
-	var vx: PackedFloat32Array = st["vx"]
-	var vy: PackedFloat32Array = st["vy"]
-	for i in RING:
-		var r := _rest_point(i, speed_frac)
-		px[i] = r.x
-		py[i] = r.y
-		vx[i] = 0.0
-		vy[i] = 0.0
-	_recenter(px, py, vx, vy)
-	st["px"] = px
-	st["py"] = py
-	st["vx"] = vx
-	st["vy"] = vy
-	st["skin"] = _spline_skin(px, py)
-
-
-func _recenter(px: PackedFloat32Array, py: PackedFloat32Array, vx: PackedFloat32Array, vy: PackedFloat32Array) -> void:
-	var cx := 0.0
-	var cy := 0.0
-	var cvx := 0.0
-	var cvy := 0.0
-	for i in RING:
-		cx += px[i]
-		cy += py[i]
-		cvx += vx[i]
-		cvy += vy[i]
-	cx /= float(RING)
-	cy /= float(RING)
-	cvx /= float(RING)
-	cvy /= float(RING)
-	for i in RING:
-		px[i] -= cx
-		py[i] -= cy
-		vx[i] -= cvx
-		vy[i] -= cvy
-
-
-func _step_springs(st: Dictionary, speed: float, delta: float) -> void:
-	## Closed chain of spring segments.
-	## Rest state is always the unit circle:
-	## - neighbor springs use circular rest chords,
-	## - bending keeps circular curvature,
-	## - shape memory pulls nodes back toward the circle.
-	## Motion direction/speed add lead/lag drive so the soft surface is
-	## tugged into an elongated blob; slowing relaxes it back to round.
-	## Underdamped damping + irregular kicks + sway keep it soft and wobbly.
-	var dt_frame := clampf(delta, 0.0, 0.05)
-	var steps := 4
-	var dt := dt_frame / float(steps)
-
-	var px: PackedFloat32Array = st["px"]
-	var py: PackedFloat32Array = st["py"]
-	var vx: PackedFloat32Array = st["vx"]
-	var vy: PackedFloat32Array = st["vy"]
-	var rng: RandomNumberGenerator = st["rng"]
-
-	var speed_frac := clampf(speed / REF_SPEED, 0.0, 1.8)
-
-	const K_EDGE := 52.0
-	const K_BEND := 30.0
-	# Shape memory toward the circle. Soft ball stays a mild oval under drag
-	# (about 1.2–1.4× longer than wide at cruise), not a long sausage.
-	const K_SHAPE := 30.0
-	const DAMP := 5.6
-	# Soft-ball drag: front pulled by motion, rear lags.
-	const DRIVE := 4.0
-	const DRIVE_TAIL := 3.0
-	# Mild lateral squash at speed.
-	const SQUASH := 2.0
-	# Slow side-to-side sway of the mid-body (left/right out of phase).
-	const SWAY_AMP := 5.5
-	const SWAY_HZ := 1.55
-
-	for _s in steps:
-		var fx := PackedFloat32Array()
-		var fy := PackedFloat32Array()
-		fx.resize(RING)
-		fy.resize(RING)
-
-		for i in RING:
-			var ang := _rest_angle(i)
-			var rest := _rest_point(i, speed_frac)
-			var p := Vector2(px[i], py[i])
-			var f := Vector2.ZERO
-			var fw := maxf(cos(ang), 0.0)
-			var rw := maxf(-cos(ang), 0.0)
-
-			# Neighbor springs: rest length = chord of the unit circle.
-			for step_i in range(2):
-				var step: int = -1 if step_i == 0 else 1
-				var j: int = (i + step + RING) % RING
-				var q := Vector2(px[j], py[j])
-				var rest_len := rest.distance_to(_rest_point(j, speed_frac))
-				var d := p - q
-				var dist := d.length()
-				if dist > 0.0001:
-					f += -K_EDGE * (dist - rest_len) * (d / dist)
-
-			# Bending: keep circular rest curvature.
-			var ip: int = (i + RING - 1) % RING
-			var inn: int = (i + 1) % RING
-			var mid := 0.5 * (Vector2(px[ip], py[ip]) + Vector2(px[inn], py[inn]))
-			var rest_mid := 0.5 * (_rest_point(ip, speed_frac) + _rest_point(inn, speed_frac))
-			var kb := K_BEND
-			f += kb * ((mid - p) - (rest_mid - rest))
-
-			# Shape memory toward the circle (stronger when slow → settle round).
-			var k_shape := K_SHAPE * lerpf(1.10, 0.78, clampf(speed_frac / 1.25, 0.0, 1.0))
-			f += k_shape * (rest - p)
-
-			# Soft-ball flight drag: leading face pulled by motion, rear lags.
-			f.x += DRIVE * speed_frac * fw
-			f.x -= DRIVE_TAIL * speed_frac * rw
-			# Slight sideways squash at speed (soft ball, not a hard ellipse bake).
-			f.y -= SQUASH * speed_frac * sin(ang) * absf(sin(ang))
-
-			# Asymmetric sway over the whole soft ball (rear included).
-			var sway_t := float(st.get("sway_t", 0.0))
-			var side := sin(ang) # +1 left / -1 right in local frame
-			var mid_w := (0.45 + 0.55 * absf(side)) * (0.55 + 0.45 * (1.0 - rw))
-			var sway := sin(sway_t * TAU * SWAY_HZ + 0.55 * signf(side)) * SWAY_AMP
-			# Lateral in local coords (y); a touch of radial so it isn't a rigid lean.
-			f.y += sway * mid_w * speed_frac
-			var rad_u := Vector2(cos(ang), sin(ang))
-			f += rad_u * sway * 0.18 * mid_w * absf(side)
-
-			f += -DAMP * Vector2(vx[i], vy[i])
-			fx[i] = f.x
-			fy[i] = f.y
-
-		for i in RING:
-			vx[i] += fx[i] * dt
-			vy[i] += fy[i] * dt
-			px[i] += vx[i] * dt
-			py[i] += vy[i] * dt
-
-		# Recenter so the liquid stays on the bullet. Relative lead/lag remains.
-		_recenter(px, py, vx, vy)
-
-	# Living wobble kicks: irregular surface-tension motion all around the
-	# soft ball, with left/right out-of-phase pairs so it is not mirror-stamped.
-	st["sway_t"] = float(st.get("sway_t", 0.0)) + dt_frame
-	var wait := float(st["kick_wait"]) - dt_frame
-	if wait <= 0.0:
-		# Keep some flight attenuation, but leave enough energy to read on camera.
-		var lively := lerpf(1.0, 0.72, clampf(speed_frac / 1.2, 0.0, 1.0))
-		var amp := rng.randf_range(0.70, 1.35) * lively
-		var idx := rng.randi_range(0, RING - 1)
-		var radial := Vector2(px[idx], py[idx])
-		if radial.length_squared() < 0.0001:
-			radial = Vector2(cos(_rest_angle(idx)), sin(_rest_angle(idx)))
-		else:
-			radial = radial.normalized()
-		var tang2 := Vector2(-radial.y, radial.x)
-		var kick_dir := radial * rng.randf_range(-0.55, 1.0) + tang2 * rng.randf_range(-1.2, 1.2)
-		if kick_dir.length_squared() < 0.0001:
-			kick_dir = radial
-		else:
-			kick_dir = kick_dir.normalized()
-		vx[idx] += kick_dir.x * amp
-		vy[idx] += kick_dir.y * amp
-		var n0: int = (idx + RING - 1) % RING
-		var n1: int = (idx + 1) % RING
-		vx[n0] += kick_dir.x * amp * 0.38
-		vy[n0] += kick_dir.y * amp * 0.38
-		vx[n1] += kick_dir.x * amp * 0.38
-		vy[n1] += kick_dir.y * amp * 0.38
-		# Opposite-side counter-kick (out of phase) breaks left/right mirror.
-		if rng.randf() < 0.7:
-			var opp: int = (idx + RING / 2) % RING
-			var opp_amp := amp * rng.randf_range(0.45, 0.85)
-			var opp_dir := Vector2(-kick_dir.x, -kick_dir.y) * 0.55 + tang2 * rng.randf_range(-0.8, 0.8)
-			if opp_dir.length_squared() > 0.0001:
-				opp_dir = opp_dir.normalized()
-			vx[opp] += opp_dir.x * opp_amp
-			vy[opp] += opp_dir.y * opp_amp
-		wait = rng.randf_range(0.07, 0.20)
-	st["kick_wait"] = wait
-
-	st["px"] = px
-	st["py"] = py
-	st["vx"] = vx
-	st["vy"] = vy
-	st["skin"] = _spline_skin(px, py)
-
-
-func _catmull(p0: Vector2, p1: Vector2, p2: Vector2, p3: Vector2, tt: float) -> Vector2:
-	var t2 := tt * tt
-	var t3 := t2 * tt
-	return 0.5 * ((2.0 * p1) + (-p0 + p2) * tt + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3)
-
-
-func _spline_skin(px: PackedFloat32Array, py: PackedFloat32Array) -> PackedFloat32Array:
-	## Smooth closed skin: Catmull-Rom through the spring chain, then polar
-	## radii at uniform angles. Springs stay the physics; light smooth only.
-	var cx := 0.0
-	var cy := 0.0
-	for i in RING:
-		cx += px[i]
-		cy += py[i]
-	cx /= float(RING)
-	cy /= float(RING)
-
-	var nodes: Array[Vector2] = []
-	for i in RING:
-		nodes.append(Vector2(px[i] - cx, py[i] - cy))
-
-	var samples: Array[Vector2] = []
-	const PER := 8
-	for i in RING:
-		var p0: Vector2 = nodes[(i + RING - 1) % RING]
-		var p1: Vector2 = nodes[i]
-		var p2: Vector2 = nodes[(i + 1) % RING]
-		var p3: Vector2 = nodes[(i + 2) % RING]
-		for k in PER:
-			samples.append(_catmull(p0, p1, p2, p3, float(k) / float(PER)))
-
+func _seed_fluid(b: Bullet, dir: Vector2) -> Dictionary:
+	var rng := _rng_for(b.get_instance_id())
+	var scale := _unit_scale(b)
+	var px := PackedFloat32Array()
+	var py := PackedFloat32Array()
+	var vx := PackedFloat32Array()
+	var vy := PackedFloat32Array()
+	px.resize(PCOUNT)
+	py.resize(PCOUNT)
+	vx.resize(PCOUNT)
+	vy.resize(PCOUNT)
+	# Disk packing in world space around the bullet.
+	var golden := PI * (3.0 - sqrt(5.0))
+	for i in PCOUNT:
+		var t := (float(i) + 0.5) / float(PCOUNT)
+		var r := sqrt(t) * 0.82 * scale
+		var ang := float(i) * golden + rng.randf_range(-0.08, 0.08)
+		px[i] = b.global_position.x + cos(ang) * r
+		py[i] = b.global_position.y + sin(ang) * r
+		vx[i] = b.velocity.x
+		vy[i] = b.velocity.y
 	var skin := PackedFloat32Array()
 	skin.resize(SKIN)
-	var ns := samples.size()
+	for i in SKIN:
+		skin[i] = 1.0
+	return {
+		"dir": dir,
+		"px": px,
+		"py": py,
+		"vx": vx,
+		"vy": vy,
+		"skin": skin,
+		"prev_vel": b.velocity,
+		"rng": rng,
+		"shed_count": 0,
+	}
+
+
+func _step_bullet_fluid(b: Bullet, st: Dictionary, world_vel: Vector2, delta: float) -> void:
+	var px: PackedFloat32Array = st["px"]
+	var py: PackedFloat32Array = st["py"]
+	var vx: PackedFloat32Array = st["vx"]
+	var vy: PackedFloat32Array = st["vy"]
+	var n := px.size()
+	if n < 1:
+		st["skin"] = _circle_skin()
+		return
+
+	var scale := _unit_scale(b)
+	var prev: Vector2 = st.get("prev_vel", world_vel)
+	# Inertia in the bullet frame: acceleration does not land evenly.
+	# Rear particles keep more of the old momentum → they lag and the cloud
+	# stretches; this is particle dynamics, not a filament timeline.
+	var dv := world_vel - prev
+	var com0 := _com(px, py)
+	var flight: Vector2 = st["dir"]
+	if world_vel.length_squared() > 0.0001:
+		flight = world_vel.normalized()
+	var accel_along := dv.dot(flight)
+	for i in n:
+		var along := (Vector2(px[i], py[i]) - com0).dot(flight) / scale
+		# behind center → rear_w > 0; ahead → 0
+		var rear_w := clampf(-along, 0.0, 1.4)
+		var nose_w := clampf(along, 0.0, 1.4)
+		# Speeding up: rear keeps less of the new velocity (lags).
+		# Slowing down: rear overruns (bulges aft).
+		var keep := 1.0 - 0.85 * rear_w + 0.25 * nose_w
+		vx[i] += dv.x * keep
+		vy[i] += dv.y * keep
+		# Extra aft slip while accelerating hard — feeds physical necking.
+		if accel_along > 8.0:
+			vx[i] -= flight.x * accel_along * 0.045 * rear_w
+			vy[i] -= flight.y * accel_along * 0.045 * rear_w
+	st["prev_vel"] = world_vel
+
+	var dt := clampf(delta, 0.0, 0.05) / float(SUBSTEPS)
+	for _s in SUBSTEPS:
+		_sph_integrate(px, py, vx, vy, scale, dt, not b.is_landing())
+
+	# Soft stick: pull particle COM onto the gameplay bullet so shots stay readable.
+	var com := _com(px, py)
+	var shift := b.global_position - com
+	for i in n:
+		px[i] += shift.x
+		py[i] += shift.y
+		# Light blend — keep relative particle velocities (the deformation).
+		vx[i] = lerpf(vx[i], world_vel.x, 0.045)
+		vy[i] = lerpf(vy[i], world_vel.y, 0.045)
+
+	# Physical split: connected components of the particle graph.
+	if not b.is_landing() and int(st.get("shed_count", 0)) < MAX_SHEDS_PER_BULLET:
+		_maybe_split_clusters(b, st, px, py, vx, vy, scale)
+
+	# Arrays may have shrunk after a split.
+	px = st["px"]
+	py = st["py"]
+	vx = st["vx"]
+	vy = st["vy"]
+	st["skin"] = _skin_from_particles(px, py, b.global_position, st["dir"], scale)
+
+
+func _sph_integrate(px: PackedFloat32Array, py: PackedFloat32Array, vx: PackedFloat32Array, vy: PackedFloat32Array, scale: float, dt: float, flying: bool) -> void:
+	var n := px.size()
+	if n < 1:
+		return
+	var h := H * scale
+	var h2 := h * h
+	var dens := PackedFloat32Array()
+	dens.resize(n)
+	for i in n:
+		var di := MASS * (4.0 / (PI * h2)) # self
+		for j in n:
+			if i == j:
+				continue
+			var dx := px[i] - px[j]
+			var dy := py[i] - py[j]
+			var r2 := dx * dx + dy * dy
+			if r2 < h2:
+				var q := 1.0 - r2 / h2
+				di += MASS * (4.0 / (PI * h2)) * q * q
+		dens[i] = maxf(di, 0.05)
+
+	var fx := PackedFloat32Array()
+	var fy := PackedFloat32Array()
+	fx.resize(n)
+	fy.resize(n)
+	var rest_d := REST_DENS * (MASS * (4.0 / (PI * h2)))
+	for i in n:
+		var f := Vector2.ZERO
+		var pi_p := GAS_K * (dens[i] - rest_d)
+		for j in n:
+			if i == j:
+				continue
+			var dx := px[i] - px[j]
+			var dy := py[i] - py[j]
+			var r2 := dx * dx + dy * dy
+			if r2 >= h2 or r2 < 0.0000001:
+				continue
+			var r := sqrt(r2)
+			var q := 1.0 - r / h
+			var dir := Vector2(dx, dy) / r
+			var pj_p := GAS_K * (dens[j] - rest_d)
+			# Pressure (repulsion when dense).
+			var pforce := -MASS * (pi_p + pj_p) / (2.0 * dens[j]) * (30.0 / (PI * h * h * h)) * q * q
+			f += dir * pforce
+			# Viscosity.
+			var dv := Vector2(vx[j] - vx[i], vy[j] - vy[i])
+			f += dv * (VISC * MASS / dens[j]) * q
+			# Cohesion / surface tension — pulls a soft blob together.
+			f += -dir * (COHESION * MASS * q)
+		# Light world drag so free oscillations die.
+		f += -DAMP * Vector2(vx[i], vy[i]) * (0.15 if flying else 0.55)
+		fx[i] = f.x
+		fy[i] = f.y
+
+	for i in n:
+		vx[i] += fx[i] * dt
+		vy[i] += fy[i] * dt
+		px[i] += vx[i] * dt
+		py[i] += vy[i] * dt
+
+
+func _com(px: PackedFloat32Array, py: PackedFloat32Array) -> Vector2:
+	var n := px.size()
+	if n < 1:
+		return Vector2.ZERO
+	var c := Vector2.ZERO
+	for i in n:
+		c.x += px[i]
+		c.y += py[i]
+	return c / float(n)
+
+
+func _maybe_split_clusters(b: Bullet, st: Dictionary, px: PackedFloat32Array, py: PackedFloat32Array, vx: PackedFloat32Array, vy: PackedFloat32Array, scale: float) -> void:
+	var n := px.size()
+	if n < MIN_SHED + 4:
+		return
+	var link := LINK * H * scale
+	var link2 := link * link
+	var parentu := PackedInt32Array()
+	parentu.resize(n)
+	for i in n:
+		parentu[i] = i
+	for i in n:
+		for j in range(i + 1, n):
+			var dx := px[i] - px[j]
+			var dy := py[i] - py[j]
+			if dx * dx + dy * dy > link2:
+				continue
+			var a := i
+			while parentu[a] != a:
+				parentu[a] = parentu[parentu[a]]
+				a = parentu[a]
+			var bb := j
+			while parentu[bb] != bb:
+				parentu[bb] = parentu[parentu[bb]]
+				bb = parentu[bb]
+			if a != bb:
+				parentu[a] = bb
+	var roots: Dictionary = {}
+	for i in n:
+		var r := i
+		while parentu[r] != r:
+			parentu[r] = parentu[parentu[r]]
+			r = parentu[r]
+		if not roots.has(r):
+			roots[r] = []
+		(roots[r] as Array).append(i)
+
+	if roots.size() < 2:
+		return
+
+	# Main cluster = largest; prefer one that still covers the bullet center.
+	var best_root := -1
+	var best_n := -1
+	var center := b.global_position
+	for r in roots.keys():
+		var members: Array = roots[r]
+		var score := members.size() * 10
+		var c := Vector2.ZERO
+		for idx in members:
+			c.x += px[int(idx)]
+			c.y += py[int(idx)]
+		c /= float(members.size())
+		if c.distance_squared_to(center) < (scale * 1.2) * (scale * 1.2):
+			score += 100
+		if score > best_n:
+			best_n = score
+			best_root = int(r)
+	if best_root < 0:
+		return
+
+	var shed_idxs: Array = []
+	for r in roots.keys():
+		if int(r) == best_root:
+			continue
+		var members: Array = roots[r]
+		if members.size() < MIN_SHED:
+			continue
+		# Only shed clusters that sit mostly behind the flight direction.
+		var c := Vector2.ZERO
+		for idx in members:
+			c.x += px[int(idx)]
+			c.y += py[int(idx)]
+		c /= float(members.size())
+		var along := (c - center).dot(st["dir"])
+		if along > scale * 0.15:
+			continue
+		for idx in members:
+			shed_idxs.append(int(idx))
+		break # one cluster per frame
+
+	if shed_idxs.is_empty():
+		return
+
+	shed_idxs.sort()
+	var spx := PackedFloat32Array()
+	var spy := PackedFloat32Array()
+	var svx := PackedFloat32Array()
+	var svy := PackedFloat32Array()
+	spx.resize(shed_idxs.size())
+	spy.resize(shed_idxs.size())
+	svx.resize(shed_idxs.size())
+	svy.resize(shed_idxs.size())
+	for k in shed_idxs.size():
+		var i: int = shed_idxs[k]
+		spx[k] = px[i]
+		spy[k] = py[i]
+		svx[k] = vx[i]
+		svy[k] = vy[i]
+
+	_drops.append({
+		"kind": "shed",
+		"from": b.get_instance_id(),
+		"px": spx,
+		"py": spy,
+		"vx": svx,
+		"vy": svy,
+		"color": b.color,
+		"dir": st["dir"],
+		"opacity": 1.0,
+		"age": 0.0,
+		"life": 0.70,
+		"scale": scale,
+	})
+	st["shed_count"] = int(st.get("shed_count", 0)) + 1
+
+	# Remove shed particles from the body (mass actually leaves).
+	var keep_mask := PackedByteArray()
+	keep_mask.resize(n)
+	for i in n:
+		keep_mask[i] = 1
+	for i in shed_idxs:
+		keep_mask[i] = 0
+	var npx := PackedFloat32Array()
+	var npy := PackedFloat32Array()
+	var nvx := PackedFloat32Array()
+	var nvy := PackedFloat32Array()
+	for i in n:
+		if keep_mask[i] == 0:
+			continue
+		npx.append(px[i])
+		npy.append(py[i])
+		nvx.append(vx[i])
+		nvy.append(vy[i])
+	st["px"] = npx
+	st["py"] = npy
+	st["vx"] = nvx
+	st["vy"] = nvy
+
+
+func _step_sheds(delta: float) -> void:
+	if _drops.is_empty():
+		return
+	var dt := clampf(delta, 0.0, 0.05)
+	var keep: Array = []
+	for d in _drops:
+		d["age"] = float(d["age"]) + dt
+		var age := float(d["age"])
+		var life: float = maxf(float(d.get("life", 0.6)), 0.001)
+		if str(d.get("kind", "")) == "burst":
+			_step_burst_drop(d, dt, age, life, keep)
+			continue
+		# Shed = the same particles, still fluid, slowly dying.
+		var px: PackedFloat32Array = d["px"]
+		var py: PackedFloat32Array = d["py"]
+		var vx: PackedFloat32Array = d["vx"]
+		var vy: PackedFloat32Array = d["vy"]
+		var scale := float(d.get("scale", 15.0))
+		var sub := dt / float(SUBSTEPS)
+		for _s in SUBSTEPS:
+			_sph_integrate(px, py, vx, vy, scale, sub, false)
+		# Extra drag so the bead settles instead of flying forever.
+		for i in px.size():
+			vx[i] *= exp(-1.8 * dt)
+			vy[i] *= exp(-1.8 * dt)
+		d["px"] = px
+		d["py"] = py
+		d["vx"] = vx
+		d["vy"] = vy
+		var t := clampf(age / life, 0.0, 1.0)
+		var shrink := clampf((t - 0.25) / 0.75, 0.0, 1.0)
+		shrink = shrink * shrink
+		d["opacity"] = clampf(1.0 - shrink * 1.05, 0.0, 1.0)
+		if float(d["opacity"]) > 0.05 and t < 1.0 and px.size() >= 2:
+			keep.append(d)
+	_drops = keep
+
+
+func _drop_center(d: Dictionary) -> Vector2:
+	if str(d.get("kind", "")) == "shed":
+		return _com(d["px"], d["py"])
+	return d["pos"] as Vector2
+
+
+func _drop_radius(d: Dictionary) -> float:
+	if str(d.get("kind", "")) != "shed":
+		return float(d["radius"])
+	var px: PackedFloat32Array = d["px"]
+	var py: PackedFloat32Array = d["py"]
+	var c := _com(px, py)
+	var max_r := 0.0
+	for i in px.size():
+		max_r = maxf(max_r, Vector2(px[i], py[i]).distance_to(c))
+	var scale := float(d.get("scale", 15.0))
+	var base := maxf(max_r * 1.05, scale * 0.22)
+	var t := clampf(float(d["age"]) / maxf(float(d["life"]), 0.001), 0.0, 1.0)
+	var shrink := clampf((t - 0.25) / 0.75, 0.0, 1.0)
+	return base * (1.0 - shrink * shrink)
+
+
+func _drop_skin(d: Dictionary) -> PackedFloat32Array:
+	if str(d.get("kind", "")) == "shed":
+		var c := _drop_center(d)
+		var dir: Vector2 = d.get("dir", Vector2.RIGHT)
+		var scale := float(d.get("scale", 15.0))
+		return _skin_from_particles(d["px"], d["py"], c, dir, scale)
+	return d["skin"] as PackedFloat32Array
+
+
+func _circle_skin() -> PackedFloat32Array:
+	var skin := PackedFloat32Array()
+	skin.resize(SKIN)
+	for i in SKIN:
+		skin[i] = 1.0
+	return skin
+
+
+func _skin_from_particles(px: PackedFloat32Array, py: PackedFloat32Array, center: Vector2, dir: Vector2, scale: float) -> PackedFloat32Array:
+	## Polar radii of the particle cloud in flight-aligned local space.
+	## One metaball slot draws the whole cluster — not one slot per particle.
+	var skin := _circle_skin()
+	var n := px.size()
+	if n < 1 or scale < 0.001:
+		return skin
+	if dir.length_squared() < 0.0001:
+		dir = Vector2.RIGHT
+	else:
+		dir = dir.normalized()
+	var perp := Vector2(-dir.y, dir.x)
+	var samples: Array = []
+	for i in n:
+		var w := Vector2(px[i], py[i]) - center
+		var along := w.dot(dir) / scale
+		var across := w.dot(perp) / scale
+		samples.append(Vector2(along, across))
+	# For each skin angle, take the farthest particle projection (with soft padding).
 	for s in SKIN:
 		var ang := -PI + float(s) * TAU / float(SKIN)
 		var ray := Vector2(cos(ang), sin(ang))
-		var best := 0.35
-		for i in ns:
-			var a: Vector2 = samples[i]
-			var b: Vector2 = samples[(i + 1) % ns]
-			var ab := b - a
-			var det := ab.x * (-ray.y) - (-ray.x) * ab.y
-			if absf(det) < 0.00001:
-				continue
-			var uu := ((-a.x) * (-ray.y) - (-ray.x) * (-a.y)) / det
-			var tt := (ab.x * (-a.y) - (-a.x) * ab.y) / det
-			if uu >= -0.001 and uu <= 1.001 and tt > 0.0:
-				best = maxf(best, tt)
-		skin[s] = clampf(best, 0.40, 3.0)
-	# Soft ball: do not re-pinch a pointed tip after smoothing.
-	return _smooth_skin(_blunt_nose_skin(skin))
-
-
-
-func _sharpen_tail_skin(skin: PackedFloat32Array) -> PackedFloat32Array:
-	## Unused for soft-ball silhouette (kept so older call sites / tools do
-	## not break). Soft ball must not force a pointed tip after smoothing.
-	return skin.duplicate()
-
-
-func _blunt_nose_skin(skin: PackedFloat32Array) -> PackedFloat32Array:
-	## Only trim a needle tip. A round nose has tip ≈ shoulder polar radius;
-	## clamping too early flattens the front into a chord.
-	var n := skin.size()
-	var nose := n / 2
-	var out := skin.duplicate()
-	var tip := out[nose]
-	var sh := 0.5 * (out[(nose - 2 + n) % n] + out[(nose + 2) % n])
-	if tip > sh * 1.28:
-		out[nose] = lerpf(tip, sh * 1.18, 0.4)
-	return out
+		var best := 0.55
+		for p in samples:
+			var radial := (p as Vector2).dot(ray)
+			if radial > 0.0:
+				best = maxf(best, radial + 0.28)
+		skin[s] = clampf(best, 0.45, 2.8)
+	return _smooth_skin(skin)
 
 
 func _smooth_skin(skin: PackedFloat32Array) -> PackedFloat32Array:
-	## Light circular gaussian: kill bead scallops without erasing spring motion.
 	var n := skin.size()
 	var out := PackedFloat32Array()
 	out.resize(n)
@@ -528,147 +720,13 @@ func _smooth_skin(skin: PackedFloat32Array) -> PackedFloat32Array:
 	return out
 
 
-func _visual_state(b: Bullet, target_dir: Vector2, speed: float, delta: float) -> Dictionary:
-	var id := b.get_instance_id()
-	if not _vis.has(id):
-		var px := PackedFloat32Array()
-		var py := PackedFloat32Array()
-		var vx := PackedFloat32Array()
-		var vy := PackedFloat32Array()
-		px.resize(RING)
-		py.resize(RING)
-		vx.resize(RING)
-		vy.resize(RING)
-		for i in RING:
-			var ang := _rest_angle(i)
-			px[i] = cos(ang)
-			py[i] = sin(ang)
-		var skin := PackedFloat32Array()
-		skin.resize(SKIN)
-		for i in SKIN:
-			skin[i] = 1.0
-		var created := {
-			"dir": target_dir,
-			"px": px,
-			"py": py,
-			"vx": vx,
-			"vy": vy,
-			"skin": skin,
-			"kick_wait": 0.08,
-			"drip_wait": 0.04,
-			"sway_t": 0.0,
-			"rng": _rng_for(id),
-		}
-		if not b.is_landing():
-			_settle_springs(created, clampf(speed / REF_SPEED, 0.0, 1.8))
-		_vis[id] = created
-	var st: Dictionary = _vis[id]
-	var follow := 1.0 - exp(-10.0 * maxf(delta, 0.0))
-	var lagged_dir: Vector2 = st["dir"]
-	lagged_dir = lagged_dir.lerp(target_dir, follow)
-	if lagged_dir.length_squared() < 0.0001:
-		lagged_dir = target_dir
-	else:
-		lagged_dir = lagged_dir.normalized()
-	st["dir"] = lagged_dir
-	# Landing splat: let springs relax toward the circle (no flight drive).
-	var drive_speed := 0.0 if b.is_landing() else speed
-	_step_springs(st, drive_speed, delta)
-	_vis[id] = st
-	return st
-
-
-## Visible outline of one metaball = VISIBLE_K * radius * skin (kernel
-## (1-q2)^3 at threshold 0.42, influence_mul 2.35).
-const VISIBLE_K := 1.1776
-const MAX_DROPS_PER_BULLET := 2
-
-
-func _tail_tip_world(b: Bullet, dir: Vector2, skin: PackedFloat32Array) -> Vector2:
-	## Rear surface of the soft ball along -flight direction (skin sample 0).
-	var tail_skin := float(skin[0]) if skin.size() > 0 else 1.0
-	return b.global_position - dir * (VISIBLE_K * b.liquid_visual_radius() * tail_skin)
-
-
-func _maybe_squeeze(b: Bullet, dir: Vector2, speed: float, st: Dictionary, delta: float) -> void:
-	## Squeeze a small liquid blob out of the rear of the soft ball into the
-	## same metaball field (rear = opposite flight direction; not a pointed
-	## tip). Born centered on the rear surface at a tiny radius, merged as a
-	## small bulge, then swells, slips backward with a thin neck, and shrinks.
-	var speed_frac := clampf(speed / REF_SPEED, 0.0, 1.8)
-	if speed_frac < 0.18:
-		return
-	var wait := float(st.get("drip_wait", 0.10)) - delta
-	if wait > 0.0:
-		st["drip_wait"] = wait
-		return
-	var bid := b.get_instance_id()
-	var mine := 0
-	for d in _drops:
-		if int(d.get("owner", 0)) == bid:
-			mine += 1
-	if mine >= MAX_DROPS_PER_BULLET:
-		st["drip_wait"] = 0.04
-		return
-	var rng: RandomNumberGenerator = st["rng"]
-	# Irregular spacing / size / sideways offset — more organic than a metronome.
-	var gap := rng.randf_range(0.14, 0.42) / (0.7 + 0.3 * speed_frac)
-	st["drip_wait"] = gap
-
-	var skin: PackedFloat32Array = st["skin"]
-	var tip := _tail_tip_world(b, dir, skin)
-	var perp := Vector2(-dir.y, dir.x)
-	var side_amt := rng.randf_range(-0.22, 0.22) * b.radius
-	var drop_r := b.radius * rng.randf_range(0.24, 0.48)
-	# Grow-out: born as a tiny bulge, swells to drop_r over grow_t.
-	var grow_t := rng.randf_range(0.30, 0.40)
-	var r_start := maxf(b.radius * 0.03, 0.40)
-	# Life counts from birth; keep the post-pinch shrink window similar to before.
-	var life := grow_t + SQUEEZE_HOLD + rng.randf_range(0.45, 0.85)
-	var dskin := PackedFloat32Array()
-	dskin.resize(SKIN)
-	var wobble := rng.randf_range(0.95, 1.05)
-	for i in SKIN:
-		dskin[i] = wobble * rng.randf_range(0.97, 1.03)
-
-	_drops.append({
-		"owner": bid,
-		"lag": 0.0,
-		"slip": rng.randf_range(0.85, 1.15),
-		"side": side_amt,
-		"pos": tip + perp * side_amt,
-		"vel": b.velocity,
-		"radius": r_start,
-		"r0": drop_r,
-		"r_start": r_start,
-		"grow_t": grow_t,
-		"life": life,
-		"age": 0.0,
-		"color": b.color,
-		"dir": dir,
-		"skin": dskin,
-		"opacity": 1.0,
-	})
-
-
 ## Burst beads when a bullet stops being drawn.
-## Shader discards a lone blob whose center density (opacity) is under threshold 0.42.
 const BODY_VISIBLE_OPACITY := 0.42
 const BURST_MIN := 5
 const BURST_MAX := 8
 
 
-func burst_drop_count() -> int:
-	var n := 0
-	for d in _drops:
-		if str(d.get("kind", "")) == "burst":
-			n += 1
-	return n
-
-
 func _detect_bursts(bullets: Array[Bullet], live_ids: Dictionary) -> void:
-	## A tracked bullet that is no longer drawn has ended: hit and removed,
-	## landing splat finished, drill finished, or freed. Burst there.
 	var ended: Array = []
 	for id in _tracked.keys():
 		if not live_ids.has(id):
@@ -682,9 +740,7 @@ func _detect_bursts(bullets: Array[Bullet], live_ids: Dictionary) -> void:
 		if obj != null and is_instance_valid(obj) and obj is Bullet:
 			var ob := obj as Bullet
 			if not ob._spent and not ob.is_queued_for_deletion():
-				# Alive but left the field's parent (reparented). Not an end.
 				continue
-			# Still valid this frame: use its exact end position.
 			info["pos"] = ob.global_position
 		_spawn_burst(info, int(id))
 	for b in bullets:
@@ -692,8 +748,6 @@ func _detect_bursts(bullets: Array[Bullet], live_ids: Dictionary) -> void:
 		var dir := b.velocity
 		if dir.length_squared() < 0.0001:
 			dir = Vector2.from_angle(b.rotation)
-		# Landing splat fades the puddle under the shader threshold before the
-		# bullet node is freed. Burst at that visual end, once.
 		if b.is_landing() and b.liquid_opacity() < BODY_VISIBLE_OPACITY \
 				and not bool(_tracked.get(bid, {}).get("burst", false)):
 			_spawn_burst({"pos": b.global_position, "radius": b.radius, "color": b.color}, bid)
@@ -709,8 +763,6 @@ func _detect_bursts(bullets: Array[Bullet], live_ids: Dictionary) -> void:
 
 
 func _spawn_burst(info: Dictionary, seed_id: int) -> void:
-	## Several small beads of the same liquid, spread all around the end
-	## point with a little randomness in angle, speed and size.
 	var rng := _rng_for(seed_id + 7919)
 	var n := rng.randi_range(BURST_MIN, BURST_MAX)
 	var center: Vector2 = info["pos"]
@@ -747,105 +799,15 @@ func _spawn_burst(info: Dictionary, seed_id: int) -> void:
 
 
 func _step_burst_drop(d: Dictionary, dt: float, age: float, life: float, keep: Array) -> void:
-	## Burst bead: flies outward, drag slows it, then it shrinks and fades.
 	d["vel"] = (d["vel"] as Vector2) * exp(-4.5 * dt)
 	d["pos"] = (d["pos"] as Vector2) + (d["vel"] as Vector2) * dt
 	var t := clampf(age / life, 0.0, 1.0)
-	# Hold size briefly so the scatter reads, then shrink away slowly.
 	var shrink := clampf((t - 0.20) / 0.80, 0.0, 1.0)
 	shrink = shrink * shrink * (3.0 - 2.0 * shrink)
 	d["radius"] = float(d["r0"]) * (1.0 - shrink)
 	d["opacity"] = clampf(1.0 - shrink * 1.10, 0.0, 1.0)
 	if float(d["radius"]) > 0.35 and float(d["opacity"]) > 0.04 and t < 1.0:
 		keep.append(d)
-
-
-const SQUEEZE_HOLD := 0.06
-const SQUEEZE_PULL := 0.26
-
-
-func _smooth01(x: float) -> float:
-	var u := clampf(x, 0.0, 1.0)
-	return u * u * (3.0 - 2.0 * u)
-
-
-func _squeeze_grow(d: Dictionary, age: float) -> float:
-	## Radius while swelling out of the tail: tiny -> full over grow_t.
-	var grow_t := float(d.get("grow_t", 0.0))
-	if grow_t <= 0.0 or age >= grow_t:
-		return float(d["r0"])
-	var r_start := float(d.get("r_start", d["r0"]))
-	return lerpf(r_start, float(d["r0"]), _smooth01(age / grow_t))
-
-
-func _drop_slip_speed(age: float, grow_t: float = 0.0) -> float:
-	## Backward slip relative to the tail tip (px/s). While the blob swells out
-	## of the tip it only creeps backward a little (stays merged), holds briefly
-	## at full size, then accelerates so the neck stretches and snaps.
-	if grow_t <= 0.0:
-		var u0 := clampf((age - 0.06) / 0.30, 0.0, 1.0)
-		u0 = u0 * u0 * (3.0 - 2.0 * u0)
-		return 6.0 + 300.0 * u0
-	if age < grow_t:
-		return 1.5 / grow_t
-	var u := _smooth01((age - grow_t - SQUEEZE_HOLD) / SQUEEZE_PULL)
-	return 15.0 * u + 330.0 * u
-
-
-func _step_drops(delta: float) -> void:
-	if _drops.is_empty():
-		return
-	var dt := clampf(delta, 0.0, 0.05)
-	var keep: Array = []
-	for d in _drops:
-		d["age"] = float(d["age"]) + dt
-		var age := float(d["age"])
-		var life: float = maxf(float(d["life"]), 0.001)
-		if str(d.get("kind", "")) == "burst":
-			_step_burst_drop(d, dt, age, life, keep)
-			continue
-		var owner: Object = instance_from_id(int(d.get("owner", 0)))
-		var attached := owner != null and is_instance_valid(owner) and owner is Bullet \
-			and (owner as Bullet).is_in_flight() and not (owner as Bullet).is_landing()
-		if attached:
-			var ob := owner as Bullet
-			var odir: Vector2 = d["dir"]
-			if ob.velocity.length_squared() > 0.0001:
-				odir = ob.velocity.normalized()
-			d["dir"] = odir
-			var tip := ob.global_position - odir * (VISIBLE_K * ob.liquid_visual_radius())
-			var oid := ob.get_instance_id()
-			if _vis.has(oid):
-				tip = _tail_tip_world(ob, odir, _vis[oid]["skin"])
-			# Slip backward relative to the tip: slow at first (still merged),
-			# then faster, so a neck stretches and snaps.
-			var slip_speed := _drop_slip_speed(age, float(d.get("grow_t", 0.0))) * float(d["slip"])
-			d["lag"] = float(d["lag"]) + slip_speed * dt
-			var perp := Vector2(-odir.y, odir.x)
-			d["pos"] = tip - odir * float(d["lag"]) + perp * float(d["side"])
-			d["vel"] = ob.velocity
-		else:
-			if int(d.get("owner", 0)) != 0:
-				# Released from its bullet (landed / gone): the blob is left
-				# behind in place instead of flying on with the old velocity.
-				d["vel"] = Vector2.ZERO
-			d["owner"] = 0
-			d["vel"] = (d["vel"] as Vector2) * exp(-2.5 * dt)
-			d["pos"] = (d["pos"] as Vector2) + (d["vel"] as Vector2) * dt
-		# Shrink only after it has been pulled free (late part of life).
-		# For grown-out tail drops the clock for shrinking starts after the
-		# swell + hold, so growth itself is never cut short.
-		var grow_t := float(d.get("grow_t", 0.0))
-		var t_off := (grow_t + SQUEEZE_HOLD) if grow_t > 0.0 else 0.0
-		var t := clampf((age - t_off) / maxf(life - t_off, 0.001), 0.0, 1.0)
-		var shrink := clampf((t - 0.40) / 0.60, 0.0, 1.0)
-		shrink = shrink * shrink
-		var grown := _squeeze_grow(d, age) if grow_t > 0.0 else float(d["r0"])
-		d["radius"] = grown * (1.0 - shrink)
-		d["opacity"] = clampf(1.0 - shrink * 1.05, 0.0, 1.0)
-		if float(d["radius"]) > 0.35 and float(d["opacity"]) > 0.04 and t < 1.0:
-			keep.append(d)
-	_drops = keep
 
 
 func _rng_for(id: int) -> RandomNumberGenerator:

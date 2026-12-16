@@ -10,7 +10,7 @@ const SPEED := 1120.0
 const LIFE := 3.2
 const FIRST_FIRE := 0.08
 const GAP := 0.35
-const END_AT := 14.0
+const END_AT := 16.0
 const CAM_BIAS := Vector2(0, -24)
 
 var balance: CombatBalance
@@ -60,7 +60,7 @@ func _ready() -> void:
 	overlay.layer = 20
 	add_child(overlay)
 	label_title = _mk_label(Vector2(36, 36), 44, Color(1, 1, 1, 0.96))
-	label_title.text = "软球液体 · 圆起步\n速度牵引变形"
+	label_title.text = "粒子流体液体\n惯性变形 · 物理断开"
 	label_info = _mk_label(Vector2(36, 150), 32, Color(1.0, 0.88, 0.55, 0.96))
 
 
@@ -82,14 +82,26 @@ func _alive(b) -> bool:
 
 func _physics_process(delta: float) -> void:
 	_t += delta
-	# Phase A: pinned soft ball at high drive (shows drag elongation clearly).
-	if _t < 3.2:
+	# Phase A: pinned body with changing speed so particle inertia deforms/splits.
+	if _t < 5.5:
 		if _pinned == null:
 			_pinned = _spawn_pinned(Vector2(0, 0), SPEED)
-			label_info.text = "钉住观察 · 高速牵引\n圆球被速度拉软"
+			label_info.text = "钉住观察 · 粒子团\n加减速拉长后断开"
+		# Speed pulses → rear particles lag / overrun (physical deformation).
+		var pulse := 0.55 + 0.45 * sin(_t * 3.4)
+		var boost := 1.0
+		if fmod(_t, 1.15) < 0.18:
+			boost = 1.85
+		elif fmod(_t, 1.15) < 0.36:
+			boost = 0.40
+		var spd := SPEED * pulse * boost
+		if _alive(_pinned):
+			_pinned.set_meta("liquid_speed_override", spd)
+			_pinned.velocity = Vector2.DOWN * spd
+		label_info.text = "钉住观察 · 速度 %.0f\n粒子惯性拉长 / 断开" % spd
 		_cam_pos = Vector2(0, 0) + CAM_BIAS
 		cam.position = _cam_pos
-		if _t >= 3.15 and _alive(_pinned):
+		if _t >= 5.45 and _alive(_pinned):
 			_pinned.queue_free()
 			_pinned = null
 		if _t >= END_AT:
@@ -113,7 +125,7 @@ func _physics_process(delta: float) -> void:
 			phase = "落地淡出 · 弹体回圆"
 		else:
 			var sp := bullet.velocity.length()
-			phase = "飞行中 · 速度 %.0f\n软球被牵引变形" % sp
+			phase = "飞行中 · 速度 %.0f\n粒子流体" % sp
 	label_info.text = "第 %d 发长飞行\n%s" % [max(_shot, 1), phase]
 
 	if not alive and _shot > 0 and _t > _shot_t0 + 0.4:
