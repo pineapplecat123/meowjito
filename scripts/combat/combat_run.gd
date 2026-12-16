@@ -241,11 +241,22 @@ func _begin_pickup_showcase(p: GroundPickup) -> void:
 	add_child(_showcase)
 	var item_name := design.ingredient_name(_pending_pickup_id) if design else _pending_pickup_id
 	_showcase.setup(_pending_pickup_id, item_name, ingredient_effect_text(_pending_pickup_id))
-	_showcase.closed.connect(close_pickup_showcase)
+	_showcase.kept.connect(close_pickup_showcase)
+	_showcase.discarded.connect(discard_pickup_showcase)
 	_sync_pause()
 
 
+## "Keep": the close-up is over and the prop goes to the backpack draw pile.
 func close_pickup_showcase() -> void:
+	_finish_pickup_showcase(true)
+
+
+## "Discard": the prop vanishes. It does not enter the backpack and is not put back.
+func discard_pickup_showcase() -> void:
+	_finish_pickup_showcase(false)
+
+
+func _finish_pickup_showcase(keep: bool) -> void:
 	if _showcase == null:
 		return
 	var sc := _showcase
@@ -253,13 +264,14 @@ func close_pickup_showcase() -> void:
 	sc.queue_free()
 	var id := _pending_pickup_id
 	_pending_pickup_id = ""
-	if id != "" and deck != null:
+	if keep and id != "" and deck != null:
 		if deck.add_to_backpack(id, 1) > 0:
 			if _player:
 				_player.ingredient_gained.emit(id)
 		else:
 			# Filled up meanwhile: put it back on the ground.
 			spawn_ground_pickup(id, _pending_pickup_pos)
+	# Stays paused if the backpack panel is still open.
 	_sync_pause()
 	_refresh_hud()
 

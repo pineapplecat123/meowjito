@@ -2,16 +2,21 @@ extends CanvasLayer
 class_name PickupShowcase
 
 ## Close-up of a picked-up prop: black mask, big icon, name, effect text.
-## Runs while the tree is paused. A tap / click / key press closes it.
+## Runs while the tree is paused. It only closes through one of the two
+## buttons: "keep" (prop goes to the backpack) or "discard" (prop vanishes).
+## Taps elsewhere and key presses do nothing.
 
-signal closed
+signal kept
+signal discarded
 
 var item_id: String = ""
 var _root: Control
 var _icon: Control
 var _name_label: Label
 var _effect_label: Label
-var _close_emitted: bool = false
+var _decided: bool = false
+var _keep_button: Button
+var _discard_button: Button
 
 
 func _ready() -> void:
@@ -71,15 +76,56 @@ func setup(id: String, item_name: String, effect: String) -> void:
 	UiFont.apply_to_control(_effect_label, 36)
 	box.add_child(_effect_label)
 
-	var hint := Label.new()
-	hint.name = "Hint"
-	hint.text = "点击任意处继续"
-	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hint.modulate = Color(1, 1, 1, 0.6)
-	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	UiFont.apply_to_control(hint, 26)
-	box.add_child(hint)
+	var row := HBoxContainer.new()
+	row.name = "ChoiceRow"
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 48)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(row)
 
+	_keep_button = _make_button("KeepButton", "保留",
+		Color(0.55, 0.40, 0.12, 0.96), Color(0.70, 0.52, 0.16, 0.98), Color(1.0, 0.86, 0.45, 1.0))
+	_keep_button.pressed.connect(_choose.bind(true))
+	row.add_child(_keep_button)
+
+	_discard_button = _make_button("DiscardButton", "丢弃",
+		Color(0.16, 0.15, 0.2, 0.92), Color(0.26, 0.24, 0.32, 0.96), Color(1, 1, 1, 0.7))
+	_discard_button.pressed.connect(_choose.bind(false))
+	row.add_child(_discard_button)
+
+
+func _make_button(node_name: String, text: String, bg: Color, bg_hover: Color, border: Color) -> Button:
+	var b := Button.new()
+	b.name = node_name
+	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(240, 104)
+	b.mouse_filter = Control.MOUSE_FILTER_STOP
+	b.process_mode = Node.PROCESS_MODE_ALWAYS
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = border
+	sb.set_border_width_all(4)
+	sb.set_corner_radius_all(22)
+	var sb_hover := sb.duplicate() as StyleBoxFlat
+	sb_hover.bg_color = bg_hover
+	b.add_theme_stylebox_override("normal", sb)
+	b.add_theme_stylebox_override("hover", sb_hover)
+	b.add_theme_stylebox_override("pressed", sb_hover)
+	b.add_theme_stylebox_override("focus", sb)
+	b.add_theme_color_override("font_color", Color(1, 1, 1, 1))
+	b.add_theme_color_override("font_hover_color", Color(1, 1, 1, 1))
+	b.add_theme_color_override("font_pressed_color", Color(1, 1, 1, 1))
+	UiFont.apply_to_control(b, 44)
+	return b
+
+
+func keep_button() -> Button:
+	return _keep_button
+
+
+func discard_button() -> Button:
+	return _discard_button
 
 
 func shown_name() -> String:
@@ -92,24 +138,15 @@ func shown_effect() -> String:
 
 
 
-## Catches presses anywhere, even when another HUD control (joystick, bag button)
-## swallows the GUI event first.
-func _input(event: InputEvent) -> void:
-	if event is InputEventMouseButton and (event as InputEventMouseButton).pressed:
-		_request_close()
-	elif event is InputEventScreenTouch and (event as InputEventScreenTouch).pressed:
-		_request_close()
-	elif event is InputEventKey and event.pressed and not event.echo:
-		_request_close()
-
-
-## One close per showcase: a touch plus its emulated mouse click must not close twice.
-func _request_close() -> void:
-	if _close_emitted or not is_inside_tree() or is_queued_for_deletion():
+## One decision per showcase: a second press must not fire twice.
+func _choose(keep: bool) -> void:
+	if _decided or not is_inside_tree() or is_queued_for_deletion():
 		return
-	_close_emitted = true
-	get_viewport().set_input_as_handled()
-	closed.emit()
+	_decided = true
+	if keep:
+		kept.emit()
+	else:
+		discarded.emit()
 
 
 class _IconView extends Control:
