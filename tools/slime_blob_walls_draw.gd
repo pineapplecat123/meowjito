@@ -1,16 +1,16 @@
 extends Node2D
-## Draws SlimeBlobSim wall segments.
+## Draws wall segments from a SlimeBlobSim or SlimeBlobField.
 
 @export var sim_path: NodePath
 @export var line_color := Color(0.78, 0.82, 0.90, 0.95)
 @export var line_width := 6.0
 
-var _sim: SlimeBlobSim
+var _host: Node
 
 
 func _ready() -> void:
 	if sim_path != NodePath(""):
-		_sim = get_node_or_null(sim_path) as SlimeBlobSim
+		_host = get_node_or_null(sim_path)
 
 
 func _process(_delta: float) -> void:
@@ -18,8 +18,9 @@ func _process(_delta: float) -> void:
 
 
 func _draw() -> void:
-	if _sim == null:
-		_sim = get_node_or_null(sim_path) as SlimeBlobSim
-	if _sim == null:
+	if _host == null:
+		_host = get_node_or_null(sim_path)
+	if _host == null:
 		return
-	_sim.draw_walls_on(self, line_color, line_width)
+	if _host.has_method("draw_walls_on"):
+		_host.call("draw_walls_on", self, line_color, line_width)

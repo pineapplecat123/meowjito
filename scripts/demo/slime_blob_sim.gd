@@ -3,23 +3,31 @@ class_name SlimeBlobSim
 ## Soft-body slime blob (PBD / Verlet): one closed ring of points with
 ## distance constraints + area pressure. Topology cannot split into drops.
 ## Drawn as a filled triangle-fan contour (not particle dots).
+## Multiple instances can be fused via rebuild_from_ring / SlimeBlobField.
 
 @export var gravity_enabled := true
 @export var gravity := Vector2(0, 1600)
 @export var point_count := 28
 @export var rest_radius := 90.0
-@export var edge_compliance := 0.35
-@export var bend_compliance := 0.55
-@export var pressure_k := 0.45
-@export var global_damp := 0.992
-@export var substeps := 8
-@export var constraint_iters := 4
+## Higher = softer edge (0..1). Very soft slime uses ~0.8+.
+@export var edge_compliance := 0.90
+## Higher = softer bend / less kink resistance.
+@export var bend_compliance := 0.97
+## Lower = less circular pressure (more squash / jiggle).
+@export var pressure_k := 0.018
+## How fast rest edge/bend lengths follow the live shape (0=elastic circle, ~0.05=soft memory).
+@export var rest_plasticity := 0.045
+@export var global_damp := 0.968
+@export var substeps := 10
+@export var constraint_iters := 2
 @export var collide_radius := 6.0
-@export var wall_bounce := 0.15
-@export var wall_friction := 0.55
+@export var wall_bounce := 0.12
+@export var wall_friction := 0.50
 @export var liquid_color := Color(0.38, 0.76, 1.0, 0.92)
 @export var rim_color := Color(0.82, 0.95, 1.0, 0.70)
 @export var highlight_color := Color(1.0, 1.0, 1.0, 0.30)
+## When false, a manager (SlimeBlobField) steps this blob.
+@export var auto_step := true
 
 var px := PackedFloat32Array()
 var py := PackedFloat32Array()
@@ -28,6 +36,8 @@ var oy := PackedFloat32Array()
 var rest_edge := 0.0
 var rest_bend := 0.0
 var rest_area := 0.0
+## Conserved mass floor — rest_area will not shrink below this.
+var area_floor := 0.0
 var planes: Array[PackedFloat32Array] = []
 var walls: Array[PackedFloat32Array] = []
 
@@ -40,6 +50,7 @@ func clear() -> void:
 	rest_edge = 0.0
 	rest_bend = 0.0
 	rest_area = 0.0
+	area_floor = 0.0
 
 
 func point_n() -> int:
@@ -58,6 +69,11 @@ func add_wall(a: Vector2, b: Vector2) -> void:
 func clear_walls() -> void:
 	planes.clear()
 	walls.clear()
+
+
+func copy_walls_from(other: SlimeBlobSim) -> void:
+	planes = other.planes.duplicate()
+	walls = other.walls.duplicate()
 
 
 func spawn_circle(center: Vector2, radius: float, count := -1, initial_vel := Vector2.ZERO) -> void:
@@ -84,7 +100,77 @@ func spawn_circle(center: Vector2, radius: float, count := -1, initial_vel := Ve
 	rest_edge = 2.0 * radius * sin(PI / float(n))
 	rest_bend = 2.0 * radius * sin(2.0 * PI / float(n))
 	rest_area = maxf(absf(_polygon_area()), 1.0)
+	area_floor = rest_area * 0.88
 	queue_redraw()
+
+
+## Soft irregular oval — readable as jelly from frame 0 (not a stiff circle).
+func spawn_soft_oval(center: Vector2, radius: float, count := -1, initial_vel := Vector2.ZERO, squash := Vector2(1.15, 0.82), wobble := 0.12) -> void:
+	spawn_circle(center, radius, count, initial_vel)
+	var n := px.size()
+	if n < 8:
+		return
+	for i in n:
+		var ang := float(i) * TAU / float(n) - PI * 0.5
+		var noise := 1.0 + wobble * sin(ang * 3.0 + radius * 0.07) + wobble * 0.45 * cos(ang * 5.0)
+		var rr := radius * noise
+		var x := center.x + cos(ang) * rr * squash.x
+		var y := center.y + sin(ang) * rr * squash.y
+		var dt0 := 1.0 / 60.0
+		px[i] = x
+		py[i] = y
+		ox[i] = x - initial_vel.x * dt0
+		oy[i] = y - initial_vel.y * dt0
+	_recompute_rest_lengths()
+	rest_area = maxf(absf(_polygon_area()), 1.0)
+	area_floor = rest_area * 0.88
+	queue_redraw()
+
+
+## Rebuild ring from an ordered closed contour (e.g. fused hull).
+## `vels` are world-space velocities matching `pts` (may be empty → zero).
+func rebuild_from_ring(pts: PackedVector2Array, vels: PackedVector2Array, target_area: float) -> void:
+	var n := pts.size()
+	if n < 8:
+		return
+	clear()
+	point_count = n
+	px.resize(n)
+	py.resize(n)
+	ox.resize(n)
+	oy.resize(n)
+	var dt0 := 1.0 / 60.0
+	var has_vel := vels.size() == n
+	for i in n:
+		var p := pts[i]
+		px[i] = p.x
+		py[i] = p.y
+		var v := vels[i] if has_vel else Vector2.ZERO
+		ox[i] = p.x - v.x * dt0
+		oy[i] = p.y - v.y * dt0
+	_recompute_rest_lengths()
+	# Fused / rebuilt blobs keep the requested mass; do not inherit a smaller hull area.
+	rest_area = maxf(target_area, 1.0)
+	area_floor = rest_area * 0.90
+	rest_radius = sqrt(rest_area / PI)
+	queue_redraw()
+
+
+func _recompute_rest_lengths() -> void:
+	var n := px.size()
+	if n < 3:
+		rest_edge = 0.0
+		rest_bend = 0.0
+		return
+	var e_sum := 0.0
+	var b_sum := 0.0
+	for i in n:
+		var j := (i + 1) % n
+		var k := (i + 2) % n
+		e_sum += Vector2(px[j] - px[i], py[j] - py[i]).length()
+		b_sum += Vector2(px[k] - px[i], py[k] - py[i]).length()
+	rest_edge = e_sum / float(n)
+	rest_bend = b_sum / float(n)
 
 
 func apply_impulse(impulse: Vector2) -> void:
@@ -116,6 +202,13 @@ func com() -> Vector2:
 	return c / float(n)
 
 
+func approx_radius() -> float:
+	if rest_area > 1.0:
+		return sqrt(rest_area / PI)
+	var b := bounds()
+	return maxf(b.size.x, b.size.y) * 0.5
+
+
 func bounds() -> Rect2:
 	var n := px.size()
 	if n < 1:
@@ -134,11 +227,39 @@ func velocity_at(i: int) -> Vector2:
 	return Vector2(px[i] - ox[i], py[i] - oy[i]) * 60.0
 
 
+func mean_velocity() -> Vector2:
+	var n := px.size()
+	if n < 1:
+		return Vector2.ZERO
+	var v := Vector2.ZERO
+	for i in n:
+		v += velocity_at(i)
+	return v / float(n)
+
+
+func ring_points() -> PackedVector2Array:
+	var out := PackedVector2Array()
+	out.resize(px.size())
+	for i in px.size():
+		out[i] = Vector2(px[i], py[i])
+	return out
+
+
+func ring_velocities() -> PackedVector2Array:
+	var out := PackedVector2Array()
+	out.resize(px.size())
+	for i in px.size():
+		out[i] = velocity_at(i)
+	return out
+
+
 func is_single_blob(max_gap_mul := 4.0) -> bool:
 	var n := px.size()
 	if n < 3:
 		return false
 	var limit := rest_edge * max_gap_mul
+	if limit < 1.0:
+		limit = approx_radius() * 0.85
 	for i in n:
 		var j := (i + 1) % n
 		var dx := px[j] - px[i]
@@ -149,30 +270,138 @@ func is_single_blob(max_gap_mul := 4.0) -> bool:
 
 
 func _physics_process(delta: float) -> void:
+	if not auto_step:
+		return
 	if px.size() < 3:
 		return
 	var dt := clampf(delta, 0.0, 0.05)
-	var sub := dt / float(maxi(substeps, 1))
-	for _s in substeps:
-		_verlet_integrate(sub)
+	step_full(dt)
+
+
+## One full frame: substeps of integrate + constraints + wall collide.
+func step_full(dt: float) -> void:
+	if px.size() < 3:
+		return
+	var nsub := maxi(substeps, 1)
+	var sub := dt / float(nsub)
+	# (px-ox) stores a full-frame delta. Split into one substep so each of the
+	# nsub integrates doesn't replay the whole frame (that was ~nsub× too fast).
+	_scale_verlet_delta(1.0 / float(nsub))
+	for s_i in nsub:
+		_verlet_integrate(sub, s_i == 0)
 		for _k in constraint_iters:
 			_solve_distances()
 			_solve_area()
 			_collide()
-	# ground_relax: under gravity, let target area ease toward the squashed shape
-	# so the blob can settle into a puddle instead of fighting back to a circle.
-	if gravity_enabled:
-		var aabs := maxf(absf(_polygon_area()), 1.0)
-		if aabs < rest_area:
-			rest_area = lerpf(rest_area, aabs, 0.015)
+	# Restore a full-frame delta so velocity_at / next frame see the real speed.
+	_scale_verlet_delta(float(nsub))
+	# Soft memory: rest lengths follow the live outline so the blob can stay
+	# squashed / wavy instead of springing back into a stiff circle.
+	_relax_rest_geometry()
+	# Conserve mass. Never let rest_area collapse with a crushed silhouette —
+	# that was shrinking fused puddles into tiny blobs.
+	var aabs := maxf(absf(_polygon_area()), 1.0)
+	if area_floor <= 0.0:
+		area_floor = rest_area * 0.88
+	if aabs > rest_area * 1.15:
+		# Rare expansion (e.g. after a hard merge) — ease up slightly.
+		rest_area = lerpf(rest_area, aabs, 0.01)
+	# Pull rest_area back up if numerical crush dropped live area.
+	if aabs < area_floor:
+		rest_area = maxf(rest_area, area_floor)
+	else:
+		rest_area = maxf(rest_area, area_floor)
+	_compact_filament()
 	queue_redraw()
 
 
-func _verlet_integrate(dt: float) -> void:
+## Stop wall-smear / worm filaments: pull extreme outline back toward a soft disk.
+func _compact_filament() -> void:
+	var n := px.size()
+	if n < 8:
+		return
+	var bb := bounds()
+	var mn := mini(bb.size.x, bb.size.y)
+	var mx := maxf(bb.size.x, bb.size.y)
+	if mx < 1.0:
+		return
+	var aspect := mn / mx
+	# Only act when stretched thin or a side collapsed.
+	if aspect >= 0.30 and mn >= 30.0:
+		return
+	var c := com()
+	var target_r := sqrt(maxf(maxf(rest_area, area_floor), 1.0) / PI)
+	var pull := 0.42 if aspect < 0.22 else 0.28
+	for i in n:
+		var p := Vector2(px[i], py[i])
+		var d := p - c
+		var len := d.length()
+		if len < 0.001:
+			continue
+		var cap := target_r * 1.08
+		if len > cap:
+			var np := c + d * (lerpf(1.0, cap / len, pull))
+			# Keep a bit of Verlet velocity so it still jiggles.
+			var vx := px[i] - ox[i]
+			var vy := py[i] - oy[i]
+			px[i] = np.x
+			py[i] = np.y
+			ox[i] = np.x - vx * 0.55
+			oy[i] = np.y - vy * 0.55
+
+
+func _relax_rest_geometry() -> void:
+	var n := px.size()
+	if n < 3 or rest_plasticity <= 0.0:
+		return
+	var e_sum := 0.0
+	var b_sum := 0.0
+	for i in n:
+		var j := (i + 1) % n
+		var k := (i + 2) % n
+		e_sum += Vector2(px[j] - px[i], py[j] - py[i]).length()
+		b_sum += Vector2(px[k] - px[i], py[k] - py[i]).length()
+	var e_avg := e_sum / float(n)
+	var b_avg := b_sum / float(n)
+	# Soft squash allowed; stretch into a filament is not.
+	var e_min := rest_edge * 0.62
+	var e_max := rest_edge * 1.22
+	var b_min := rest_bend * 0.62
+	var b_max := rest_bend * 1.22
+	# Also anchor to the spawn scale so long-run drift cannot worm-out.
+	var anchor_e := 2.0 * rest_radius * sin(PI / float(n))
+	var anchor_b := 2.0 * rest_radius * sin(2.0 * PI / float(n))
+	if anchor_e > 0.1:
+		e_min = maxf(e_min, anchor_e * 0.58)
+		e_max = minf(e_max, anchor_e * 1.18)
+		b_min = maxf(b_min, anchor_b * 0.58)
+		b_max = minf(b_max, anchor_b * 1.18)
+	e_avg = clampf(e_avg, e_min, e_max)
+	b_avg = clampf(b_avg, b_min, b_max)
+	if rest_edge <= 0.0:
+		rest_edge = e_avg
+		rest_bend = b_avg
+	else:
+		rest_edge = lerpf(rest_edge, e_avg, rest_plasticity)
+		rest_bend = lerpf(rest_bend, b_avg, rest_plasticity)
+
+
+func _scale_verlet_delta(mul: float) -> void:
+	if is_equal_approx(mul, 1.0):
+		return
+	for i in px.size():
+		var dx := px[i] - ox[i]
+		var dy := py[i] - oy[i]
+		ox[i] = px[i] - dx * mul
+		oy[i] = py[i] - dy * mul
+
+
+func _verlet_integrate(dt: float, apply_damp := true) -> void:
 	var n := px.size()
 	var g := gravity if gravity_enabled else Vector2.ZERO
 	var acc := g * (dt * dt)
 	var c := com()
+	var damp := global_damp if apply_damp else 1.0
 	for i in n:
 		var x := px[i]
 		var y := py[i]
@@ -186,10 +415,11 @@ func _verlet_integrate(dt: float) -> void:
 			px[i] = x
 			py[i] = y
 			continue
-		var vx := (x - ox[i]) * global_damp
-		var vy := (y - oy[i]) * global_damp
-		vx = clampf(vx, -20.0, 20.0)
-		vy = clampf(vy, -20.0, 20.0)
+		var vx := (x - ox[i]) * damp
+		var vy := (y - oy[i]) * damp
+		# Per-substep displacement clamp.
+		vx = clampf(vx, -8.0, 8.0)
+		vy = clampf(vy, -8.0, 8.0)
 		ox[i] = x
 		oy[i] = y
 		px[i] = x + vx + acc.x
@@ -201,7 +431,7 @@ func _solve_distances() -> void:
 	# Edge constraints.
 	for i in n:
 		_constrain_pair(i, (i + 1) % n, rest_edge, edge_compliance)
-	# Bend (skip-one) constraints — resist sharp kinks / spikes.
+	# Bend (skip-one) constraints — resist sharp kinks / spikes (softly).
 	for i in n:
 		_constrain_pair(i, (i + 2) % n, rest_bend, bend_compliance)
 
@@ -257,7 +487,7 @@ func _solve_area() -> void:
 		var nrm := Vector2(-ey / elen, ex / elen)
 		if nrm.dot(mid - center) < 0.0:
 			nrm = -nrm
-		var mag := clampf(strength * elen * 0.25, -8.0, 8.0)
+		var mag := clampf(strength * elen * 0.25, -6.0, 6.0)
 		var push := nrm * mag
 		px[i] += push.x
 		py[i] += push.y
@@ -272,6 +502,10 @@ func _polygon_area() -> float:
 		var j := (i + 1) % n
 		a += px[i] * py[j] - px[j] * py[i]
 	return a * 0.5
+
+
+func current_area() -> float:
+	return absf(_polygon_area())
 
 
 func _collide() -> void:
@@ -363,7 +597,19 @@ func _draw_fan(center: Vector2, ring: PackedVector2Array, color: Color) -> void:
 		return
 	for i in n:
 		var j := (i + 1) % n
-		var tri := PackedVector2Array([center, ring[i], ring[j]])
+		var a := ring[i]
+		var b := ring[j]
+		# Skip degenerate / tiny / collinear fans that break triangulation.
+		if a.distance_squared_to(b) < 0.25:
+			continue
+		if a.distance_squared_to(center) < 0.25:
+			continue
+		if b.distance_squared_to(center) < 0.25:
+			continue
+		var area2 := absf((a.x - center.x) * (b.y - center.y) - (a.y - center.y) * (b.x - center.x))
+		if area2 < 0.5:
+			continue
+		var tri := PackedVector2Array([center, a, b])
 		draw_colored_polygon(tri, color)
 
 
