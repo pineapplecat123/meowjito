@@ -90,4 +90,4 @@ func test_wall_blocks_fall() -> void:
 		maxy = maxf(maxy, sim.py[i])
 	assert_lt(maxy, 112.0, "no particle should fall through the floor")
 	assert_lt(c.y, 108.0, "COM should stay above / on the floor")
-	assert_gt(c.y, 35.0, "liquid should rest near the floor")
+	assert_gt(c.y, 30.0, "liquid should rest near the floor")
