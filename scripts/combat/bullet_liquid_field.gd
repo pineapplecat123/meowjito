@@ -3,7 +3,9 @@ class_name BulletLiquidField
 
 ## In-flight bullets drawn as a metaball density field.
 ## Physics: closed ring of 12 spring nodes. Forward nodes lead; neighbor
-## springs carry the pull; the rear lags; underdamped stretch/retract.
+## springs carry the pull; the rear lags; underdamped stretch/retract with
+## irregular asymmetric kicks and a slow left/right sway so the silhouette
+## is not a stamped mirror teardrop every frame.
 ## Flight rest shape pinches the rear toward the axis so the ring settles
 ## into a teardrop (round nose, pointed tail) instead of a long capsule.
 ## Tail also sheds small code-driven liquid blobs into the same density
@@ -11,6 +13,7 @@ class_name BulletLiquidField
 ## When a bullet stops being drawn (hit and removed, landing splat over,
 ## drill over), the body bursts into several small burst beads in the same
 ## density field; they scatter outward, slow down, shrink and fade.
+## Outline refraction (screen bend + bright rim) lives in the metaball shader.
 
 const MAX_BULLETS := 32
 const REF_SPEED := 560.0
@@ -38,6 +41,11 @@ var burst_events: int = 0
 
 func _ready() -> void:
 	z_index = 8
+	# Compatibility: copy the backbuffer before the liquid ColorRect samples it
+	# for outline refraction (hint_screen_texture).
+	var bbc := BackBufferCopy.new()
+	bbc.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT
+	add_child(bbc)
 	_mat = ShaderMaterial.new()
 	var sh: Shader = load("res://shaders/bullet_liquid_metaball.gdshader") as Shader
 	_mat.shader = sh
@@ -48,6 +56,10 @@ func _ready() -> void:
 	add_child(_rect)
 	_mat.set_shader_parameter("influence_mul", 2.35)
 	_mat.set_shader_parameter("threshold", 0.42)
+	_mat.set_shader_parameter("refract_px", 14.0)
+	_mat.set_shader_parameter("rim_soft", 0.72)
+	_mat.set_shader_parameter("rim_mix", 0.95)
+	_mat.set_shader_parameter("rim_boost", 0.40)
 
 
 func _process(delta: float) -> void:
@@ -292,12 +304,9 @@ func _step_springs(st: Dictionary, speed: float, delta: float) -> void:
 	## - neighbor springs use the rest chord between the two rest points,
 	## - bending keeps each node's rest curvature (offset from neighbor midpoint),
 	## - shape memory pulls nodes to their rest points.
-	## Previously the neighbor chords were shortened ad hoc (by rw, not by the
-	## rest shape) and an extra axis-pinch force pushed the rear nodes; the two
-	## fought the shape memory, and with very low damping the ring kept
-	## oscillating between an over-pinched needle tail and a re-opened round
-	## rear. Now the forces agree on one teardrop and damping is near critical,
-	## so only a small elastic wobble remains.
+	## Forces agree on one teardrop (no fighting pinch). Damping is underdamped
+	## enough for visible elastic wobble, plus irregular asymmetric kicks and a
+	## slow left/right sway, without swinging back into a round blob.
 	var dt_frame := clampf(delta, 0.0, 0.05)
 	var steps := 4
 	var dt := dt_frame / float(steps)
@@ -313,11 +322,16 @@ func _step_springs(st: Dictionary, speed: float, delta: float) -> void:
 	const K_EDGE := 52.0
 	const K_BEND := 30.0
 	const K_SHAPE := 26.0
-	const DAMP := 9.0
+	# Underdamped vs the near-critical 9.0: skin flexes and recovers visibly,
+	# while shape memory still holds the teardrop (see droplet stability test).
+	const DAMP := 5.6
 	# Gentle lead/lag: front nodes pull a little forward, rear nodes trail a
 	# little. Kept small so it does not stretch the drop into a capsule.
 	const DRIVE := 3.0
 	const DRIVE_TAIL := 2.0
+	# Slow side-to-side sway of the mid-body (left/right out of phase).
+	const SWAY_AMP := 5.5
+	const SWAY_HZ := 1.55
 
 	for _s in steps:
 		var fx := PackedFloat32Array()
@@ -360,6 +374,17 @@ func _step_springs(st: Dictionary, speed: float, delta: float) -> void:
 			f.x += DRIVE * speed_frac * fw
 			f.x -= DRIVE_TAIL * speed_frac * rw
 
+			# Asymmetric sway: left and right equator out of phase, rear tip
+			# almost untouched so the pointed tail stays closed.
+			var sway_t := float(st.get("sway_t", 0.0))
+			var side := sin(ang) # +1 left / -1 right in local frame
+			var mid_w := maxf(1.0 - rw * 1.4, 0.0) * (0.35 + 0.65 * absf(side))
+			var sway := sin(sway_t * TAU * SWAY_HZ + 0.55 * signf(side)) * SWAY_AMP
+			# Lateral in local coords (y); a touch of radial so it isn't a rigid lean.
+			f.y += sway * mid_w * speed_frac
+			var rad_u := Vector2(cos(ang), sin(ang))
+			f += rad_u * sway * 0.18 * mid_w * absf(side)
+
 			f += -DAMP * Vector2(vx[i], vy[i])
 			fx[i] = f.x
 			fy[i] = f.y
@@ -373,36 +398,52 @@ func _step_springs(st: Dictionary, speed: float, delta: float) -> void:
 		# Recenter so the liquid stays on the bullet. Relative lead/lag remains.
 		_recenter(px, py, vx, vy)
 
-	# Living wobble kicks: small, irregular surface-tension motion. Scaled down
-	# in flight so they ripple the skin without erasing the teardrop outline.
+	# Living wobble kicks: irregular surface-tension motion. Stronger and more
+	# frequent than the stamped-look version, with left/right out-of-phase pairs
+	# so the silhouette stops looking mirror-symmetric every frame.
+	st["sway_t"] = float(st.get("sway_t", 0.0)) + dt_frame
 	var wait := float(st["kick_wait"]) - dt_frame
 	if wait <= 0.0:
-		var lively := lerpf(1.0, 0.35, clampf(speed_frac / 1.2, 0.0, 1.0))
-		var amp := rng.randf_range(0.25, 0.55) * lively
+		# Keep some flight attenuation, but leave enough energy to read on camera.
+		var lively := lerpf(1.0, 0.62, clampf(speed_frac / 1.2, 0.0, 1.0))
+		var amp := rng.randf_range(0.75, 1.45) * lively
 		var idx := rng.randi_range(0, RING - 1)
+		# Prefer mid-body / equator over the tip so the pointed tail holds.
+		if rng.randf() < 0.55:
+			idx = rng.randi_range(2, 9)
 		var radial := Vector2(px[idx], py[idx])
 		if radial.length_squared() < 0.0001:
 			radial = Vector2(cos(_rest_angle(idx)), sin(_rest_angle(idx)))
 		else:
 			radial = radial.normalized()
 		var tang2 := Vector2(-radial.y, radial.x)
-		var kick_dir := radial * rng.randf_range(-0.35, 1.0) + tang2 * rng.randf_range(-1.0, 1.0)
+		var kick_dir := radial * rng.randf_range(-0.55, 1.0) + tang2 * rng.randf_range(-1.2, 1.2)
 		if kick_dir.length_squared() < 0.0001:
 			kick_dir = radial
 		else:
 			kick_dir = kick_dir.normalized()
-		# Rear nodes get even smaller kicks so the tip is not knocked open.
-		var rear_scale := 1.0 - 0.6 * maxf(-cos(_rest_angle(idx)), 0.0)
+		# Rear tip still protected — do not knock the teardrop open.
+		var rear_scale := 1.0 - 0.72 * maxf(-cos(_rest_angle(idx)), 0.0)
 		amp *= rear_scale
 		vx[idx] += kick_dir.x * amp
 		vy[idx] += kick_dir.y * amp
 		var n0: int = (idx + RING - 1) % RING
 		var n1: int = (idx + 1) % RING
-		vx[n0] += kick_dir.x * amp * 0.30
-		vy[n0] += kick_dir.y * amp * 0.30
-		vx[n1] += kick_dir.x * amp * 0.30
-		vy[n1] += kick_dir.y * amp * 0.30
-		wait = rng.randf_range(0.22, 0.48)
+		vx[n0] += kick_dir.x * amp * 0.38
+		vy[n0] += kick_dir.y * amp * 0.38
+		vx[n1] += kick_dir.x * amp * 0.38
+		vy[n1] += kick_dir.y * amp * 0.38
+		# Opposite-side counter-kick (out of phase) breaks left/right mirror.
+		if rng.randf() < 0.7:
+			var opp: int = (idx + RING / 2) % RING
+			var opp_scale := 1.0 - 0.72 * maxf(-cos(_rest_angle(opp)), 0.0)
+			var opp_amp := amp * rng.randf_range(0.45, 0.85) * opp_scale
+			var opp_dir := Vector2(-kick_dir.x, -kick_dir.y) * 0.55 + tang2 * rng.randf_range(-0.8, 0.8)
+			if opp_dir.length_squared() > 0.0001:
+				opp_dir = opp_dir.normalized()
+			vx[opp] += opp_dir.x * opp_amp
+			vy[opp] += opp_dir.y * opp_amp
+		wait = rng.randf_range(0.07, 0.20)
 	st["kick_wait"] = wait
 
 	st["px"] = px
@@ -543,8 +584,9 @@ func _visual_state(b: Bullet, target_dir: Vector2, speed: float, delta: float) -
 			"vx": vx,
 			"vy": vy,
 			"skin": skin,
-			"kick_wait": 0.12,
-			"drip_wait": 0.05,
+			"kick_wait": 0.08,
+			"drip_wait": 0.04,
+			"sway_t": 0.0,
 			"rng": _rng_for(id),
 		}
 		if not b.is_landing():
@@ -598,16 +640,16 @@ func _maybe_squeeze(b: Bullet, dir: Vector2, speed: float, st: Dictionary, delta
 		st["drip_wait"] = 0.04
 		return
 	var rng: RandomNumberGenerator = st["rng"]
-	# Irregular spacing; only a few per flight.
-	var gap := rng.randf_range(0.22, 0.36) / (0.7 + 0.3 * speed_frac)
+	# Irregular spacing / size / sideways offset — more organic than a metronome.
+	var gap := rng.randf_range(0.14, 0.42) / (0.7 + 0.3 * speed_frac)
 	st["drip_wait"] = gap
 
 	var skin: PackedFloat32Array = st["skin"]
 	var tip := _tail_tip_world(b, dir, skin)
 	var perp := Vector2(-dir.y, dir.x)
-	var side_amt := rng.randf_range(-0.06, 0.06) * b.radius
-	var drop_r := b.radius * rng.randf_range(0.30, 0.40)
-	var life := rng.randf_range(0.55, 0.70)
+	var side_amt := rng.randf_range(-0.22, 0.22) * b.radius
+	var drop_r := b.radius * rng.randf_range(0.24, 0.48)
+	var life := rng.randf_range(0.45, 0.85)
 	var dskin := PackedFloat32Array()
 	dskin.resize(SKIN)
 	var wobble := rng.randf_range(0.95, 1.05)
