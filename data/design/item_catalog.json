@@ -1,6 +1,6 @@
 {
-  "version": "0.0.8",
-  "updated": "2026-12-09（道具精简：103→35，基酒 + 每个 flag 一件；每个道具单独定外形 shape）",
+  "version": "0.0.9",
+  "updated": "2026-12-16（加入变形、出手数量、弹速、射速和稀奇道具；开局取消三选一，固定标准锡杯默认数据）",
   "title": "meowjito 可兼容道具设计案 v0.0.5（结构化 params/tradeoffs）",
   "rules": {
     "slots": 3,
@@ -106,17 +106,15 @@
       "charm_vs_fear_confuse": "charm=策反（打别的敌人）；fear=逃离；confuse=乱走。三者控场语义不同，可同杯叠。"
     },
     "start_shaker_pick": {
-      "enabled": true,
+      "enabled": false,
       "choices": [
-        "tin",
-        "wide",
-        "flute"
+        "tin"
       ],
-      "count": 3,
+      "count": 1,
       "flow": [
         "进局",
-        "弹出选杯 UI（三选一，点选即定）",
-        "开始刷怪 / 装填"
+        "不弹选杯",
+        "固定标准锡杯默认数据后开始"
       ],
       "can_change_on_pick_screen": false,
       "mid_run_swap": "靠掉落解锁；v0 可不做换杯",
@@ -126,7 +124,7 @@
         "atomizer"
       ],
       "late_shakers_note": "后置掉落，不开局出现",
-      "note": "开局三选一，选定后开跑",
+      "note": "开局不能选择不同杯子，只能用一个最原始默认的数据：标准锡杯 tin。每次 1 发直线液体弹，伤害 1.0，射速 1.0，弹体 1.0，一杯 10 发。",
       "card_ui": {
         "tin": {
           "name": "标准锡杯",
@@ -146,7 +144,8 @@
           "pattern_text": "直线小快弹（射速 ×1.4，弹体 ×0.7）",
           "feel": "小快弹"
         }
-      }
+      },
+      "default": "tin"
     },
     "ingredient_shape": "每个素材单独一个外形，不按 flag 共用。用于装填掏出展示、头顶槽缩略图、背包列表图标。射出的仍是液体弹。"
   },
@@ -422,6 +421,158 @@
       "color_name": "印红",
       "tier_note": "标记时长/易伤随档↑",
       "summary": "命中标记，后续液体弹对该目标伤害↑"
+    },
+    {
+      "id": "flatten",
+      "name": "压扁",
+      "color": "#C6E26A",
+      "color_name": "扁豆",
+      "tier_note": "同种多装，效果按件叠加",
+      "summary": "液体弹压成横着的扁椭圆，左右变宽、上下变扁，判定跟着外形走"
+    },
+    {
+      "id": "stretch",
+      "name": "拉长",
+      "color": "#F0C36A",
+      "color_name": "糖丝",
+      "tier_note": "同种多装，效果按件叠加",
+      "summary": "液体弹沿飞行方向拉长、变窄，判定跟着变长"
+    },
+    {
+      "id": "twist",
+      "name": "扭转变形",
+      "color": "#E39AD6",
+      "color_name": "扭糖",
+      "tier_note": "同种多装，效果按件叠加",
+      "summary": "液体弹一边鼓一边瘪，飞行中慢慢自转，判定跟着鼓起的一边走"
+    },
+    {
+      "id": "extra_shot",
+      "name": "出手多发",
+      "color": "#FF8FB8",
+      "color_name": "并排粉",
+      "tier_note": "同种多装，效果按件叠加",
+      "summary": "出手时就多射出液体弹，不是命中后分裂"
+    },
+    {
+      "id": "drag",
+      "name": "滞弹",
+      "color": "#C4A574",
+      "color_name": "蜜褐",
+      "tier_note": "同种多装，效果按件叠加",
+      "summary": "弹速变慢。和 haste 疾弹相对，同杯按净值"
+    },
+    {
+      "id": "rapid",
+      "name": "连射",
+      "color": "#7ED0FF",
+      "color_name": "跳青",
+      "tier_note": "同种多装，效果按件叠加",
+      "summary": "射速变快"
+    },
+    {
+      "id": "sluggish",
+      "name": "慢射",
+      "color": "#F5E6C8",
+      "color_name": "奶油",
+      "tier_note": "同种多装，效果按件叠加",
+      "summary": "射速变慢，每一发更沉"
+    },
+    {
+      "id": "beam",
+      "name": "液柱",
+      "color": "#8B1E3F",
+      "color_name": "恶魔红",
+      "tier_note": "同种多装，效果按件叠加",
+      "summary": "不射一颗弹，先蓄一团再喷出持续液体柱"
+    },
+    {
+      "id": "giant",
+      "name": "巨弹",
+      "color": "#F2D16B",
+      "color_name": "柚黄",
+      "tier_note": "同种多装，效果按件叠加",
+      "summary": "巨大的慢液体弹，伤害高，射速变慢，比铁蜜大得多"
+    },
+    {
+      "id": "blade",
+      "name": "回刃",
+      "color": "#D7E0C8",
+      "color_name": "刃青",
+      "tier_note": "同种多装，效果按件叠加",
+      "summary": "弯刀形液体飞出去砍，再飞回猫身边，来回都割"
+    },
+    {
+      "id": "lob",
+      "name": "抛弧",
+      "color": "#7CB342",
+      "color_name": "苦艾绿",
+      "tier_note": "同种多装，效果按件叠加",
+      "summary": "液体弹抛成弧线，落地炸开"
+    },
+    {
+      "id": "tether",
+      "name": "牵线",
+      "color": "#80CBC4",
+      "color_name": "线青",
+      "tier_note": "同种多装，效果按件叠加",
+      "summary": "大液珠停在场上，跟着瞄准慢慢挪，碰到的敌人持续受伤"
+    },
+    {
+      "id": "swallow",
+      "name": "吞并",
+      "color": "#5C6BC0",
+      "color_name": "吞蓝",
+      "tier_note": "同种多装，效果按件叠加",
+      "summary": "液体弹吞掉飞过的别的液体弹，自己变大、伤害变高"
+    },
+    {
+      "id": "burst_ring",
+      "name": "裂圈",
+      "color": "#C62828",
+      "color_name": "血红",
+      "tier_note": "同种多装，效果按件叠加",
+      "summary": "大液体弹飞一段后炸开，炸成一圈小液体弹"
+    },
+    {
+      "id": "liquid_ring",
+      "name": "液环",
+      "color": "#26C6DA",
+      "color_name": "环青",
+      "tier_note": "同种多装，效果按件叠加",
+      "summary": "液体环向前滚，环上受伤，环心是空的"
+    },
+    {
+      "id": "four_way",
+      "name": "四向",
+      "color": "#FFB74D",
+      "color_name": "四向橙",
+      "tier_note": "同种多装，效果按件叠加",
+      "summary": "同时向前后左右四个方向各射一发"
+    },
+    {
+      "id": "diagonal",
+      "name": "斜向",
+      "color": "#BA68C8",
+      "color_name": "斜紫",
+      "tier_note": "同种多装，效果按件叠加",
+      "summary": "向斜前方两侧各射一发，正前方没有"
+    },
+    {
+      "id": "sky_drop",
+      "name": "天降",
+      "color": "#90CAF9",
+      "color_name": "落蓝",
+      "tier_note": "同种多装，效果按件叠加",
+      "summary": "液体从上方落下，砸在瞄准的敌人附近并炸开"
+    },
+    {
+      "id": "linger_bounce",
+      "name": "留弹",
+      "color": "#AED581",
+      "color_name": "眼球绿",
+      "tier_note": "同种多装，效果按件叠加",
+      "summary": "打中后不消失，变成会弹的液珠留一会儿再破掉"
     }
   ],
   "ingredients": [
@@ -1025,6 +1176,338 @@
       "special": "命中烙印，后续弹易伤",
       "note": "命中烙印，后续弹易伤",
       "shape": "墨水瓶，瓶口插着笔"
+    },
+    {
+      "id": "flat_bean_candy",
+      "name": "扁豆糖",
+      "flag": "flatten",
+      "tier": 1,
+      "quality": 2,
+      "params": {
+        "flatten_width_mul": 1.6,
+        "flatten_height_mul": 0.55
+      },
+      "tradeoffs": {},
+      "color": "#C6E26A",
+      "color_name": "扁豆",
+      "special": "液体弹压成横着的扁椭圆，更容易擦到并排的敌人",
+      "note": "液体弹压成横着的扁椭圆，更容易擦到并排的敌人",
+      "shape": "一颗压扁的糖豆"
+    },
+    {
+      "id": "pulled_candy",
+      "name": "拉丝糖",
+      "flag": "stretch",
+      "tier": 1,
+      "quality": 2,
+      "params": {
+        "stretch_length_mul": 1.8,
+        "stretch_width_mul": 0.55
+      },
+      "tradeoffs": {},
+      "color": "#F0C36A",
+      "color_name": "糖丝",
+      "special": "液体弹沿飞行方向拉长、变窄，更容易咬住前后成一条线的敌人",
+      "note": "液体弹沿飞行方向拉长、变窄，更容易咬住前后成一条线的敌人",
+      "shape": "一根拉长的糖丝，两端尖"
+    },
+    {
+      "id": "twist_candy",
+      "name": "扭扭糖",
+      "flag": "twist",
+      "tier": 1,
+      "quality": 2,
+      "params": {
+        "twist_spin": 1.0
+      },
+      "tradeoffs": {},
+      "color": "#E39AD6",
+      "color_name": "扭糖",
+      "special": "液体弹一边鼓一边瘪，飞的时候慢慢自转，判定跟着鼓起来的一边走",
+      "note": "液体弹一边鼓一边瘪，飞的时候慢慢自转，判定跟着鼓起来的一边走",
+      "shape": "一根拧了两圈的糖"
+    },
+    {
+      "id": "twin_cherry",
+      "name": "双生樱桃",
+      "flag": "extra_shot",
+      "tier": 1,
+      "quality": 2,
+      "params": {
+        "extra_shots": 1,
+        "extra_layout": "parallel"
+      },
+      "tradeoffs": {},
+      "color": "#FF8FB8",
+      "color_name": "并排粉",
+      "special": "每次发射多射出 1 发，两发左右并排。出手时就多，不是蓝莓那种打中后裂开",
+      "note": "每次发射多射出 1 发，两发左右并排。出手时就多，不是蓝莓那种打中后裂开",
+      "shape": "两颗连在一根梗上的樱桃"
+    },
+    {
+      "id": "grape_bunch",
+      "name": "葡萄串",
+      "flag": "extra_shot",
+      "tier": 1,
+      "quality": 2,
+      "params": {
+        "extra_shots": 2,
+        "extra_layout": "fan"
+      },
+      "tradeoffs": {},
+      "color": "#FF8FB8",
+      "color_name": "并排粉",
+      "special": "每次发射多射出 2 发，三发成小扇形。出手时就多，不是蓝莓那种打中后裂开",
+      "note": "每次发射多射出 2 发，三发成小扇形。出手时就多，不是蓝莓那种打中后裂开",
+      "shape": "一小串葡萄"
+    },
+    {
+      "id": "syrup_honey",
+      "name": "糖蜜",
+      "flag": "drag",
+      "tier": 1,
+      "quality": 2,
+      "params": {
+        "bullet_speed_mul": 0.7
+      },
+      "tradeoffs": {},
+      "color": "#C4A574",
+      "color_name": "蜜褐",
+      "special": "弹速变慢，×0.7。慢弹在路上停得更久，路过的敌人更容易撞上它",
+      "note": "弹速变慢，×0.7。慢弹在路上停得更久，路过的敌人更容易撞上它",
+      "shape": "一勺拉不断的糖蜜"
+    },
+    {
+      "id": "pop_candy",
+      "name": "跳跳糖",
+      "flag": "rapid",
+      "tier": 1,
+      "quality": 2,
+      "params": {
+        "fire_rate_mul": 1.3
+      },
+      "tradeoffs": {},
+      "color": "#7ED0FF",
+      "color_name": "跳青",
+      "special": "射速变快，×1.3",
+      "note": "射速变快，×1.3",
+      "shape": "一小撮会跳的糖粒"
+    },
+    {
+      "id": "thick_cream",
+      "name": "浓奶油",
+      "flag": "sluggish",
+      "tier": 1,
+      "quality": 2,
+      "params": {
+        "fire_rate_mul": 0.7,
+        "dmg_mul": 1.35
+      },
+      "tradeoffs": {},
+      "color": "#F5E6C8",
+      "color_name": "奶油",
+      "special": "射速变慢，×0.7，每一发伤害 ×1.35。射得慢，但每一发更沉",
+      "note": "射速变慢，×0.7，每一发伤害 ×1.35。射得慢，但每一发更沉",
+      "shape": "一团挤出来的浓奶油"
+    },
+    {
+      "id": "demon_bitters",
+      "name": "恶魔苦精",
+      "flag": "beam",
+      "tier": 1,
+      "quality": 3,
+      "params": {
+        "beam_charge": 0.35,
+        "beam_duration": 0.8
+      },
+      "tradeoffs": {},
+      "color": "#8B1E3F",
+      "color_name": "恶魔红",
+      "special": "不射一颗弹。杯口先鼓起一团，再喷出一道持续的液体柱，朝瞄准方向扫过去，扫过的敌人被连续烫到",
+      "note": "不射一颗弹。杯口先鼓起一团，再喷出一道持续的液体柱，朝瞄准方向扫过去，扫过的敌人被连续烫到",
+      "shape": "一只细长的黑玻璃苦精瓶，瓶里是暗红色的液体，瓶口冒烟"
+    },
+    {
+      "id": "giant_pomelo",
+      "name": "巨柚",
+      "flag": "giant",
+      "tier": 1,
+      "quality": 3,
+      "params": {
+        "bullet_scale_mul": 2.4,
+        "dmg_mul": 2.2,
+        "bullet_speed_mul": 0.55,
+        "fire_rate_mul": 0.6
+      },
+      "tradeoffs": {},
+      "color": "#F2D16B",
+      "color_name": "柚黄",
+      "special": "射出一颗巨大的慢液体弹，伤害很高，射速变慢，比铁蜜大得多。打中后停一下，再慢慢瘪掉",
+      "note": "射出一颗巨大的慢液体弹，伤害很高，射速变慢，比铁蜜大得多。打中后停一下，再慢慢瘪掉",
+      "shape": "一颗很大的柚子，皮厚，顶上有一小片叶子"
+    },
+    {
+      "id": "blade_peel",
+      "name": "回刃果皮",
+      "flag": "blade",
+      "tier": 1,
+      "quality": 3,
+      "params": {
+        "blade_return": 1
+      },
+      "tradeoffs": {},
+      "color": "#D7E0C8",
+      "color_name": "刃青",
+      "special": "一片弯刀形的液体，飞出去砍，再飞回猫身边，来回碰到的敌人都被割到",
+      "note": "一片弯刀形的液体，飞出去砍，再飞回猫身边，来回碰到的敌人都被割到",
+      "shape": "一片弯成刀的果皮，刃口发亮"
+    },
+    {
+      "id": "absinthe_lob",
+      "name": "苦艾雷",
+      "flag": "lob",
+      "tier": 1,
+      "quality": 3,
+      "params": {
+        "lob_arc": 1,
+        "aoe_radius": 72
+      },
+      "tradeoffs": {},
+      "color": "#7CB342",
+      "color_name": "苦艾绿",
+      "special": "液体弹抛成一道弧线，落地炸开一大片",
+      "note": "液体弹抛成一道弧线，落地炸开一大片",
+      "shape": "一小瓶苦艾，瓶塞是一颗冒泡的圆球"
+    },
+    {
+      "id": "tether_dew",
+      "name": "牵线露",
+      "flag": "tether",
+      "tier": 1,
+      "quality": 3,
+      "params": {
+        "tether_count": 1
+      },
+      "tradeoffs": {},
+      "color": "#80CBC4",
+      "color_name": "线青",
+      "special": "射出一颗大液珠，不自己飞远，停在场上，跟着瞄准慢慢挪，碰到的敌人持续受伤。场上同时只有这一颗",
+      "note": "射出一颗大液珠，不自己飞远，停在场上，跟着瞄准慢慢挪，碰到的敌人持续受伤。场上同时只有这一颗",
+      "shape": "一颗露珠，上面连着一根细线"
+    },
+    {
+      "id": "swallow_bead",
+      "name": "吞珠",
+      "flag": "swallow",
+      "tier": 1,
+      "quality": 3,
+      "params": {
+        "swallow_grow": 0.25
+      },
+      "tradeoffs": {},
+      "color": "#5C6BC0",
+      "color_name": "吞蓝",
+      "special": "液体弹飞过别的液体弹时把它吞进去，自己变大，伤害变高。吞得越多越大",
+      "note": "液体弹飞过别的液体弹时把它吞进去，自己变大，伤害变高。吞得越多越大",
+      "shape": "两颗粘在一起的珠子，小的那颗正在被大的吞进去"
+    },
+    {
+      "id": "clot_liqueur",
+      "name": "血块利口酒",
+      "flag": "burst_ring",
+      "tier": 1,
+      "quality": 3,
+      "params": {
+        "burst_after_px": 160,
+        "burst_count": 6
+      },
+      "tradeoffs": {},
+      "color": "#C62828",
+      "color_name": "血红",
+      "special": "先飞出一颗大液体弹，飞一段后炸开，炸成一圈小液体弹向外飞",
+      "note": "先飞出一颗大液体弹，飞一段后炸开，炸成一圈小液体弹向外飞",
+      "shape": "一小杯分层的利口酒，上层是深红色的一块"
+    },
+    {
+      "id": "coil_liqueur",
+      "name": "线圈利口酒",
+      "flag": "liquid_ring",
+      "tier": 1,
+      "quality": 3,
+      "params": {
+        "ring_hollow": 1
+      },
+      "tradeoffs": {},
+      "color": "#26C6DA",
+      "color_name": "环青",
+      "special": "射出一个液体环向前滚，环上碰到的敌人受伤，环心是空的",
+      "note": "射出一个液体环向前滚，环上碰到的敌人受伤，环心是空的",
+      "shape": "一卷细线圈，泡在小杯酒里"
+    },
+    {
+      "id": "four_way_absinthe",
+      "name": "四向苦艾",
+      "flag": "four_way",
+      "tier": 1,
+      "quality": 2,
+      "params": {
+        "shot_dirs": 4
+      },
+      "tradeoffs": {},
+      "color": "#FFB74D",
+      "color_name": "四向橙",
+      "special": "每次发射同时向前后左右四个方向各射出一发",
+      "note": "每次发射同时向前后左右四个方向各射出一发",
+      "shape": "一个四角的小瓶，每个角一个瓶口"
+    },
+    {
+      "id": "cross_eye_candy",
+      "name": "斜眼糖",
+      "flag": "diagonal",
+      "tier": 1,
+      "quality": 2,
+      "params": {
+        "diagonal_shots": 2
+      },
+      "tradeoffs": {},
+      "color": "#BA68C8",
+      "color_name": "斜紫",
+      "special": "每次发射向斜前方两侧各射出一发，正前方没有",
+      "note": "每次发射向斜前方两侧各射出一发，正前方没有",
+      "shape": "一颗糖，上面两只眼睛都斜向一边"
+    },
+    {
+      "id": "falling_cup_bitters",
+      "name": "落杯苦精",
+      "flag": "sky_drop",
+      "tier": 1,
+      "quality": 3,
+      "params": {
+        "sky_drop": 1,
+        "aoe_radius": 64
+      },
+      "tradeoffs": {},
+      "color": "#90CAF9",
+      "color_name": "落蓝",
+      "special": "不从猫身上平飞出去。一团液体从上方落下，砸在瞄准的敌人附近，砸中的地方炸开",
+      "note": "不从猫身上平飞出去。一团液体从上方落下，砸在瞄准的敌人附近，砸中的地方炸开",
+      "shape": "一只倒扣的小酒杯，杯底朝上"
+    },
+    {
+      "id": "bounce_eye_candy",
+      "name": "弹跳眼球糖",
+      "flag": "linger_bounce",
+      "tier": 1,
+      "quality": 3,
+      "params": {
+        "linger_seconds": 1.6
+      },
+      "tradeoffs": {},
+      "color": "#AED581",
+      "color_name": "眼球绿",
+      "special": "打中敌人或墙壁后不消失，变成一颗会弹的液珠，在原地附近弹一会儿，碰到的敌人继续受伤，然后才破掉",
+      "note": "打中敌人或墙壁后不消失，变成一颗会弹的液珠，在原地附近弹一会儿，碰到的敌人继续受伤，然后才破掉",
+      "shape": "一颗糖，糖心里是一只眼球"
     }
   ],
   "shakers": [
@@ -1036,15 +1519,15 @@
       "dmg": 1.0,
       "fire_rate": 1.0,
       "bullet_scale": 1.0,
-      "unlock": "start_pick",
+      "unlock": "start",
       "params": {
         "projectiles_per_shot": 1,
         "volley_damage_units": 10.0
       },
-      "special": "开局三选一之一，10 发直线（纸面 10×1.0=10）",
-      "note": "开局三选一之一，10 发直线（纸面 10×1.0=10）",
-      "start_offer": true,
-      "start_card": "均衡"
+      "special": "开局固定使用的默认杯，10 发直线（纸面 10×1.0=10）",
+      "note": "开局固定使用的默认杯，10 发直线（纸面 10×1.0=10）",
+      "start_offer": false,
+      "start_card": "默认"
     },
     {
       "id": "wide",
@@ -1054,7 +1537,7 @@
       "dmg": 0.85,
       "fire_rate": 1.0,
       "bullet_scale": 1.0,
-      "unlock": "start_pick",
+      "unlock": "drop",
       "params": {
         "projectiles_per_shot": 3,
         "spread_deg": 22,
@@ -1062,7 +1545,7 @@
       },
       "special": "每发齐射 3 小弹（split3）；纸面 5×3×0.85=12.75，高于 tin",
       "note": "每发齐射 3 小弹（split3）；纸面 5×3×0.85=12.75，高于 tin",
-      "start_offer": true,
+      "start_offer": false,
       "start_card": "齐射清杂"
     },
     {
@@ -1073,14 +1556,14 @@
       "dmg": 0.55,
       "fire_rate": 1.4,
       "bullet_scale": 0.7,
-      "unlock": "start_pick",
+      "unlock": "drop",
       "params": {
         "projectiles_per_shot": 1,
         "volley_damage_units": 8.8
       },
       "special": "16 发小快弹；纸面 16×0.55=8.8，靠射速补",
       "note": "16 发小快弹；纸面 16×0.55=8.8，靠射速补",
-      "start_offer": true,
+      "start_offer": false,
       "start_card": "小快弹"
     },
     {
@@ -1140,9 +1623,9 @@
     }
   ],
   "counts": {
-    "ingredients": 35,
+    "ingredients": 55,
     "shakers": 6,
-    "flags": 34
+    "flags": 53
   },
   "principles_summary": {
     "from_isaac": [

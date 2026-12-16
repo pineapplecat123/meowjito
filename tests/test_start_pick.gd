@@ -11,18 +11,10 @@ func test_start_pick_flow() -> void:
 		if c is CombatRun:
 			run = c
 	assert_not_null(run)
-	assert_true(run.awaiting_start_pick)
-	assert_true(run._player.combat_locked)
-	assert_false(run._spawner.enabled)
-	assert_eq(run._spawner.alive_count(), 0)
-	var choices := run.design.start_pick_choices()
-	assert_eq(Array(choices), ["tin", "wide", "flute"])
-	await get_tree().process_frame
-	if DisplayServer.get_name() != "headless": get_viewport().get_texture().get_image().save_png("/workspace/pick_preview/pick.png")
-	run.choose_start_shaker("wide")
-	assert_false(run.awaiting_start_pick)
-	assert_eq(run._player.equipped_shaker_id, "wide")
+	assert_false(run.design.start_pick_enabled(), "start cup pick is closed")
+	assert_false(run.awaiting_start_pick, "opening does not show the three-cup pick")
 	assert_false(run._player.combat_locked)
+	assert_eq(run._player.equipped_shaker_id, "tin")
 	assert_true(run._spawner.enabled)
 	for f in 60:
 		await get_tree().process_frame
@@ -62,4 +54,4 @@ func test_choose_only_once() -> void:
 			run = c
 	run.choose_start_shaker("flute")
 	run.choose_start_shaker("tin")
-	assert_eq(run._player.equipped_shaker_id, "flute")
+	assert_eq(run._player.equipped_shaker_id, "tin", "start pick is closed, cup stays standard tin")

@@ -5,6 +5,24 @@ func after_each() -> void:
 	get_tree().paused = false
 
 
+
+## Starting ammo is drawn into the cup as soon as the fixed tin start begins,
+## so owned count must include the draw pile, the discard, and the current load.
+func _owned_count(run: CombatRun, item_id: String = "") -> int:
+	var ids: Array = []
+	ids.append_array(run.deck.backpack_ids())
+	ids.append_array(run.deck.discard_ids())
+	if run._player:
+		ids.append_array(run._player.current_load_ids())
+	if item_id == "":
+		return ids.size()
+	var n := 0
+	for id in ids:
+		if str(id) == item_id:
+			n += 1
+	return n
+
+
 func _run() -> CombatRun:
 	var main: Node = load("res://scenes/main.tscn").instantiate()
 	add_child_autofree(main)
@@ -29,13 +47,13 @@ func test_kill_drop_lands_on_ground_not_in_backpack() -> void:
 	var run := _run()
 	assert_not_null(run)
 	await get_tree().process_frame
-	var before := run.deck.backpack_count()
+	var before := _owned_count(run)
 	var e := _spawn_enemy(run, "elite", Vector2(300, 300))
 	e.receive_hit(99999.0, false)
 	await get_tree().process_frame
 	var drops := run.ground_pickups()
 	assert_gte(drops.size(), 1, "elite kill leaves a ground drop")
-	assert_eq(run.deck.backpack_count(), before, "drop does not go straight into the backpack")
+	assert_eq(_owned_count(run), before, "drop does not go straight into the backpack")
 	for p in drops:
 		var gp := p as GroundPickup
 		assert_true(run.design.has_ingredient(gp.item_id))
@@ -58,7 +76,7 @@ func test_walk_over_opens_showcase_and_pauses_then_close_adds_to_backpack() -> v
 	var run := _run()
 	assert_not_null(run)
 	await get_tree().process_frame
-	var before := run.deck.backpack_count()
+	var before := _owned_count(run, "lemon")
 	run.spawn_ground_pickup("lemon", Vector2(400, 0))
 	await get_tree().physics_frame
 	await get_tree().physics_frame
@@ -69,7 +87,7 @@ func test_walk_over_opens_showcase_and_pauses_then_close_adds_to_backpack() -> v
 	assert_true(run.pickup_showcase_visible(), "walking over the prop opens the close-up")
 	assert_true(get_tree().paused, "close-up pauses the game")
 	assert_eq(run.ground_pickups().size(), 0, "picked prop leaves the ground")
-	assert_eq(run.deck.backpack_count(), before, "not in backpack while the close-up shows")
+	assert_eq(_owned_count(run, "lemon"), before, "not in backpack while the close-up shows")
 	var sc := run.pickup_showcase()
 	assert_eq(sc.shown_name(), run.design.ingredient_name("lemon"))
 	assert_eq(sc.shown_effect(), run.ingredient_effect_text("lemon"))
@@ -77,8 +95,7 @@ func test_walk_over_opens_showcase_and_pauses_then_close_adds_to_backpack() -> v
 	run.close_pickup_showcase()
 	assert_false(run.pickup_showcase_visible())
 	assert_false(get_tree().paused, "closing the close-up resumes the game")
-	assert_eq(run.deck.backpack_count(), before + 1, "prop enters the backpack on close")
-	assert_true(Array(run.deck.backpack_ids()).has("lemon"))
+	assert_eq(_owned_count(run, "lemon"), before + 1, "prop enters the backpack on close")
 
 
 ## The GUT panel sits on top of the game and would swallow GUI clicks, so its
@@ -186,8 +203,7 @@ func test_keep_button_adds_to_backpack() -> void:
 	await _click_control(kb)
 	assert_false(run.pickup_showcase_visible(), "keep closes the close-up")
 	assert_false(get_tree().paused, "keep resumes the game")
-	assert_eq(run.deck.backpack_count(), before + 1, "keep puts the prop in the backpack")
-	assert_true(Array(run.deck.backpack_ids()).has("chili"))
+	assert_eq(_owned_count(run, "chili"), 1, "keep puts the prop in the backpack")
 	assert_eq(run.ground_pickups().size(), 0)
 
 
@@ -195,14 +211,13 @@ func test_discard_button_removes_prop_without_backpack() -> void:
 	var run := _run()
 	assert_not_null(run)
 	await get_tree().process_frame
-	var before := run.deck.backpack_count()
+	var before := _owned_count(run, "mint")
 	await _open_showcase(run, "mint")
 	assert_true(run.pickup_showcase_visible())
 	await _click_control(run.pickup_showcase().discard_button())
 	assert_false(run.pickup_showcase_visible(), "discard closes the close-up")
 	assert_false(get_tree().paused, "discard resumes the game")
-	assert_eq(run.deck.backpack_count(), before, "discard does not add to the backpack")
-	assert_false(Array(run.deck.backpack_ids()).has("mint"))
+	assert_eq(_owned_count(run, "mint"), before, "discard does not add to the backpack")
 	assert_eq(run.ground_pickups().size(), 0, "discarded prop is gone from the ground")
 
 

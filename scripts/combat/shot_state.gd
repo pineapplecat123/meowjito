@@ -12,6 +12,8 @@ var params_mul: Dictionary = {} ## 乘数类 params（*_mul）：key -> 各件�
 var tradeoffs: Dictionary = {} ## 相对增量 tradeoffs：key -> 各件相加
 var condition_hp_below: float = -1.0 ## rage 等条件阈值（取装入件里最宽松的）
 var _copies: Dictionary = {} ## flag_id -> 装入件数
+## extra_layout is a string param, so it is kept separately from numeric params.
+var extra_layout: String = ""
 
 
 static func merge(design: DesignCatalog, p_load: Array) -> ShotState:
@@ -26,8 +28,15 @@ static func merge(design: DesignCatalog, p_load: Array) -> ShotState:
 			continue
 		state.tiers[flag] = int(state.tiers.get(flag, 0)) + design.ingredient_tier(iid)
 		state._copies[flag] = int(state._copies.get(flag, 0)) + 1
-		state._absorb_params(design.ingredient_params(iid))
+		# 巨柚的体型、伤害、速度、射速属于以后再换的正式效果。占位阶段仍打现在的液体弹。
+		if flag != "giant":
+			state._absorb_params(design.ingredient_params(iid))
 		state._absorb_tradeoffs(design.ingredient_tradeoffs(iid))
+		var layout := str(design.ingredient_params(iid).get("extra_layout", ""))
+		if layout == "fan":
+			state.extra_layout = "fan"
+		elif layout == "parallel" and state.extra_layout != "fan":
+			state.extra_layout = "parallel"
 	return state
 
 
@@ -164,7 +173,12 @@ func lifetime_multiplier() -> float:
 
 
 func fire_rate_multiplier() -> float:
-	return _rel(tradeoff("fire_rate"), 0.3)
+	return param_mul("fire_rate_mul", 1.0) * _rel(tradeoff("fire_rate"), 0.3)
+
+
+## Extra shots fired together with the main shot. 双生樱桃 +1, 葡萄串 +2.
+func extra_shot_count() -> int:
+	return maxi(0, int(round(param_add("extra_shots", 0.0))))
 
 
 func release_delay() -> float:

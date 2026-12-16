@@ -49,9 +49,20 @@ func test_panel_lists_all_owned_with_catalog_names_and_effect() -> void:
 	for e in entries:
 		by_id[str(e["id"])] = e
 		total += int(e["count"])
-	assert_eq(total, 3, "starting_ammo base_spirit x3")
-	assert_eq(int(by_id["base_spirit"]["count"]), 3)
-	assert_eq(str(by_id["base_spirit"]["name"]), "基酒")
+	var loaded := 0
+	if run._player:
+		for id in run._player.current_load_ids():
+			if str(id) == "base_spirit":
+				loaded += 1
+	var owned := total + loaded
+	assert_eq(owned, 3, "starting_ammo base_spirit x3, counting ones already loaded")
+	assert_true(by_id.has("base_spirit") or loaded > 0)
+	if by_id.has("base_spirit"):
+		assert_eq(int(by_id["base_spirit"]["count"]) + loaded, 3)
+	if by_id.has("base_spirit"):
+		assert_eq(str(by_id["base_spirit"]["name"]), "基酒")
+	else:
+		assert_eq(run.design.ingredient_name("base_spirit"), "基酒")
 	run.toggle_backpack_panel()
 	await get_tree().process_frame
 	var buttons := run._bag_panel.find_children("*", "Button", true, false)

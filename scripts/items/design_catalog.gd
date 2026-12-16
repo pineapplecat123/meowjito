@@ -163,6 +163,10 @@ const LIVE_FLAGS := [
 	"pierce", "split", "aoe", "burn", "slow", "haste", "homing", "sticky", "curve", "harvest", "rage",
 	"charm",
 	"freeze", "poison", "bounce", "chain", "mark", "drill",
+	# Placeholder props from catalog v0.0.9. They drop and load, and still fire the current liquid bullet.
+	"flatten", "stretch", "twist", "extra_shot", "drag", "rapid", "sluggish",
+	"beam", "giant", "blade", "lob", "tether", "swallow", "burst_ring", "liquid_ring",
+	"four_way", "diagonal", "sky_drop", "linger_bounce",
 ]
 
 

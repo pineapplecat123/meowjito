@@ -403,8 +403,24 @@ func _fire_one_shot() -> void:
 	var life := (balance.get_float("bullet", "lifetime", 0.8) if balance else 0.8) * state.lifetime_multiplier()
 	var br := (balance.get_float("bullet", "radius", 10.0) if balance else 10.0) * scale_mul * state.scale_multiplier()
 	var col := state.layered_color(design)
+	var extra := state.extra_shot_count()
 	for dir in dirs:
-		_spawn_bullet(_apply_aim_spread(dir), base_dmg, speed, life, br, col, state, false)
+		if extra > 0 and state.extra_layout == "fan":
+			var total := extra + 1
+			var step := deg_to_rad(12.0)
+			for i in total:
+				var t := float(i) - float(total - 1) * 0.5
+				_spawn_bullet(_apply_aim_spread(dir.rotated(t * step)), base_dmg, speed, life, br, col, state, false)
+		else:
+			_spawn_bullet(_apply_aim_spread(dir), base_dmg, speed, life, br, col, state, false)
+			if extra > 0:
+				var side := dir.orthogonal().normalized()
+				for i in extra:
+					var sign := -1.0 if i % 2 == 0 else 1.0
+					var rank := float(i / 2 + 1)
+					var bullet := _spawn_bullet(_apply_aim_spread(dir), base_dmg, speed, life, br, col, state, false)
+					if bullet:
+						bullet.global_position += side * sign * rank * 22.0
 	if inventory:
 		var ctx := EffectContext.new()
 		ctx.base_damage = base_dmg * float(dirs.size())
@@ -421,7 +437,7 @@ func _spawn_bullet(
 	col: Color,
 	state: ShotState,
 	as_child: bool
-) -> void:
+) -> Bullet:
 	var bullet := Bullet.new()
 	_apply_bullet_feel(bullet)
 	bullet.setup(
@@ -492,6 +508,7 @@ func _spawn_bullet(
 	else:
 		add_child(bullet)
 	fired.emit(bullet)
+	return bullet
 
 
 func _apply_bullet_feel(bullet: Bullet) -> void:
