@@ -621,9 +621,10 @@ func _tail_tip_world(b: Bullet, dir: Vector2, skin: PackedFloat32Array) -> Vecto
 
 func _maybe_squeeze(b: Bullet, dir: Vector2, speed: float, st: Dictionary, delta: float) -> void:
 	## Squeeze a small liquid blob out of the tail tip into the same metaball
-	## field. It is born centered on the tail tip, so it is merged with the
-	## body (a bulge on the tip), then slips backward: a thin neck forms and
-	## breaks, and the free blob slowly shrinks away.
+	## field. It is born centered on the tail tip at a tiny radius, so it is
+	## merged with the body as a small bulge on the tip, then swells gradually
+	## to full size while still merged. After that it slips backward: a thin
+	## neck forms and breaks, and the free blob slowly shrinks away.
 	var speed_frac := clampf(speed / REF_SPEED, 0.0, 1.8)
 	if speed_frac < 0.18:
 		return
@@ -649,7 +650,11 @@ func _maybe_squeeze(b: Bullet, dir: Vector2, speed: float, st: Dictionary, delta
 	var perp := Vector2(-dir.y, dir.x)
 	var side_amt := rng.randf_range(-0.22, 0.22) * b.radius
 	var drop_r := b.radius * rng.randf_range(0.24, 0.48)
-	var life := rng.randf_range(0.45, 0.85)
+	# Grow-out: born as a tiny bulge, swells to drop_r over grow_t.
+	var grow_t := rng.randf_range(0.30, 0.40)
+	var r_start := maxf(b.radius * 0.03, 0.40)
+	# Life counts from birth; keep the post-pinch shrink window similar to before.
+	var life := grow_t + SQUEEZE_HOLD + rng.randf_range(0.45, 0.85)
 	var dskin := PackedFloat32Array()
 	dskin.resize(SKIN)
 	var wobble := rng.randf_range(0.95, 1.05)
@@ -663,8 +668,10 @@ func _maybe_squeeze(b: Bullet, dir: Vector2, speed: float, st: Dictionary, delta
 		"side": side_amt,
 		"pos": tip + perp * side_amt,
 		"vel": b.velocity,
-		"radius": drop_r,
+		"radius": r_start,
 		"r0": drop_r,
+		"r_start": r_start,
+		"grow_t": grow_t,
 		"life": life,
 		"age": 0.0,
 		"color": b.color,
@@ -783,13 +790,36 @@ func _step_burst_drop(d: Dictionary, dt: float, age: float, life: float, keep: A
 		keep.append(d)
 
 
-func _drop_slip_speed(age: float) -> float:
-	## Backward slip relative to the tail tip (px/s). Nearly zero while the blob
-	## is still being squeezed out (merged with the tip), then it accelerates
-	## so the neck stretches and snaps.
-	var u := clampf((age - 0.06) / 0.30, 0.0, 1.0)
-	u = u * u * (3.0 - 2.0 * u)
-	return 6.0 + 300.0 * u
+const SQUEEZE_HOLD := 0.06
+const SQUEEZE_PULL := 0.26
+
+
+func _smooth01(x: float) -> float:
+	var u := clampf(x, 0.0, 1.0)
+	return u * u * (3.0 - 2.0 * u)
+
+
+func _squeeze_grow(d: Dictionary, age: float) -> float:
+	## Radius while swelling out of the tail: tiny -> full over grow_t.
+	var grow_t := float(d.get("grow_t", 0.0))
+	if grow_t <= 0.0 or age >= grow_t:
+		return float(d["r0"])
+	var r_start := float(d.get("r_start", d["r0"]))
+	return lerpf(r_start, float(d["r0"]), _smooth01(age / grow_t))
+
+
+func _drop_slip_speed(age: float, grow_t: float = 0.0) -> float:
+	## Backward slip relative to the tail tip (px/s). While the blob swells out
+	## of the tip it only creeps backward a little (stays merged), holds briefly
+	## at full size, then accelerates so the neck stretches and snaps.
+	if grow_t <= 0.0:
+		var u0 := clampf((age - 0.06) / 0.30, 0.0, 1.0)
+		u0 = u0 * u0 * (3.0 - 2.0 * u0)
+		return 6.0 + 300.0 * u0
+	if age < grow_t:
+		return 1.5 / grow_t
+	var u := _smooth01((age - grow_t - SQUEEZE_HOLD) / SQUEEZE_PULL)
+	return 15.0 * u + 330.0 * u
 
 
 func _step_drops(delta: float) -> void:
@@ -819,7 +849,7 @@ func _step_drops(delta: float) -> void:
 				tip = _tail_tip_world(ob, odir, _vis[oid]["skin"])
 			# Slip backward relative to the tip: slow at first (still merged),
 			# then faster, so a neck stretches and snaps.
-			var slip_speed := _drop_slip_speed(age) * float(d["slip"])
+			var slip_speed := _drop_slip_speed(age, float(d.get("grow_t", 0.0))) * float(d["slip"])
 			d["lag"] = float(d["lag"]) + slip_speed * dt
 			var perp := Vector2(-odir.y, odir.x)
 			d["pos"] = tip - odir * float(d["lag"]) + perp * float(d["side"])
@@ -833,10 +863,15 @@ func _step_drops(delta: float) -> void:
 			d["vel"] = (d["vel"] as Vector2) * exp(-2.5 * dt)
 			d["pos"] = (d["pos"] as Vector2) + (d["vel"] as Vector2) * dt
 		# Shrink only after it has been pulled free (late part of life).
-		var t := clampf(age / life, 0.0, 1.0)
+		# For grown-out tail drops the clock for shrinking starts after the
+		# swell + hold, so growth itself is never cut short.
+		var grow_t := float(d.get("grow_t", 0.0))
+		var t_off := (grow_t + SQUEEZE_HOLD) if grow_t > 0.0 else 0.0
+		var t := clampf((age - t_off) / maxf(life - t_off, 0.001), 0.0, 1.0)
 		var shrink := clampf((t - 0.40) / 0.60, 0.0, 1.0)
 		shrink = shrink * shrink
-		d["radius"] = float(d["r0"]) * (1.0 - shrink)
+		var grown := _squeeze_grow(d, age) if grow_t > 0.0 else float(d["r0"])
+		d["radius"] = grown * (1.0 - shrink)
 		d["opacity"] = clampf(1.0 - shrink * 1.05, 0.0, 1.0)
 		if float(d["radius"]) > 0.35 and float(d["opacity"]) > 0.04 and t < 1.0:
 			keep.append(d)
