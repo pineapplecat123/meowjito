@@ -44,6 +44,16 @@ func can_add(count: int = 1) -> bool:
 	return total_count() + maxi(0, count) <= backpack_max
 
 
+## Remove one copy of ammo_id from the draw pile. Returns true if removed.
+func remove_one_from_backpack(ammo_id: String) -> bool:
+	var idx := _backpack.find(ammo_id)
+	if idx < 0:
+		return false
+	_backpack.remove_at(idx)
+	changed.emit()
+	return true
+
+
 func free_slots() -> int:
 	return maxi(0, backpack_max - total_count())
 

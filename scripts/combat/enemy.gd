@@ -15,6 +15,9 @@ var contact_damage: float = 10.0
 var contact_cooldown: float = 0.5
 var color: Color = Color(0.35, 0.75, 0.95, 1.0)
 var tier: String = "normal" ## normal / elite / boss（掉落用）
+## Sandbox training dummy: stands still and never deals contact damage.
+var immobile: bool = false
+var deals_contact_damage: bool = true
 
 var _player: Node2D
 var _contact_timer: float = 0.0
@@ -60,6 +63,26 @@ func setup(bal: CombatBalance, player: Node2D, pos: Vector2, p_tier: String = "n
 	contact_damage = bal.get_float("enemy", "contact_damage", 10.0)
 	contact_cooldown = bal.get_float("enemy", "contact_cooldown", 0.5)
 	color = bal.get_color("enemy", "color", color)
+	immobile = false
+	deals_contact_damage = true
+
+
+## Sandbox dummy: fixed pose, huge HP, no contact damage.
+func setup_training_dummy(bal: CombatBalance, player: Node2D, pos: Vector2, hp_value: float = 9999.0) -> void:
+	setup(bal, player, pos, "elite")
+	max_hp = hp_value
+	hp = hp_value
+	move_speed = 0.0
+	_base_speed = 0.0
+	contact_damage = 0.0
+	immobile = true
+	deals_contact_damage = false
+	radius = maxf(radius, 28.0)
+	color = Color(0.55, 0.35, 0.28, 1.0)
+	if _visual:
+		_visual.color = color
+		_visual.size = Vector2(radius, radius) * 2.0
+		_visual.position = -_visual.size * 0.5
 
 
 func is_alive() -> bool:
@@ -188,7 +211,7 @@ func _physics_process(delta: float) -> void:
 	_tick_status(delta)
 	if not _alive:
 		return
-	if is_frozen():
+	if immobile or is_frozen():
 		velocity = Vector2.ZERO
 		return
 	var spd := _base_speed * _slow_factor
@@ -375,7 +398,7 @@ func _on_hitbox_body_entered(body: Node) -> void:
 
 
 func _apply_contact(body: Node) -> void:
-	if not _alive or _contact_timer > 0.0 or is_charmed() or is_frozen():
+	if not _alive or not deals_contact_damage or _contact_timer > 0.0 or is_charmed() or is_frozen():
 		return
 	if body != null and body.has_method("receive_hit") and body.has_method("is_alive") and body.is_alive():
 		body.receive_hit(contact_damage)

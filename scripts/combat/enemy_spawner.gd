@@ -42,6 +42,17 @@ func stop() -> void:
 	enabled = false
 
 
+## Register an externally created enemy so aiming / alive_count see it.
+func track_enemy(enemy: Enemy) -> void:
+	if enemy == null or not is_instance_valid(enemy):
+		return
+	if not _alive.has(enemy):
+		_alive.append(enemy)
+	if not enemy.died.is_connected(_on_enemy_died):
+		enemy.died.connect(_on_enemy_died)
+	enemy_spawned.emit(enemy)
+
+
 func _physics_process(delta: float) -> void:
 	if not enabled or player == null or not is_instance_valid(player):
 		return

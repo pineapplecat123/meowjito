@@ -4,6 +4,8 @@ extends Control
 ## Ported disc physics inside a Control, no RigidBody2D.
 ## Ammo id is a string.
 
+signal ball_clicked(ammo_id: String)
+
 const GRAVITY := 1800.0
 const DEFAULT_RADIUS := 34.0
 const MIN_RADIUS := 20.0
@@ -27,10 +29,12 @@ var _pending_spawn: Array[String] = []  # queued until the box has a size
 var _bg_color := Color(0.16, 0.10, 0.07, 0.96)
 var _wall_color := Color(0.45, 0.28, 0.15, 1.0)
 var _rim_color := Color(0.86, 0.66, 0.36, 0.9)
+var _selected_index: int = -1
 
 
 func _ready() -> void:
-	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# Accept taps so a ball can be selected for delete.
+	mouse_filter = Control.MOUSE_FILTER_STOP
 	clip_contents = true
 	# Continue while the tree is paused.
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -62,7 +66,51 @@ func ball_radius() -> float:
 func clear_balls() -> void:
 	_balls.clear()
 	_pending_spawn.clear()
+	_selected_index = -1
 	queue_redraw()
+
+
+func clear_selection() -> void:
+	_selected_index = -1
+	queue_redraw()
+
+
+func selected_ammo_id() -> String:
+	if _selected_index < 0 or _selected_index >= _balls.size():
+		return ""
+	return str(_balls[_selected_index]["id"])
+
+
+func _ball_index_at(local_pos: Vector2) -> int:
+	# Topmost (later draw / higher index) wins when overlapping.
+	for i in range(_balls.size() - 1, -1, -1):
+		var b: Dictionary = _balls[i]
+		var pos: Vector2 = b["pos"]
+		var r: float = float(b["r"])
+		if local_pos.distance_to(pos) <= r:
+			return i
+	return -1
+
+
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		var st := event as InputEventScreenTouch
+		if st.pressed:
+			_try_select_at(st.position)
+	elif event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+			_try_select_at(mb.position)
+
+
+func _try_select_at(local_pos: Vector2) -> void:
+	var idx := _ball_index_at(local_pos)
+	if idx < 0:
+		return
+	_selected_index = idx
+	ball_clicked.emit(str(_balls[idx]["id"]))
+	queue_redraw()
+	accept_event()
 
 
 func _has_area() -> bool:
@@ -149,6 +197,10 @@ func _remove_one_ball(ammo_id: String) -> void:
 			best_i = i
 	if best_i >= 0:
 		_balls.remove_at(best_i)
+		if _selected_index == best_i:
+			_selected_index = -1
+		elif _selected_index > best_i:
+			_selected_index -= 1
 		_wake_all()
 
 
@@ -291,11 +343,14 @@ func _draw() -> void:
 	var font := UiFont.get_font()
 	if font == null:
 		font = get_theme_default_font()
-	for b in _balls:
+	for i in _balls.size():
+		var b: Dictionary = _balls[i]
 		var id := str(b["id"])
 		var pos: Vector2 = b["pos"]
 		var r: float = float(b["r"])
 		draw_circle(pos + Vector2(2, 3), r * 0.72, Color(0, 0, 0, 0.18))
+		if i == _selected_index:
+			draw_arc(pos, r * 1.05, 0.0, TAU, 40, Color(1.0, 0.85, 0.35, 0.95), 4.0, true)
 		PropShapes.draw(self, id, pos, r * 0.92, 1.0)
 	if _balls.is_empty() and _pending_spawn.is_empty() and font != null:
 		var empty := "背包是空的"

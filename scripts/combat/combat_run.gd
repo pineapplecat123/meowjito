@@ -34,8 +34,15 @@ var _showcase: PickupShowcase
 ## Prop taken off the ground while its close-up is showing; enters the backpack on close.
 var _pending_pickup_id: String = ""
 var _pending_pickup_pos: Vector2 = Vector2.ZERO
+## Sandbox: all props on the ground + one immobile dummy. No wave spawner.
+var sandbox_mode: bool = false
+var _sandbox_button: Button
+var _sandbox_dummy: Enemy
+var _bag_delete_button: Button
+var _selected_backpack_id: String = ""
 
 const PICKUP_REACH := 26.0
+const SANDBOX_DUMMY_HP := 9999.0
 ## Where the last enemy died, so harvest bonus drops land there too.
 var _last_kill_pos: Vector2 = Vector2.ZERO
 
@@ -263,14 +270,20 @@ func _finish_pickup_showcase(keep: bool) -> void:
 	_showcase = null
 	sc.queue_free()
 	var id := _pending_pickup_id
+	var pos := _pending_pickup_pos
 	_pending_pickup_id = ""
+	var put_back := false
 	if keep and id != "" and deck != null:
 		if deck.add_to_backpack(id, 1) > 0:
 			if _player:
 				_player.ingredient_gained.emit(id)
 		else:
 			# Filled up meanwhile: put it back on the ground.
-			spawn_ground_pickup(id, _pending_pickup_pos)
+			spawn_ground_pickup(id, pos)
+			put_back = true
+	# Sandbox: after the ground copy is truly gone, spawn a fresh one in place.
+	if sandbox_mode and id != "" and not put_back:
+		spawn_ground_pickup(id, pos)
 	# Stays paused if the backpack panel is still open.
 	_sync_pause()
 	_refresh_hud()
@@ -406,6 +419,32 @@ func _build_backpack_ui(root: Control) -> void:
 	root.add_child(_bag_button)
 	_bag_button.pressed.connect(toggle_backpack_panel)
 
+	# 开局已固定标准锡杯，不再弹出三选一，沙盘入口改放在左下角。
+	_sandbox_button = Button.new()
+	_sandbox_button.name = "SandboxButton"
+	_sandbox_button.text = "沙盘"
+	_sandbox_button.focus_mode = Control.FOCUS_NONE
+	_sandbox_button.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	_sandbox_button.offset_left = 16
+	_sandbox_button.offset_top = -110
+	_sandbox_button.offset_right = 156
+	_sandbox_button.offset_bottom = -24
+	_sandbox_button.mouse_filter = Control.MOUSE_FILTER_STOP
+	var ssb := StyleBoxFlat.new()
+	ssb.bg_color = Color(0.12, 0.28, 0.26, 0.96)
+	ssb.border_color = Color(0.55, 0.9, 0.75, 0.9)
+	ssb.set_border_width_all(3)
+	ssb.set_corner_radius_all(18)
+	var ssb_hover := ssb.duplicate() as StyleBoxFlat
+	ssb_hover.bg_color = Color(0.16, 0.36, 0.32, 0.98)
+	_sandbox_button.add_theme_stylebox_override("normal", ssb)
+	_sandbox_button.add_theme_stylebox_override("hover", ssb_hover)
+	_sandbox_button.add_theme_stylebox_override("pressed", ssb_hover)
+	_sandbox_button.add_theme_stylebox_override("focus", ssb)
+	UiFont.apply_to_control(_sandbox_button, 30)
+	root.add_child(_sandbox_button)
+	_sandbox_button.pressed.connect(enter_sandbox)
+
 	_bag_panel = PanelContainer.new()
 	_bag_panel.name = "BackpackPanel"
 	_bag_panel.visible = true
@@ -453,7 +492,37 @@ func _build_backpack_ui(root: Control) -> void:
 		return design.ingredient_color(id) if design else Color(0.85, 0.85, 0.88)
 	_bag_box.name_lookup = func(id: String) -> String:
 		return design.ingredient_name(id) if design else id
+	_bag_box.ball_clicked.connect(_on_backpack_ball_clicked)
 	vbox.add_child(_bag_box)
+	var hint := Label.new()
+	hint.name = "DeleteHint"
+	hint.text = "点一下选中，再按删除"
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UiFont.apply_to_control(hint, 22)
+	vbox.add_child(hint)
+	_bag_delete_button = Button.new()
+	_bag_delete_button.name = "DeleteButton"
+	_bag_delete_button.text = "删除"
+	_bag_delete_button.focus_mode = Control.FOCUS_NONE
+	_bag_delete_button.custom_minimum_size = Vector2(0, 72)
+	_bag_delete_button.mouse_filter = Control.MOUSE_FILTER_STOP
+	_bag_delete_button.process_mode = Node.PROCESS_MODE_ALWAYS
+	var dsb := StyleBoxFlat.new()
+	dsb.bg_color = Color(0.42, 0.16, 0.14, 0.96)
+	dsb.border_color = Color(1.0, 0.7, 0.55, 0.9)
+	dsb.set_border_width_all(3)
+	dsb.set_corner_radius_all(16)
+	var dsb_hover := dsb.duplicate() as StyleBoxFlat
+	dsb_hover.bg_color = Color(0.55, 0.22, 0.18, 0.98)
+	_bag_delete_button.add_theme_stylebox_override("normal", dsb)
+	_bag_delete_button.add_theme_stylebox_override("hover", dsb_hover)
+	_bag_delete_button.add_theme_stylebox_override("pressed", dsb_hover)
+	_bag_delete_button.add_theme_stylebox_override("focus", dsb)
+	UiFont.apply_to_control(_bag_delete_button, 30)
+	_bag_delete_button.pressed.connect(delete_selected_backpack_item)
+	vbox.add_child(_bag_delete_button)
 	_sync_bag_box()
 
 
@@ -569,7 +638,30 @@ func refresh_backpack_panel() -> void:
 	var title := _bag_panel.find_child("Title", true, false) as Label
 	if title:
 		var n := deck.backpack_count() if deck else 0
-		title.text = "背包 %d/%d（只读）" % [n, deck.backpack_max if deck else 12]
+		title.text = "背包 %d/%d" % [n, deck.backpack_max if deck else 12]
+	if _bag_delete_button:
+		_bag_delete_button.disabled = _selected_backpack_id == ""
+
+
+func _on_backpack_ball_clicked(ammo_id: String) -> void:
+	_selected_backpack_id = ammo_id
+	if _bag_delete_button:
+		_bag_delete_button.disabled = ammo_id == ""
+
+
+## Remove the selected draw-pile prop from the backpack (normal run and sandbox).
+func delete_selected_backpack_item() -> bool:
+	if deck == null or _selected_backpack_id == "":
+		return false
+	var id := _selected_backpack_id
+	if not deck.remove_one_from_backpack(id):
+		return false
+	_selected_backpack_id = ""
+	if _bag_box:
+		_bag_box.clear_selection()
+	_sync_bag_box()
+	_refresh_hud()
+	return true
 
 
 func _on_joystick_dir(dir: Vector2) -> void:
@@ -656,6 +748,26 @@ func _build_start_pick_ui(choices: PackedStringArray) -> void:
 	for id in choices:
 		box.add_child(_make_pick_card(str(id)))
 
+	var sandbox_btn := Button.new()
+	sandbox_btn.name = "SandboxButton"
+	sandbox_btn.text = "沙盘"
+	sandbox_btn.focus_mode = Control.FOCUS_NONE
+	sandbox_btn.custom_minimum_size = Vector2(560, 96)
+	var ssb := StyleBoxFlat.new()
+	ssb.bg_color = Color(0.12, 0.28, 0.26, 0.96)
+	ssb.border_color = Color(0.55, 0.9, 0.75, 0.9)
+	ssb.set_border_width_all(3)
+	ssb.set_corner_radius_all(22)
+	var ssb_hover := ssb.duplicate() as StyleBoxFlat
+	ssb_hover.bg_color = Color(0.16, 0.36, 0.32, 0.98)
+	sandbox_btn.add_theme_stylebox_override("normal", ssb)
+	sandbox_btn.add_theme_stylebox_override("hover", ssb_hover)
+	sandbox_btn.add_theme_stylebox_override("pressed", ssb_hover)
+	sandbox_btn.add_theme_stylebox_override("focus", ssb)
+	UiFont.apply_to_control(sandbox_btn, 40)
+	sandbox_btn.pressed.connect(enter_sandbox)
+	box.add_child(sandbox_btn)
+
 
 func _make_pick_card(id: String) -> Button:
 	var card := design.start_card(id)
@@ -721,7 +833,7 @@ func _make_pick_card(id: String) -> Button:
 
 ## 点选即定：设为本局杯子，开始刷怪与装填。本局不可在开局屏改杯。
 func choose_start_shaker(id: String) -> void:
-	if not awaiting_start_pick:
+	if not awaiting_start_pick or sandbox_mode:
 		return
 	if design and not design.has_shaker(id):
 		return
@@ -731,15 +843,99 @@ func choose_start_shaker(id: String) -> void:
 		_player.combat_locked = false
 	if _spawner and _running:
 		_spawner.enabled = true
+	_close_start_pick_layer()
+	_refresh_hud()
+
+
+## Enter sandbox from the opening screen: all props on the ground + one dummy.
+func enter_sandbox() -> void:
+	if sandbox_mode:
+		return
+	if not awaiting_start_pick and _sandbox_dummy != null:
+		return
+	sandbox_mode = true
+	awaiting_start_pick = false
+	var cup := design.default_shaker_id() if design else "tin"
+	if _player:
+		_player.equip_shaker(cup)
+		_player.combat_locked = false
+	if _spawner:
+		_spawner.enabled = false
+		_spawner.stop()
+		for enemy in _spawner.get_alive_enemies():
+			if enemy != null and is_instance_valid(enemy):
+				enemy.queue_free()
+	if _ground_layer:
+		for child in _ground_layer.get_children():
+			child.queue_free()
+	if _sandbox_button:
+		_sandbox_button.visible = false
+	_close_start_pick_layer()
+	_spawn_sandbox_layout()
+	_refresh_hud()
+
+
+func _close_start_pick_layer() -> void:
 	if _pick_layer:
 		var layer := _pick_layer.get_parent()
 		if layer:
 			layer.queue_free()
 		_pick_layer = null
-	_refresh_hud()
+
+
+func sandbox_dummy() -> Enemy:
+	return _sandbox_dummy
+
+
+func sandbox_ground_item_ids() -> PackedStringArray:
+	var out := PackedStringArray()
+	for p in ground_pickups():
+		out.append((p as GroundPickup).item_id)
+	out.sort()
+	return out
+
+
+func _spawn_sandbox_layout() -> void:
+	_spawn_sandbox_dummy()
+	_spawn_sandbox_props()
+
+
+func _spawn_sandbox_dummy() -> void:
+	if _entities == null or _player == null or balance == null:
+		return
+	var e := Enemy.new()
+	e.name = "SandboxDummy"
+	e.setup_training_dummy(balance, _player, Vector2(0, -220), SANDBOX_DUMMY_HP)
+	_entities.add_child(e)
+	if _spawner:
+		_spawner.track_enemy(e)
+	# Sandbox dummy should not feed the normal drop table.
+	e.died.connect(func(_ee: Enemy) -> void:
+		_sandbox_dummy = null
+		_refresh_hud()
+	, CONNECT_ONE_SHOT)
+	_sandbox_dummy = e
+
+
+func _spawn_sandbox_props() -> void:
+	if design == null:
+		return
+	var ids := design.all_ingredient_ids()
+	# Wider than two pickup reaches (player radius 30 + reach 26, doubled = 112),
+	# so walking up to one prop does not also enter a neighbor's pickup range.
+	var cols := 4
+	var spacing := 216.0
+	var start_x := -float(cols - 1) * spacing * 0.5
+	var start_y := 160.0
+	for i in ids.size():
+		var col := i % cols
+		var row := int(i / cols)
+		var pos := Vector2(start_x + float(col) * spacing, start_y + float(row) * spacing)
+		spawn_ground_pickup(str(ids[i]), pos)
 
 
 func _restart() -> void:
+	get_tree().paused = false
 	get_tree().reload_current_scene()
 
 
@@ -751,7 +947,7 @@ func _refresh_hud() -> void:
 	var stats := inventory.get_stats() if inventory else {}
 	var alive := _spawner.alive_count() if _spawner else 0
 	var hp_txt := "%.0f/%.0f" % [_player.hp, _player.max_hp]
-	var state := "战斗中" if _player.is_alive() else "已阵亡"
+	var state := "沙盘" if sandbox_mode else ("战斗中" if _player.is_alive() else "已阵亡")
 	var load_ids := _player.current_load_ids()
 	var load_txt := "空"
 	if not load_ids.is_empty():
@@ -784,5 +980,5 @@ func _refresh_hud() -> void:
 			float(stats.get(StatIds.RANGE, 0.0)),
 			float(stats.get(StatIds.MOVE_SPEED, 0.0)),
 		],
-		"下方居中摇杆移动；三槽装填→摇杯 merge→按杯型连射液体弹",
+		"下方居中摇杆移动；三槽装填→摇杯 merge→按杯型连射液体弹" if not sandbox_mode else "沙盘：地上道具可捡，原地再生；点背包道具可删除",
 	]))

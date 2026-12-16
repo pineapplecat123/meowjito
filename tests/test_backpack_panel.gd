@@ -28,7 +28,7 @@ func test_owned_counts_merges_backpack_discard_and_load() -> void:
 	assert_eq(by_id.get("mint", 0), 1)
 
 
-func test_backpack_button_toggles_readonly_panel() -> void:
+func test_backpack_button_toggles_panel() -> void:
 	var run := _run()
 	assert_not_null(run)
 	await get_tree().process_frame
@@ -65,8 +65,9 @@ func test_panel_lists_all_owned_with_catalog_names_and_effect() -> void:
 		assert_eq(run.design.ingredient_name("base_spirit"), "基酒")
 	run.toggle_backpack_panel()
 	await get_tree().process_frame
-	var buttons := run._bag_panel.find_children("*", "Button", true, false)
-	assert_eq(buttons.size(), 0, "panel is read-only: no buttons inside")
+	var del := run._bag_panel.find_child("DeleteButton", true, false) as Button
+	assert_not_null(del, "backpack has a delete button")
+	assert_eq(del.text, "删除")
 	run.toggle_backpack_panel()
 	assert_false(get_tree().paused)
 
@@ -231,3 +232,18 @@ func test_closed_backpack_settles_bullets_before_it_opens() -> void:
 	for p in box.ball_positions():
 		assert_gt(p.y, box.size.y * 0.5, "opening shows them already at the bottom")
 	run.toggle_backpack_panel()
+
+
+func test_delete_selected_backpack_item_in_normal_run() -> void:
+	var run := _run()
+	assert_not_null(run)
+	if run.awaiting_start_pick:
+		run.choose_start_shaker("tin")
+	await get_tree().process_frame
+	run.deck.clear()
+	assert_eq(run.deck.add_to_backpack("lemon", 2), 2)
+	run._selected_backpack_id = "lemon"
+	assert_true(run.delete_selected_backpack_item())
+	assert_eq(run.deck.backpack_count(), 1)
+	assert_eq(str(run.deck.backpack_ids()[0]), "lemon")
+	assert_eq(run._selected_backpack_id, "")
