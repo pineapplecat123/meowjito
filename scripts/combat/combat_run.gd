@@ -38,6 +38,9 @@ var _pending_pickup_pos: Vector2 = Vector2.ZERO
 var sandbox_mode: bool = false
 var _sandbox_button: Button
 var _sandbox_dummy: Enemy
+## Sandbox: props taken from the ground, waiting for the player to leave their
+## pickup range before a fresh copy respawns in place. Each entry: {"id", "pos"}.
+var _sandbox_pending_respawns: Array = []
 var _bag_delete_button: Button
 var _selected_backpack_id: String = ""
 
@@ -214,7 +217,26 @@ func ground_pickups() -> Array:
 
 
 func _physics_process(_delta: float) -> void:
+	_try_sandbox_respawns()
 	_try_pickup_nearby()
+
+
+## Sandbox: respawn a queued prop in place only after the player center is
+## farther than the pickup reach (player radius + PICKUP_REACH) from that spot.
+func _try_sandbox_respawns() -> void:
+	if not sandbox_mode or _sandbox_pending_respawns.is_empty():
+		return
+	if _player == null:
+		return
+	var reach := _player._radius + PICKUP_REACH
+	var still_waiting: Array = []
+	for entry in _sandbox_pending_respawns:
+		var pos: Vector2 = entry["pos"]
+		if _player.global_position.distance_to(pos) > reach:
+			spawn_ground_pickup(str(entry["id"]), pos)
+		else:
+			still_waiting.append(entry)
+	_sandbox_pending_respawns = still_waiting
 
 
 ## Walk-over pickup: nearest ground prop within reach opens the close-up.
@@ -281,9 +303,11 @@ func _finish_pickup_showcase(keep: bool) -> void:
 			# Filled up meanwhile: put it back on the ground.
 			spawn_ground_pickup(id, pos)
 			put_back = true
-	# Sandbox: after the ground copy is truly gone, spawn a fresh one in place.
+	# Sandbox: after the ground copy is truly gone, queue a fresh one in place.
+	# It only respawns once the player has walked out of that spot's pickup range,
+	# so standing still never re-triggers the close-up.
 	if sandbox_mode and id != "" and not put_back:
-		spawn_ground_pickup(id, pos)
+		_sandbox_pending_respawns.append({"id": id, "pos": pos})
 	# Stays paused if the backpack panel is still open.
 	_sync_pause()
 	_refresh_hud()

@@ -91,7 +91,10 @@ func test_sandbox_pickup_keep_respawns_same_id_in_place() -> void:
 	run.close_pickup_showcase()
 	await get_tree().process_frame
 	await get_tree().physics_frame
-	assert_true(Array(run.deck.backpack_ids()).has("lemon"))
+	var lemon_owned := Array(run.deck.backpack_ids()).has("lemon") or Array(run.deck.discard_ids()).has("lemon")
+	if run._player:
+		lemon_owned = lemon_owned or Array(run._player.current_load_ids()).has("lemon")
+	assert_true(lemon_owned, "kept lemon is owned, even if it was already loaded into the cup")
 	assert_eq(run.ground_pickups().size(), before_n, "kept prop respawns on the ground")
 	var again := false
 	for p in run.ground_pickups():
@@ -172,6 +175,97 @@ func test_sandbox_backpack_delete_works() -> void:
 	assert_true(run.delete_selected_backpack_item())
 	assert_eq(run.deck.backpack_count(), 1)
 	assert_eq(str(run.deck.backpack_ids()[0]), "chili")
+
+
+func _find_ground(run: CombatRun, id: String) -> GroundPickup:
+	for p in run.ground_pickups():
+		if (p as GroundPickup).item_id == id:
+			return p
+	return null
+
+
+func _has_ground_at(run: CombatRun, id: String, pos: Vector2) -> bool:
+	for p in run.ground_pickups():
+		var gp := p as GroundPickup
+		if gp.item_id == id and gp.global_position.distance_to(pos) < 1.0:
+			return true
+	return false
+
+
+func _frames(n: int) -> void:
+	for _i in range(n):
+		await get_tree().process_frame
+		await get_tree().physics_frame
+
+
+func _check_waits_until_player_leaves(id: String, keep: bool) -> void:
+	var run := _main_run()
+	assert_not_null(run)
+	await get_tree().process_frame
+	run._player.global_position = Vector2(0, -80)
+	run.enter_sandbox()
+	await get_tree().process_frame
+	run.deck.clear()
+	_sync_refresh(run)
+	var before_n := run.ground_pickups().size()
+	var target := _find_ground(run, id)
+	assert_not_null(target)
+	var pos := target.global_position
+	run._player.global_position = pos
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	assert_true(run.pickup_showcase_visible())
+	assert_eq(run.ground_pickups().size(), before_n - 1)
+	# Close the close-up while still standing on the spot.
+	if keep:
+		run.close_pickup_showcase()
+	else:
+		run.discard_pickup_showcase()
+	await _frames(10)
+	assert_false(_has_ground_at(run, id, pos), "just taken: spot stays empty")
+	assert_eq(run.ground_pickups().size(), before_n - 1)
+	# Still inside the pickup range: no respawn.
+	var reach := run._player._radius + run.PICKUP_REACH
+	run._player.global_position = pos + Vector2(reach - 2.0, 0)
+	await _frames(10)
+	assert_false(_has_ground_at(run, id, pos), "inside pickup range: still empty")
+	assert_eq(run.ground_pickups().size(), before_n - 1)
+	assert_false(run.pickup_showcase_visible())
+	# Walked out of the pickup range: same id respawns in place.
+	run._player.global_position = pos + Vector2(reach + 4.0, 0)
+	await _frames(4)
+	assert_true(_has_ground_at(run, id, pos), "after leaving: %s respawns in place" % id)
+	assert_eq(run.ground_pickups().size(), before_n)
+
+
+func test_sandbox_keep_respawns_only_after_player_leaves() -> void:
+	await _check_waits_until_player_leaves("lemon", true)
+
+
+func test_sandbox_discard_respawns_only_after_player_leaves() -> void:
+	await _check_waits_until_player_leaves("mint", false)
+
+
+func test_sandbox_standing_still_does_not_reopen_closeup() -> void:
+	var run := _main_run()
+	assert_not_null(run)
+	await get_tree().process_frame
+	run._player.global_position = Vector2(0, -80)
+	run.enter_sandbox()
+	await get_tree().process_frame
+	run.deck.clear()
+	_sync_refresh(run)
+	var target := _find_ground(run, "lemon")
+	assert_not_null(target)
+	var pos := target.global_position
+	run._player.global_position = pos
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	assert_true(run.pickup_showcase_visible())
+	run.close_pickup_showcase()
+	await _frames(60)
+	assert_false(run.pickup_showcase_visible(), "standing on the spot does not reopen the close-up")
+	assert_false(_has_ground_at(run, "lemon", pos))
 
 
 func _sync_refresh(run: CombatRun) -> void:
