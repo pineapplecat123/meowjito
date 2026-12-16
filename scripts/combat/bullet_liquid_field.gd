@@ -2,14 +2,13 @@ extends Node2D
 class_name BulletLiquidField
 
 ## In-flight bullets drawn as a metaball density field.
-## Physics: closed ring of 12 spring nodes. Forward nodes lead; neighbor
-## springs carry the pull; the rear lags; underdamped stretch/retract with
-## irregular asymmetric kicks and a slow left/right sway so the silhouette
-## is not a stamped mirror teardrop every frame.
-## Flight rest shape pinches the rear toward the axis so the ring settles
-## into a teardrop (round nose, pointed tail) instead of a long capsule.
-## Tail also sheds small code-driven liquid blobs into the same density
-## field; they lag behind, shrink, and vanish. Visual only.
+## Physics: closed ring of 12 spring nodes. Rest shape is a soft circle.
+## Movement direction and speed tug the surface: forward nodes lead, the
+## rear lags, underdamped stretch/retract with irregular asymmetric kicks
+## and a slow left/right sway. Faster flight deforms more; slowing lets
+## the ball settle back toward round. No baked teardrop rest shape.
+## Rear of the soft ball also sheds small code-driven liquid blobs into
+## the same density field; they lag behind, shrink, and vanish. Visual only.
 ## When a bullet stops being drawn (hit and removed, landing splat over,
 ## drill over), the body bursts into several small burst beads in the same
 ## density field; they scatter outward, slow down, shrink and fade.
@@ -21,11 +20,8 @@ const PAD := 140.0
 const RING := 12
 const SKIN := 16
 
-## How hard the rear rest radius shrinks toward a tip (at REF_SPEED).
-const TAIL_PINCH := 0.82
-## Extra lateral spring on the rear so the tip stays on the flight axis.
-## Mild rearward drive on the rear arc (helps the tip trail behind).
-const DRIVE_TAIL := 6.0
+## Flight lead/lag scale (also used as documentation of the soft-drag feel).
+## Actual per-step drive lives inside _step_springs.
 
 
 var _rect: ColorRect
@@ -235,30 +231,17 @@ func _rest_angle(i: int) -> float:
 	return -PI + float(i) * TAU / float(RING)
 
 
-func _rest_point(i: int, speed_frac: float) -> Vector2:
-	## Speed-aware rest target: unit circle at rest; while flying, only the
-	## rear arc pinches toward the axis so springs settle into a teardrop
-	## (round nose, pointed tail). Not an analytic droplet skin swap.
+func _rest_point(i: int, _speed_frac: float) -> Vector2:
+	## Soft-ball rest target: always the unit circle. Speed must not bake a
+	## teardrop into the rest shape — flight deformation comes only from
+	## spring drive (front pulled by motion, rear lags).
 	var ang := _rest_angle(i)
-	var fw := maxf(cos(ang), 0.0)
-	var rw := maxf(-cos(ang), 0.0)
-	var s := clampf(speed_frac, 0.0, 1.8)
-	# Compact teardrop: keep overall length close to a circle so high speed
-	# does not read as a long capsule. Rear y collapses into a tip.
-	var y_scale := 1.0 - TAIL_PINCH * minf(s, 1.35) * pow(rw, 0.95)
-	y_scale = clampf(y_scale, 0.10, 1.0)
-	# Nose stays near the unit circle; tip only a little aft of -1.
-	var x := cos(ang) - 0.18 * minf(s, 1.35) * pow(rw, 1.5)
-	var y := sin(ang) * y_scale
-	# Slight nose fullness (radial), not forward stretch.
-	x += 0.06 * minf(s, 1.0) * fw * cos(ang)
-	y += 0.06 * minf(s, 1.0) * fw * sin(ang)
-	return Vector2(x, y)
+	return Vector2(cos(ang), sin(ang))
 
 
 func _settle_springs(st: Dictionary, speed_frac: float) -> void:
-	## Start a new bullet already settled in its flight teardrop instead of a
-	## circle, so the muzzle does not begin with a collapse transient.
+	## Start a new bullet on the circular rest. Flight drive then tugs it into
+	## a soft dragged ball — no baked teardrop at the muzzle.
 	var px: PackedFloat32Array = st["px"]
 	var py: PackedFloat32Array = st["py"]
 	var vx: PackedFloat32Array = st["vx"]
@@ -300,13 +283,13 @@ func _recenter(px: PackedFloat32Array, py: PackedFloat32Array, vx: PackedFloat32
 
 func _step_springs(st: Dictionary, speed: float, delta: float) -> void:
 	## Closed chain of spring segments.
-	## Every spring's rest state is the speed-aware teardrop rest shape:
-	## - neighbor springs use the rest chord between the two rest points,
-	## - bending keeps each node's rest curvature (offset from neighbor midpoint),
-	## - shape memory pulls nodes to their rest points.
-	## Forces agree on one teardrop (no fighting pinch). Damping is underdamped
-	## enough for visible elastic wobble, plus irregular asymmetric kicks and a
-	## slow left/right sway, without swinging back into a round blob.
+	## Rest state is always the unit circle:
+	## - neighbor springs use circular rest chords,
+	## - bending keeps circular curvature,
+	## - shape memory pulls nodes back toward the circle.
+	## Motion direction/speed add lead/lag drive so the soft surface is
+	## tugged into an elongated blob; slowing relaxes it back to round.
+	## Underdamped damping + irregular kicks + sway keep it soft and wobbly.
 	var dt_frame := clampf(delta, 0.0, 0.05)
 	var steps := 4
 	var dt := dt_frame / float(steps)
@@ -321,14 +304,15 @@ func _step_springs(st: Dictionary, speed: float, delta: float) -> void:
 
 	const K_EDGE := 52.0
 	const K_BEND := 30.0
-	const K_SHAPE := 26.0
-	# Underdamped vs the near-critical 9.0: skin flexes and recovers visibly,
-	# while shape memory still holds the teardrop (see droplet stability test).
+	# Shape memory toward the circle. Soft ball stays a mild oval under drag
+	# (about 1.2–1.4× longer than wide at cruise), not a long sausage.
+	const K_SHAPE := 30.0
 	const DAMP := 5.6
-	# Gentle lead/lag: front nodes pull a little forward, rear nodes trail a
-	# little. Kept small so it does not stretch the drop into a capsule.
-	const DRIVE := 3.0
-	const DRIVE_TAIL := 2.0
+	# Soft-ball drag: front pulled by motion, rear lags.
+	const DRIVE := 4.0
+	const DRIVE_TAIL := 3.0
+	# Mild lateral squash at speed.
+	const SQUASH := 2.0
 	# Slow side-to-side sway of the mid-body (left/right out of phase).
 	const SWAY_AMP := 5.5
 	const SWAY_HZ := 1.55
@@ -347,7 +331,7 @@ func _step_springs(st: Dictionary, speed: float, delta: float) -> void:
 			var fw := maxf(cos(ang), 0.0)
 			var rw := maxf(-cos(ang), 0.0)
 
-			# Neighbor springs: rest length = chord of the teardrop rest shape.
+			# Neighbor springs: rest length = chord of the unit circle.
 			for step_i in range(2):
 				var step: int = -1 if step_i == 0 else 1
 				var j: int = (i + step + RING) % RING
@@ -358,27 +342,28 @@ func _step_springs(st: Dictionary, speed: float, delta: float) -> void:
 				if dist > 0.0001:
 					f += -K_EDGE * (dist - rest_len) * (d / dist)
 
-			# Bending: keep the rest curvature (teardrop tip stays pointed,
-			# nose stays round) instead of the circle's.
+			# Bending: keep circular rest curvature.
 			var ip: int = (i + RING - 1) % RING
 			var inn: int = (i + 1) % RING
 			var mid := 0.5 * (Vector2(px[ip], py[ip]) + Vector2(px[inn], py[inn]))
 			var rest_mid := 0.5 * (_rest_point(ip, speed_frac) + _rest_point(inn, speed_frac))
-			var kb := K_BEND * (1.0 + 0.3 * fw)
+			var kb := K_BEND
 			f += kb * ((mid - p) - (rest_mid - rest))
 
-			# Shape memory toward the teardrop rest.
-			f += K_SHAPE * (rest - p)
+			# Shape memory toward the circle (stronger when slow → settle round).
+			var k_shape := K_SHAPE * lerpf(1.10, 0.78, clampf(speed_frac / 1.25, 0.0, 1.0))
+			f += k_shape * (rest - p)
 
-			# Mild flight lead / trail.
+			# Soft-ball flight drag: leading face pulled by motion, rear lags.
 			f.x += DRIVE * speed_frac * fw
 			f.x -= DRIVE_TAIL * speed_frac * rw
+			# Slight sideways squash at speed (soft ball, not a hard ellipse bake).
+			f.y -= SQUASH * speed_frac * sin(ang) * absf(sin(ang))
 
-			# Asymmetric sway: left and right equator out of phase, rear tip
-			# almost untouched so the pointed tail stays closed.
+			# Asymmetric sway over the whole soft ball (rear included).
 			var sway_t := float(st.get("sway_t", 0.0))
 			var side := sin(ang) # +1 left / -1 right in local frame
-			var mid_w := maxf(1.0 - rw * 1.4, 0.0) * (0.35 + 0.65 * absf(side))
+			var mid_w := (0.45 + 0.55 * absf(side)) * (0.55 + 0.45 * (1.0 - rw))
 			var sway := sin(sway_t * TAU * SWAY_HZ + 0.55 * signf(side)) * SWAY_AMP
 			# Lateral in local coords (y); a touch of radial so it isn't a rigid lean.
 			f.y += sway * mid_w * speed_frac
@@ -398,19 +383,15 @@ func _step_springs(st: Dictionary, speed: float, delta: float) -> void:
 		# Recenter so the liquid stays on the bullet. Relative lead/lag remains.
 		_recenter(px, py, vx, vy)
 
-	# Living wobble kicks: irregular surface-tension motion. Stronger and more
-	# frequent than the stamped-look version, with left/right out-of-phase pairs
-	# so the silhouette stops looking mirror-symmetric every frame.
+	# Living wobble kicks: irregular surface-tension motion all around the
+	# soft ball, with left/right out-of-phase pairs so it is not mirror-stamped.
 	st["sway_t"] = float(st.get("sway_t", 0.0)) + dt_frame
 	var wait := float(st["kick_wait"]) - dt_frame
 	if wait <= 0.0:
 		# Keep some flight attenuation, but leave enough energy to read on camera.
-		var lively := lerpf(1.0, 0.62, clampf(speed_frac / 1.2, 0.0, 1.0))
-		var amp := rng.randf_range(0.75, 1.45) * lively
+		var lively := lerpf(1.0, 0.72, clampf(speed_frac / 1.2, 0.0, 1.0))
+		var amp := rng.randf_range(0.70, 1.35) * lively
 		var idx := rng.randi_range(0, RING - 1)
-		# Prefer mid-body / equator over the tip so the pointed tail holds.
-		if rng.randf() < 0.55:
-			idx = rng.randi_range(2, 9)
 		var radial := Vector2(px[idx], py[idx])
 		if radial.length_squared() < 0.0001:
 			radial = Vector2(cos(_rest_angle(idx)), sin(_rest_angle(idx)))
@@ -422,9 +403,6 @@ func _step_springs(st: Dictionary, speed: float, delta: float) -> void:
 			kick_dir = radial
 		else:
 			kick_dir = kick_dir.normalized()
-		# Rear tip still protected — do not knock the teardrop open.
-		var rear_scale := 1.0 - 0.72 * maxf(-cos(_rest_angle(idx)), 0.0)
-		amp *= rear_scale
 		vx[idx] += kick_dir.x * amp
 		vy[idx] += kick_dir.y * amp
 		var n0: int = (idx + RING - 1) % RING
@@ -436,8 +414,7 @@ func _step_springs(st: Dictionary, speed: float, delta: float) -> void:
 		# Opposite-side counter-kick (out of phase) breaks left/right mirror.
 		if rng.randf() < 0.7:
 			var opp: int = (idx + RING / 2) % RING
-			var opp_scale := 1.0 - 0.72 * maxf(-cos(_rest_angle(opp)), 0.0)
-			var opp_amp := amp * rng.randf_range(0.45, 0.85) * opp_scale
+			var opp_amp := amp * rng.randf_range(0.45, 0.85)
 			var opp_dir := Vector2(-kick_dir.x, -kick_dir.y) * 0.55 + tang2 * rng.randf_range(-0.8, 0.8)
 			if opp_dir.length_squared() > 0.0001:
 				opp_dir = opp_dir.normalized()
@@ -503,22 +480,15 @@ func _spline_skin(px: PackedFloat32Array, py: PackedFloat32Array) -> PackedFloat
 			if uu >= -0.001 and uu <= 1.001 and tt > 0.0:
 				best = maxf(best, tt)
 		skin[s] = clampf(best, 0.40, 3.0)
-	return _sharpen_tail_skin(_smooth_skin(_blunt_nose_skin(skin)))
+	# Soft ball: do not re-pinch a pointed tip after smoothing.
+	return _smooth_skin(_blunt_nose_skin(skin))
 
 
 
 func _sharpen_tail_skin(skin: PackedFloat32Array) -> PackedFloat32Array:
-	## Gaussian smooth rounds the tip off. Re-pinch the rear-quarter samples
-	## so the silhouette keeps a pointed tail after smoothing. Springs still
-	## own the motion; this only restores tip contrast the blur removed.
-	var n := skin.size()
-	var out := skin.duplicate()
-	# Indices near tail (0): 1, n-1, 2, n-2.
-	for k in [1, n - 1]:
-		out[k] = lerpf(out[k], minf(out[k], out[0] * 0.78), 0.55)
-	for k in [2, n - 2]:
-		out[k] = lerpf(out[k], minf(out[k], out[0] * 0.88), 0.35)
-	return out
+	## Unused for soft-ball silhouette (kept so older call sites / tools do
+	## not break). Soft ball must not force a pointed tip after smoothing.
+	return skin.duplicate()
 
 
 func _blunt_nose_skin(skin: PackedFloat32Array) -> PackedFloat32Array:
@@ -601,7 +571,7 @@ func _visual_state(b: Bullet, target_dir: Vector2, speed: float, delta: float) -
 	else:
 		lagged_dir = lagged_dir.normalized()
 	st["dir"] = lagged_dir
-	# Landing splat: let springs relax toward a circle (no flight drive / pinch).
+	# Landing splat: let springs relax toward the circle (no flight drive).
 	var drive_speed := 0.0 if b.is_landing() else speed
 	_step_springs(st, drive_speed, delta)
 	_vis[id] = st
@@ -615,16 +585,16 @@ const MAX_DROPS_PER_BULLET := 2
 
 
 func _tail_tip_world(b: Bullet, dir: Vector2, skin: PackedFloat32Array) -> Vector2:
+	## Rear surface of the soft ball along -flight direction (skin sample 0).
 	var tail_skin := float(skin[0]) if skin.size() > 0 else 1.0
 	return b.global_position - dir * (VISIBLE_K * b.liquid_visual_radius() * tail_skin)
 
 
 func _maybe_squeeze(b: Bullet, dir: Vector2, speed: float, st: Dictionary, delta: float) -> void:
-	## Squeeze a small liquid blob out of the tail tip into the same metaball
-	## field. It is born centered on the tail tip at a tiny radius, so it is
-	## merged with the body as a small bulge on the tip, then swells gradually
-	## to full size while still merged. After that it slips backward: a thin
-	## neck forms and breaks, and the free blob slowly shrinks away.
+	## Squeeze a small liquid blob out of the rear of the soft ball into the
+	## same metaball field (rear = opposite flight direction; not a pointed
+	## tip). Born centered on the rear surface at a tiny radius, merged as a
+	## small bulge, then swells, slips backward with a thin neck, and shrinks.
 	var speed_frac := clampf(speed / REF_SPEED, 0.0, 1.8)
 	if speed_frac < 0.18:
 		return
