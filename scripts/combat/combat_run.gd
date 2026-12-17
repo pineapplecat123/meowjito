@@ -44,6 +44,28 @@ var _sandbox_pending_respawns: Array = []
 var _bag_delete_button: Button
 var _selected_backpack_id: String = ""
 
+## ---- 昼夜循环 + 营地仓储（主玩法；沙盘模式跳过）----
+var day_night: DayNightCycle
+var camp: CampStorage
+var _loot_layer: Node2D
+var _bar_zone_center: Vector2 = Vector2(0, 280)
+var _bar_zone_radius: float = 160.0
+var _bar_marker: Node2D
+var _day_hud_extra: Label
+var _start_business_button: Button
+var _bar_panel_button: Button
+var _bar_panel: PanelContainer
+var _bar_panel_open: bool = false
+var _game_over_kind: String = "" # "" | "victory" | "defeat" | "dead_waiting_restart"
+var _dn_hud_accum: float = 0.0
+## Cylinder：营地场景 / 炮塔 / 昼夜刷怪
+var camp_layout: CampLayout
+var turret_system: TurretSystem
+var phase_spawner: PhaseSpawner
+var _bottle_layer: Node2D
+var wine_bottles_spawned: int = 0
+const BAR_REVIVE_POS := Vector2(0, 280)
+
 const PICKUP_REACH := 26.0
 const SANDBOX_DUMMY_HP := 9999.0
 ## Where the last enemy died, so harvest bonus drops land there too.
@@ -64,6 +86,7 @@ func _ready() -> void:
 	_build_player()
 	_build_spawner()
 	_build_ui()
+	_init_day_night_systems()
 	_begin_start_pick_if_needed()
 	_refresh_hud()
 
@@ -100,6 +123,13 @@ func _build_world() -> void:
 	_ground_layer = Node2D.new()
 	_ground_layer.name = "GroundDrops"
 	_world.add_child(_ground_layer)
+	_loot_layer = Node2D.new()
+	_loot_layer.name = "LootDrops"
+	_world.add_child(_loot_layer)
+	_bottle_layer = Node2D.new()
+	_bottle_layer.name = "WineBottles"
+	_world.add_child(_bottle_layer)
+	_build_bar_zone_marker()
 	_entities = Node2D.new()
 	_entities.name = "Entities"
 	_world.add_child(_entities)
@@ -156,6 +186,26 @@ func _build_spawner() -> void:
 func _try_drop(enemy: Enemy) -> void:
 	if design == null or deck == null or enemy == null:
 		return
+	# 昼夜掉落：白天杯材，夜晚金币。抱酒恶魔改掉可捡酒瓶。
+	var is_demon := enemy is WineDemon or enemy.has_meta("wine_demon")
+	if is_demon:
+		var carrying := false
+		var drop_pos := enemy.global_position
+		if enemy is WineDemon:
+			var demon := enemy as WineDemon
+			carrying = demon.carrying_bottle
+			if carrying:
+				demon.carrying_bottle = false
+		elif enemy.get("carrying_bottle") == true:
+			carrying = true
+			enemy.set("carrying_bottle", false)
+		if carrying:
+			_spawn_wine_bottle_at(drop_pos)
+	elif not sandbox_mode and day_night != null and camp != null:
+		if day_night.phase == DayNightCycle.Phase.NIGHT:
+			grant_gold_drop(1)
+		elif day_night.phase == DayNightCycle.Phase.DAY:
+			grant_cup_material_drop(1)
 	var kind := enemy.tier if enemy.tier != "" else "normal"
 	var ids := DropTable.roll_drops(design, kind, _drop_rng)
 	var equipped := _player.equipped_shaker_id if _player else ""
@@ -216,9 +266,16 @@ func ground_pickups() -> Array:
 	return out
 
 
-func _physics_process(_delta: float) -> void:
+func _physics_process(delta: float) -> void:
 	_try_sandbox_respawns()
 	_try_pickup_nearby()
+	_try_loot_pickup()
+	if not sandbox_mode:
+		_update_bar_presence()
+		_tick_day_night(delta)
+		_apply_prep_fence_clamp()
+		_try_wine_bottle_pickup()
+		_update_turret_preview_follow()
 
 
 ## Sandbox: respawn a queued prop in place only after the player center is
@@ -405,6 +462,7 @@ func _build_ui() -> void:
 	)
 	_joystick.direction_changed.connect(_on_joystick_dir)
 	_build_backpack_ui(root)
+	_build_day_night_ui(root)
 
 
 ## Backpack panel: slides in from the right, shows only the draw pile.
@@ -603,7 +661,9 @@ func _sync_pause() -> void:
 	var hud := get_node_or_null("HUD")
 	if hud:
 		hud.process_mode = Node.PROCESS_MODE_ALWAYS
-	get_tree().paused = backpack_panel_visible() or pickup_showcase_visible()
+	# 夜晚边守边建：吧台面板打开也不暂停。
+	var bar_pauses := _bar_panel_open and day_night != null and day_night.phase == DayNightCycle.Phase.PREP
+	get_tree().paused = backpack_panel_visible() or pickup_showcase_visible() or bar_pauses
 
 
 func backpack_panel_visible() -> bool:
@@ -747,12 +807,29 @@ func _on_joystick_dir(dir: Vector2) -> void:
 
 
 func _on_player_died() -> void:
+	if _player:
+		_player.set_move_intent(Vector2.ZERO)
+	# 主玩法：掉落随身资源，有酒则吧台复活；沙盘仍直接结束。
+	if not sandbox_mode and day_night != null:
+		_spawn_death_loot_bag()
+		var revived := day_night.on_player_died()
+		if revived:
+			_revive_player_at_bar()
+			_refresh_hud()
+			return
+		_game_over_kind = "defeat"
+		_running = false
+		if _spawner:
+			_spawner.stop()
+		_show_end_overlay(false)
+		_refresh_hud()
+		return
 	_running = false
 	if _spawner:
 		_spawner.stop()
-	if _player:
-		_player.set_move_intent(Vector2.ZERO)
+	_game_over_kind = "dead_waiting_restart"
 	_overlay.visible = true
+	_overlay.text = "你挂了\n点摇杆外任意处或按 R 重开"
 	_refresh_hud()
 
 
@@ -930,10 +1007,24 @@ func enter_sandbox() -> void:
 		return
 	sandbox_mode = true
 	awaiting_start_pick = false
+	_set_day_night_ui_visible(false)
+	_bar_panel_open = false
+	if _bar_panel:
+		_bar_panel.visible = false
 	var cup := design.default_shaker_id() if design else "tin"
 	if _player:
 		_player.equip_shaker(cup)
 		_player.combat_locked = false
+	if phase_spawner:
+		phase_spawner.enabled = false
+	if turret_system:
+		turret_system.cancel_placement()
+		turret_system.visible = false
+	if camp_layout:
+		camp_layout.visible = false
+	if _bottle_layer:
+		for child in _bottle_layer.get_children():
+			child.queue_free()
 	if _spawner:
 		_spawner.enabled = false
 		_spawner.stop()
@@ -1046,14 +1137,666 @@ func _refresh_hud() -> void:
 		for fid in st.flag_ids():
 			parts.append("%s×%d" % [fid, st.tier(fid)])
 		flags_txt = ", ".join(parts)
-	_hud_label.text = "\n".join(PackedStringArray([
+	var lines: Array[String] = [
 		"meowjito v%s  %s  %s" % [GameVersion.STRING, state, _player.get_phase_name()],
-		"生命 %s   击杀 %d   场上敌人 %d" % [hp_txt, _kills, alive],
-		"背包 %d/%d   弃牌 %d   本轮 %s" % [deck.backpack_count(), deck.backpack_max, deck.discard_count(), load_txt],
-		"杯子 %s  %d发/%s   shotState %s" % [cup_name, shots, pattern, flags_txt],
-		"射程 %.0f  移速 %.0f" % [
-			float(stats.get(StatIds.RANGE, 0.0)),
-			float(stats.get(StatIds.MOVE_SPEED, 0.0)),
-		],
-		"下方居中摇杆移动；三槽装填→摇杯 merge→按杯型连射液体弹" if not sandbox_mode else "沙盘：地上道具可捡，原地再生；点背包道具可删除",
+	]
+	if not sandbox_mode and day_night != null:
+		var ot := "  超时" if day_night.is_overtime else ""
+		lines.append("第 %d/%d 天  %s  %s%s" % [
+			day_night.day, DayNightCycle.MAX_DAYS, day_night.clock_text(), day_night.phase_name(), ot
+		])
+		lines.append("酒 %d/%d   金币 %d   杯材 %d（仓 %d）" % [
+			day_night.bar_bottles, day_night.max_bottles,
+			camp.gold if camp else 0,
+			camp.carried_cup_materials if camp else 0,
+			camp.warehouse_cup_materials if camp else 0,
+		])
+	lines.append("生命 %s   击杀 %d   场上敌人 %d" % [hp_txt, _kills, alive])
+	lines.append("背包 %d/%d   弃牌 %d   本轮 %s" % [deck.backpack_count(), deck.backpack_max, deck.discard_count(), load_txt])
+	lines.append("杯子 %s  %d发/%s   shotState %s" % [cup_name, shots, pattern, flags_txt])
+	lines.append("射程 %.0f  移速 %.0f" % [
+		float(stats.get(StatIds.RANGE, 0.0)),
+		float(stats.get(StatIds.MOVE_SPEED, 0.0)),
+	])
+	if sandbox_mode:
+		lines.append("沙盘：地上道具可捡，原地再生；点背包道具可删除")
+	elif day_night != null and day_night.phase == DayNightCycle.Phase.PREP:
+		lines.append("准备阶段：整理背包/仓库、合成空杯、放置炮塔，点「开始营业」进入夜晚")
+	elif day_night != null and day_night.phase == DayNightCycle.Phase.NIGHT:
+		lines.append("夜晚守卫：边守边建；打怪掉金币")
+	else:
+		lines.append("白天搜打撤：收集杯材和道具，天黑前回家；超时未归会掉血")
+	_hud_label.text = "\n".join(PackedStringArray(lines))
+	_refresh_day_night_controls()
+
+
+## ---- 昼夜循环 / 营地仓储 / 吧台 UI / 死亡掉落 ----
+
+func _init_day_night_systems() -> void:
+	day_night = DayNightCycle.new()
+	camp = CampStorage.new()
+	camp.bind_deck(deck)
+	day_night.phase_changed.connect(func(_p: int, _n: int) -> void:
+		_on_day_night_phase_changed()
+		_refresh_hud()
+	)
+	day_night.day_changed.connect(func(_d: int) -> void: _refresh_hud())
+	day_night.overtime_changed.connect(func(_a: bool) -> void: _refresh_hud())
+	day_night.bottles_changed.connect(func(cur: int, mx: int) -> void:
+		if camp_layout:
+			camp_layout.sync_bottles(cur, mx)
+		_refresh_hud()
+	)
+	day_night.game_ended.connect(_on_day_night_game_ended)
+	camp.changed.connect(_refresh_hud)
+	_build_camp_systems()
+	_set_day_night_ui_visible(not sandbox_mode)
+
+
+func _build_bar_zone_marker() -> void:
+	var marker := BarZoneMarker.new()
+	marker.name = "BarZone"
+	marker.z_index = -1
+	marker.configure(_bar_zone_radius)
+	_world.add_child(marker)
+	marker.position = _bar_zone_center
+	_bar_marker = marker
+
+
+func _build_day_night_ui(root: Control) -> void:
+	_start_business_button = Button.new()
+	_start_business_button.name = "StartBusinessButton"
+	_start_business_button.text = "开始营业"
+	_start_business_button.focus_mode = Control.FOCUS_NONE
+	_start_business_button.visible = false
+	_start_business_button.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_start_business_button.offset_left = -120
+	_start_business_button.offset_top = 300
+	_start_business_button.offset_right = 120
+	_start_business_button.offset_bottom = 370
+	UiFont.apply_to_control(_start_business_button, 28)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.55, 0.28, 0.12, 0.95)
+	sb.border_color = Color(1.0, 0.85, 0.45, 0.95)
+	sb.set_border_width_all(3)
+	sb.set_corner_radius_all(16)
+	_start_business_button.add_theme_stylebox_override("normal", sb)
+	_start_business_button.add_theme_stylebox_override("hover", sb)
+	_start_business_button.add_theme_stylebox_override("pressed", sb)
+	root.add_child(_start_business_button)
+	_start_business_button.pressed.connect(_on_start_business_pressed)
+
+	_bar_panel_button = Button.new()
+	_bar_panel_button.name = "BarPanelButton"
+	_bar_panel_button.text = "吧台"
+	_bar_panel_button.focus_mode = Control.FOCUS_NONE
+	_bar_panel_button.visible = false
+	_bar_panel_button.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	_bar_panel_button.offset_left = 170
+	_bar_panel_button.offset_top = -110
+	_bar_panel_button.offset_right = 310
+	_bar_panel_button.offset_bottom = -24
+	UiFont.apply_to_control(_bar_panel_button, 28)
+	var bb := StyleBoxFlat.new()
+	bb.bg_color = Color(0.28, 0.18, 0.12, 0.95)
+	bb.border_color = Color(0.95, 0.75, 0.4, 0.9)
+	bb.set_border_width_all(3)
+	bb.set_corner_radius_all(18)
+	_bar_panel_button.add_theme_stylebox_override("normal", bb)
+	_bar_panel_button.add_theme_stylebox_override("hover", bb)
+	_bar_panel_button.add_theme_stylebox_override("pressed", bb)
+	root.add_child(_bar_panel_button)
+	_bar_panel_button.pressed.connect(toggle_bar_panel)
+
+	_bar_panel = PanelContainer.new()
+	_bar_panel.name = "BarPanel"
+	_bar_panel.visible = false
+	_bar_panel.set_anchors_preset(Control.PRESET_CENTER)
+	_bar_panel.offset_left = -260
+	_bar_panel.offset_top = -280
+	_bar_panel.offset_right = 260
+	_bar_panel.offset_bottom = 220
+	var panel_sb := StyleBoxFlat.new()
+	panel_sb.bg_color = Color(0.1, 0.09, 0.12, 0.96)
+	panel_sb.border_color = Color(0.95, 0.8, 0.45, 0.9)
+	panel_sb.set_border_width_all(3)
+	panel_sb.set_corner_radius_all(18)
+	_bar_panel.add_theme_stylebox_override("panel", panel_sb)
+	root.add_child(_bar_panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.name = "BarVBox"
+	vbox.add_theme_constant_override("separation", 10)
+	_bar_panel.add_child(vbox)
+
+	var title := Label.new()
+	title.name = "BarTitle"
+	title.text = "吧台"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UiFont.apply_to_control(title, 30)
+	vbox.add_child(title)
+
+	var info := Label.new()
+	info.name = "BarInfo"
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	UiFont.apply_to_control(info, 20)
+	vbox.add_child(info)
+
+	_add_bar_action(vbox, "CraftCupButton", "合成空杯（1杯材）", craft_empty_cup_from_bar)
+	_add_bar_action(vbox, "DepositMatsButton", "杯材全部存仓", deposit_all_materials_from_bar)
+	_add_bar_action(vbox, "BuyShakerButton", "扩展摇酒器槽位", buy_shaker_upgrade_from_bar)
+	_add_bar_action(vbox, "BuyBagButton", "扩展背包容量", buy_backpack_upgrade_from_bar)
+	_add_bar_action(vbox, "BuyEnemyButton", "花钱加怪", buy_extra_enemies_from_bar)
+	_add_bar_action(vbox, "DepositPropButton", "背包首件存仓", deposit_first_prop_from_bar)
+	_add_bar_action(vbox, "WithdrawPropButton", "仓库首件取回", withdraw_first_prop_from_bar)
+	_add_bar_action(vbox, "PlaceTurretButton", "放置空杯炮塔", begin_turret_placement_from_bar)
+	_add_bar_action(vbox, "LoadTurretButton", "装填最近炮塔", load_nearest_turret_from_bar)
+	_add_bar_action(vbox, "ReclaimTurretButton", "收回最近炮塔", reclaim_nearest_turret_from_bar)
+	_add_bar_action(vbox, "CloseBarButton", "关闭", close_bar_panel)
+
+
+func _add_bar_action(parent: Node, node_name: String, label: String, cb: Callable) -> void:
+	var btn := Button.new()
+	btn.name = node_name
+	btn.text = label
+	btn.focus_mode = Control.FOCUS_NONE
+	UiFont.apply_to_control(btn, 22)
+	parent.add_child(btn)
+	btn.pressed.connect(cb)
+
+
+func _set_day_night_ui_visible(visible_on: bool) -> void:
+	if _start_business_button:
+		_start_business_button.visible = visible_on and day_night != null and day_night.phase == DayNightCycle.Phase.PREP
+	if _bar_panel_button:
+		var show_bar := visible_on and day_night != null and (
+			day_night.phase == DayNightCycle.Phase.PREP or day_night.phase == DayNightCycle.Phase.NIGHT
+		)
+		_bar_panel_button.visible = show_bar
+	if _bar_marker:
+		_bar_marker.visible = visible_on
+	if not visible_on and _bar_panel:
+		_bar_panel_open = false
+		_bar_panel.visible = false
+
+
+func _refresh_day_night_controls() -> void:
+	if sandbox_mode:
+		_set_day_night_ui_visible(false)
+		return
+	_set_day_night_ui_visible(true)
+	if _bar_panel and _bar_panel_open:
+		_refresh_bar_panel_info()
+
+
+func _refresh_bar_panel_info() -> void:
+	if _bar_panel == null or camp == null or day_night == null:
+		return
+	var info := _bar_panel.find_child("BarInfo", true, false) as Label
+	if info == null:
+		return
+	info.text = "\n".join(PackedStringArray([
+		"空杯 %d   仓内道具 %d" % [camp.empty_cups, camp.warehouse_props.size()],
+		"随身杯材 %d / 仓库杯材 %d" % [camp.carried_cup_materials, camp.warehouse_cup_materials],
+		"金币 %d   加怪档 %d" % [camp.gold, camp.extra_enemy_tier],
+		"摇酒器升级价 %d   背包升级价 %d" % [camp.shaker_upgrade_cost(), camp.backpack_upgrade_cost()],
 	]))
+
+
+func toggle_bar_panel() -> void:
+	if _bar_panel == null or sandbox_mode:
+		return
+	if day_night == null:
+		return
+	if day_night.phase != DayNightCycle.Phase.PREP and day_night.phase != DayNightCycle.Phase.NIGHT:
+		return
+	_bar_panel_open = not _bar_panel_open
+	_bar_panel.visible = _bar_panel_open
+	if _bar_panel_open:
+		_refresh_bar_panel_info()
+	_sync_pause()
+
+
+func _on_start_business_pressed() -> void:
+	if day_night == null or sandbox_mode:
+		return
+	if day_night.start_business():
+		_bar_panel_open = false
+		if _bar_panel:
+			_bar_panel.visible = false
+		_sync_pause()
+		_refresh_hud()
+
+
+func craft_empty_cup_from_bar() -> bool:
+	if camp == null:
+		return false
+	var ok := camp.craft_empty_cup()
+	_refresh_bar_panel_info()
+	_refresh_hud()
+	return ok
+
+
+func deposit_all_materials_from_bar() -> int:
+	if camp == null:
+		return 0
+	var n := camp.deposit_all_materials()
+	_refresh_bar_panel_info()
+	_refresh_hud()
+	return n
+
+
+func buy_shaker_upgrade_from_bar() -> bool:
+	if camp == null:
+		return false
+	var ok := camp.buy_shaker_slot_upgrade()
+	_refresh_bar_panel_info()
+	_refresh_hud()
+	return ok
+
+
+func buy_backpack_upgrade_from_bar() -> bool:
+	if camp == null:
+		return false
+	var ok := camp.buy_backpack_upgrade()
+	_refresh_bar_panel_info()
+	_refresh_hud()
+	return ok
+
+
+func buy_extra_enemies_from_bar() -> bool:
+	if camp == null:
+		return false
+	var ok := camp.buy_extra_enemies()
+	_refresh_bar_panel_info()
+	_refresh_hud()
+	return ok
+
+
+func _update_bar_presence() -> void:
+	if day_night == null or _player == null:
+		return
+	var inside := _player.global_position.distance_to(_bar_zone_center) <= _bar_zone_radius
+	day_night.set_player_in_bar(inside)
+
+
+func _tick_day_night(delta: float) -> void:
+	if day_night == null or day_night.is_terminal():
+		return
+	var prev_phase := day_night.phase
+	var prev_day := day_night.day
+	var prev_ot := day_night.is_overtime
+	var drain := day_night.tick(delta)
+	if drain > 0.0 and _player != null and _player.is_alive():
+		_player.receive_hit(drain)
+	_dn_hud_accum += delta
+	var phase_changed_now := day_night.phase != prev_phase or day_night.day != prev_day or day_night.is_overtime != prev_ot
+	if phase_changed_now or _dn_hud_accum >= 0.25:
+		_dn_hud_accum = 0.0
+		_refresh_hud()
+
+
+func _on_day_night_phase_changed() -> void:
+	_refresh_day_night_controls()
+	# 夜晚不因吧台面板暂停；准备阶段打开面板时仍暂停。
+	_sync_pause()
+	_sync_fence_for_phase()
+
+
+func _on_day_night_game_ended(victory: bool) -> void:
+	_running = false
+	if _spawner:
+		_spawner.stop()
+	_game_over_kind = "victory" if victory else "defeat"
+	_show_end_overlay(victory)
+	_refresh_hud()
+
+
+func _show_end_overlay(victory: bool) -> void:
+	if _overlay == null:
+		return
+	_overlay.visible = true
+	if victory:
+		_overlay.text = "撑过 7 天！胜利\n点任意处或按 R 重开"
+	else:
+		_overlay.text = "吧台没酒了……失败\n点任意处或按 R 重开"
+
+
+func is_player_in_bar() -> bool:
+	return day_night != null and day_night.player_in_bar
+
+
+func bar_zone_center() -> Vector2:
+	return _bar_zone_center
+
+
+func bar_zone_radius() -> float:
+	return _bar_zone_radius
+
+
+func loot_drops() -> Array:
+	var out: Array = []
+	if _loot_layer == null:
+		return out
+	for c in _loot_layer.get_children():
+		if c is LootDrop and not c.is_queued_for_deletion():
+			out.append(c)
+	return out
+
+
+func _spawn_death_loot_bag() -> void:
+	if _loot_layer == null or _player == null or camp == null or deck == null:
+		return
+	var props: Array[String] = []
+	for id in deck.backpack_ids():
+		props.append(str(id))
+	for id in deck.discard_ids():
+		props.append(str(id))
+	for id in _cup_load_ids():
+		props.append(str(id))
+	var mats := camp.take_death_loot_materials()
+	# 清空猫身上未存仓的道具。
+	deck.clear()
+	if _player.has_method("clear_current_load"):
+		_player.clear_current_load()
+	elif _player.has_method("remove_one_from_current_load"):
+		# 逐个清掉当前装填。
+		var left := _cup_load_ids()
+		for id in left:
+			_player.remove_one_from_current_load(str(id))
+	if mats <= 0 and props.is_empty():
+		return
+	var bag := LootDrop.new()
+	bag.name = "LootDrop"
+	bag.setup(mats, props)
+	_loot_layer.add_child(bag)
+	bag.global_position = _player.global_position
+
+
+func _try_loot_pickup() -> void:
+	if sandbox_mode or _player == null or not _player.is_alive() or camp == null or deck == null:
+		return
+	if pickup_showcase_visible() or awaiting_start_pick:
+		return
+	var reach := _player._radius + PICKUP_REACH
+	for raw in loot_drops():
+		var bag := raw as LootDrop
+		if bag == null or bag.is_empty():
+			continue
+		if _player.global_position.distance_to(bag.global_position) > reach:
+			continue
+		var loot: Dictionary = bag.take_all()
+		camp.add_carried_materials(int(loot.get("cup_materials", 0)))
+		var leftover: Array[String] = []
+		for pid in loot.get("props", []):
+			var id := str(pid)
+			if deck.free_slots() > 0:
+				deck.add_to_backpack(id, 1)
+			else:
+				leftover.append(id)
+		if leftover.is_empty() and bag.is_empty():
+			bag.queue_free()
+		else:
+			bag.props = leftover
+			bag.cup_materials = 0
+		_refresh_hud()
+		break
+
+
+func _revive_player_at_bar() -> void:
+	if _player == null:
+		return
+	_player.revive(BAR_REVIVE_POS, true)
+	_running = true
+	if day_night:
+		day_night.set_player_in_bar(true)
+	_game_over_kind = ""
+	if _overlay:
+		_overlay.visible = false
+
+
+## 给 Cylinder / 测试用的公开钩子：白天怪掉杯材，夜晚怪掉金币。
+func grant_cup_material_drop(amount: int = 1) -> void:
+	if camp:
+		camp.add_carried_materials(amount)
+		_refresh_hud()
+
+
+func grant_gold_drop(amount: int = 1) -> void:
+	if camp:
+		camp.add_gold(amount)
+		_refresh_hud()
+
+
+func close_bar_panel() -> void:
+	_bar_panel_open = false
+	if _bar_panel:
+		_bar_panel.visible = false
+	_sync_pause()
+
+
+func deposit_first_prop_from_bar() -> bool:
+	if camp == null or deck == null:
+		return false
+	var ids := deck.backpack_ids()
+	if ids.is_empty():
+		return false
+	var ok := camp.deposit_prop(str(ids[0]))
+	_refresh_bar_panel_info()
+	_refresh_hud()
+	return ok
+
+
+func withdraw_first_prop_from_bar() -> bool:
+	if camp == null:
+		return false
+	if camp.warehouse_props.is_empty():
+		return false
+	var ok := camp.withdraw_prop(str(camp.warehouse_props[0]))
+	_refresh_bar_panel_info()
+	_refresh_hud()
+	return ok
+
+
+func start_business() -> bool:
+	if day_night == null or sandbox_mode:
+		return false
+	var ok := day_night.start_business()
+	_refresh_hud()
+	return ok
+
+
+## ---- Cylinder：营地 / 炮塔 / 栅栏 / 恶魔抱酒 ----
+
+func _build_camp_systems() -> void:
+	if _world == null:
+		return
+	camp_layout = CampLayout.new()
+	camp_layout.configure(_bar_zone_center, _bar_zone_radius, day_night.bar_bottles, day_night.max_bottles)
+	_world.add_child(camp_layout)
+	turret_system = TurretSystem.new()
+	_world.add_child(turret_system)
+	turret_system.setup(
+		camp,
+		camp_layout,
+		design,
+		balance,
+		_bullets,
+		func() -> Array: return _spawner.get_alive_enemies() if _spawner else [],
+		day_night
+	)
+	phase_spawner = PhaseSpawner.new()
+	add_child(phase_spawner)
+	phase_spawner.setup(
+		day_night,
+		camp,
+		balance,
+		_player,
+		_entities,
+		_spawner,
+		camp_layout,
+		_bottle_layer
+	)
+	# 主玩法刷怪交给 PhaseSpawner
+	if _spawner:
+		_spawner.enabled = false
+	_sync_fence_for_phase()
+
+
+func _sync_fence_for_phase() -> void:
+	if camp_layout == null or day_night == null:
+		return
+	camp_layout.set_fence_restrict(day_night.phase == DayNightCycle.Phase.PREP)
+
+
+func _apply_prep_fence_clamp() -> void:
+	if sandbox_mode or camp_layout == null or day_night == null or _player == null:
+		return
+	if day_night.phase != DayNightCycle.Phase.PREP:
+		return
+	if not _player.is_alive():
+		return
+	var clamped := camp_layout.clamp_inside_fence(_player.global_position)
+	if clamped.distance_squared_to(_player.global_position) > 0.01:
+		_player.global_position = clamped
+
+
+func _update_turret_preview_follow() -> void:
+	if turret_system == null or not turret_system.placement_mode or _player == null:
+		return
+	# 预览放在玩家前方，便于点确认。
+	var aim := Vector2.RIGHT
+	if _player.has_method("_aim_direction"):
+		aim = _player._aim_direction()
+	elif _player.move_intent.length_squared() > 0.01:
+		aim = _player.move_intent.normalized()
+	var pos := _player.global_position + aim * 64.0
+	turret_system.set_preview_pos(pos)
+
+
+func _spawn_wine_bottle_at(pos: Vector2) -> void:
+	var parent := _bottle_layer
+	if parent == null:
+		parent = _loot_layer
+	if parent == null:
+		parent = _world
+	if parent == null:
+		return
+	var drop := WineBottleDrop.new()
+	drop.name = "WineBottleDrop"
+	parent.add_child(drop)
+	drop.setup(pos)
+	wine_bottles_spawned += 1
+
+
+func _try_wine_bottle_pickup() -> void:
+	if sandbox_mode or _player == null or not _player.is_alive() or day_night == null:
+		return
+	if _bottle_layer == null:
+		return
+	var reach := _player._radius + PICKUP_REACH
+	for child in _bottle_layer.get_children():
+		if not (child is WineBottleDrop):
+			continue
+		var drop := child as WineBottleDrop
+		if drop.taken:
+			continue
+		if _player.global_position.distance_to(drop.global_position) > reach:
+			continue
+		if drop.take():
+			day_night.return_bottle()
+			_refresh_hud()
+		break
+
+
+func wine_bottle_drops() -> Array:
+	var out: Array = []
+	var layers: Array = []
+	if _bottle_layer:
+		layers.append(_bottle_layer)
+	if _loot_layer:
+		layers.append(_loot_layer)
+	for layer in layers:
+		for c in layer.get_children():
+			if c.is_queued_for_deletion():
+				continue
+			if c is WineBottleDrop or str(c.name).begins_with("WineBottle"):
+				out.append(c)
+	return out
+
+
+func begin_turret_placement_from_bar() -> bool:
+	if turret_system == null:
+		return false
+	var ok := turret_system.begin_placement()
+	if ok and _player:
+		_update_turret_preview_follow()
+		# 立即在预览点确认一次，方便测试与手机操作。
+		var tid := turret_system.try_confirm_placement(turret_system.preview_pos)
+		_refresh_bar_panel_info()
+		_refresh_hud()
+		return tid != ""
+	return ok
+
+
+func load_nearest_turret_from_bar() -> bool:
+	if turret_system == null or _player == null or deck == null:
+		return false
+	var tid := turret_system.nearest_turret_id(_player.global_position, 9999.0)
+	if tid == "":
+		return false
+	var ids := deck.backpack_ids()
+	if ids.is_empty():
+		# 尝试仓库
+		if camp and not camp.warehouse_props.is_empty():
+			var ok_w := turret_system.load_prop(tid, str(camp.warehouse_props[0]), true)
+			_refresh_bar_panel_info()
+			_refresh_hud()
+			return ok_w
+		return false
+	var ok := turret_system.load_prop(tid, str(ids[0]), false)
+	_refresh_bar_panel_info()
+	_refresh_hud()
+	return ok
+
+
+func reclaim_nearest_turret_from_bar() -> bool:
+	if turret_system == null or _player == null:
+		return false
+	var tid := turret_system.nearest_turret_id(_player.global_position, 9999.0)
+	if tid == "":
+		return false
+	var ok := turret_system.reclaim(tid)
+	_refresh_bar_panel_info()
+	_refresh_hud()
+	return ok
+
+
+## 测试 / 关卡钩子
+func place_turret_at(pos: Vector2) -> String:
+	if turret_system == null:
+		return ""
+	if not turret_system.begin_placement():
+		# 可能没有空杯
+		return ""
+	return turret_system.try_confirm_placement(pos)
+
+
+func move_turret_to(turret_id: String, pos: Vector2) -> bool:
+	if turret_system == null:
+		return false
+	if not turret_system.begin_move(turret_id):
+		return false
+	return turret_system.try_confirm_placement(pos) == turret_id
+
+
+func reclaim_turret_id(turret_id: String) -> bool:
+	return turret_system.reclaim(turret_id) if turret_system else false
+
+
+func load_prop_into_turret_id(turret_id: String, prop_id: String, from_warehouse: bool = false) -> bool:
+	return turret_system.load_prop(turret_id, prop_id, from_warehouse) if turret_system else false
+
+
+func unload_prop_from_turret_id(turret_id: String, prop_id: String) -> bool:
+	return turret_system.unload_prop(turret_id, prop_id) if turret_system else false

@@ -15,7 +15,10 @@ func test_start_pick_flow() -> void:
 	assert_false(run.awaiting_start_pick, "opening does not show the three-cup pick")
 	assert_false(run._player.combat_locked)
 	assert_eq(run._player.equipped_shaker_id, "tin")
-	assert_true(run._spawner.enabled)
+	# 主玩法刷怪由 PhaseSpawner 接管，原持续刷怪器关闭。
+	assert_false(run._spawner.enabled)
+	assert_not_null(run.phase_spawner)
+	assert_true(run.phase_spawner.enabled)
 	for f in 60:
 		await get_tree().process_frame
 	if DisplayServer.get_name() != "headless": get_viewport().get_texture().get_image().save_png("/workspace/pick_preview/after.png")

@@ -96,6 +96,12 @@ func current_load_ids() -> Array[String]:
 	return _current_load.duplicate()
 
 
+func clear_current_load() -> void:
+	_current_load.clear()
+	_shot_state = null
+	load_changed.emit(_current_load.duplicate())
+
+
 ## Delete one copy of ammo_id from the cup (current load). Keeps the reload
 ## cycle's own copy in sync. Returns true if removed.
 func remove_one_from_current_load(ammo_id: String) -> bool:
@@ -561,6 +567,26 @@ func _play_hurt_feedback() -> void:
 	_visual.modulate = Color(1.0, 0.45, 0.42, 1.0)
 	_hurt_tween = create_tween()
 	_hurt_tween.tween_property(_visual, "modulate", Color.WHITE, 0.22).set_ease(Tween.EASE_OUT)
+
+
+
+## 吧台复活：恢复存活状态与生命，可选传送到指定位置。
+func revive(at_pos: Vector2 = Vector2.INF, fill_hp: bool = true) -> void:
+	_alive = true
+	_phase = Phase.IDLE
+	_cycle = ReloadCycle.new()
+	_current_load.clear()
+	_shots_left = 0
+	_shot_state = null
+	if fill_hp:
+		hp = max_hp
+	velocity = Vector2.ZERO
+	if at_pos != Vector2.INF:
+		global_position = at_pos
+	if _visual:
+		_visual.modulate = Color.WHITE
+	load_changed.emit(_current_load.duplicate())
+	stats_changed.emit()
 
 
 func _die() -> void:
