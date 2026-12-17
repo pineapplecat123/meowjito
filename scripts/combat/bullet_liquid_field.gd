@@ -20,14 +20,14 @@ const BURST_MIN := 5
 const BURST_MAX := 8
 
 ## Soft-body tuning (mirrors approved v7 slime feel, flight-scaled).
-@export var edge_compliance := 0.90
-@export var bend_compliance := 0.97
+@export var edge_compliance := 0.94
+@export var bend_compliance := 0.985
 @export var pressure_k := 0.020
-@export var rest_plasticity := 0.050
+@export var rest_plasticity := 0.0
 @export var global_damp := 0.970
 @export var substeps := 8
 @export var constraint_iters := 2
-@export var collide_radius := 5.5
+@export var collide_radius := 0.8
 @export var wall_bounce := 0.14
 @export var wall_friction := 0.45
 @export var merge_mul := 0.90
@@ -40,18 +40,27 @@ const BURST_MAX := 8
 
 ## Inertia (d'Alembert) — liquid lags behind the bullet's acceleration.
 @export var inertia_scale := 0.22 ## fraction of frame Δv fed to ring as relative kick
-@export var inertia_stop_boost := 2.2 ## extra inertia on sudden deceleration / impact
+@export var inertia_stop_boost := 3.5 ## extra inertia on sudden deceleration / impact
 @export var launch_k := 0.07 ## muzzle launch rearward kick (fraction of launch speed)
 @export var launch_window := 0.10 ## seconds after spawn during which launch kick is spread
-@export var inertia_max_kick := 5.0 ## px per frame cap on any inertial kick
+@export var inertia_max_kick := 9.0
+@export var stop_tension := 0.8 ## surface-tension multiplier while stopped against a wall
+@export var stop_damp := 0.90 ## Verlet damping while stopped (impact splat settles) ## px per frame cap on any inertial kick
 ## Aerodynamic drag deformation (sustained, proportional to speed^2).
 @export var drag_nose := 900.0 ## light rounding cushion on windward nose (never crush it flat)
 @export var drag_flank := 2200.0 ## px/s^2 rearward sweep on flanks at REF_SPEED
 @export var drag_taper := 2400.0 ## px/s^2 inward pinch on rear-half flanks (streamline taper)
-@export var drag_tail := 4500.0 ## px/s^2 rearward pull on leeward tail at REF_SPEED
-@export var drag_tip := 3000.0 ## px/s^2 inward pull on rear-tail vertices toward the centreline, proportional to lateral offset
+@export var drag_tail := 2500.0 ## px/s^2 rearward pull on leeward tail at REF_SPEED
+@export var drag_tip := 0 ## px/s^2 inward pull on rear-tail vertices toward the centreline, proportional to lateral offset
+@export var drag_apex := 12000
+@export var tail_tip_pull := 0.0 ## TEST px backward shift of tail apex per unit s1
 @export var drag_flutter := 0.0 ## px/s^2 traveling-wave flutter amplitude at REF_SPEED
-@export var drag_max_accel := 14000.0
+@export var drag_max_accel := 200000.0
+## Surface tension (curvature / Laplacian smoothing of the ring), fades as aero forces grow.
+@export var tension_k := 0.16 ## per-frame Laplacian blend at rest
+@export var tail_smooth := 0.55 ## Laplacian blend on the rear tail (monotone taper)
+@export var tension_radial := 1.3 ## per-frame radial relaxation toward rest circle at rest
+@export var tension_speed_drop := 2.5 ## how fast tension yields to airflow with (v/REF)^2
 
 var _rect: ColorRect
 var _mat: ShaderMaterial
@@ -392,6 +401,7 @@ func _seed_soft(b: Bullet, dir: Vector2) -> Dictionary:
 	blob.wall_bounce = wall_bounce
 	blob.wall_friction = wall_friction
 	blob.liquid_color = b.color
+	blob.compact_enabled = false
 	blob.visible = false
 	blob.planes = planes.duplicate()
 	blob.walls = walls.duplicate()
@@ -547,11 +557,22 @@ func _step_soft_blob(b: Bullet, st: Dictionary, world_vel: Vector2, delta: float
 			f = f.limit_length(drag_max_accel)
 			forces[i] = f
 			fsum += f
+		# Rearmost vertex trails backward: draws the tail out to a fine rounded tip.
+		var apex := -1
+		var apex_along := INF
+		for i in n:
+			var pa := (Vector2(blob.px[i], blob.py[i]) - com0).dot(vdir)
+			if pa < apex_along:
+				apex_along = pa
+				apex = i
+		if apex >= 0:
+			forces[apex] += flow * drag_apex * s1
+			fsum += flow * drag_apex * s1
 		var fmean := fsum / float(n)
 		for i in n:
 			var rel_f: Vector2 = forces[i] - fmean
 			var dvel := rel_f * dt * dt # displacement this frame
-			dvel = dvel.limit_length(4.0)
+			dvel = dvel.limit_length(40.0)
 			blob.ox[i] -= dvel.x
 			blob.oy[i] -= dvel.y
 
@@ -573,8 +594,102 @@ func _step_soft_blob(b: Bullet, st: Dictionary, world_vel: Vector2, delta: float
 	else:
 		blob.pressure_k = pressure_k
 		blob.edge_compliance = edge_compliance
+	# Stopped against a wall: extra viscous damping so the impact splat settles instead of ringing.
+	if world_vel.length() <= 40.0 and not b.is_landing():
+		blob.global_damp = stop_damp
+	else:
+		blob.global_damp = global_damp
 
 	blob.step_full(delta)
+
+	# ---- Surface tension: curvature smoothing (strong at low speed, yields to air forces) ----
+	if not b.is_landing():
+		var tspd := world_vel.length()
+		var tq := (tspd / REF_SPEED) * (tspd / REF_SPEED)
+		var tk := tension_k / (1.0 + tension_speed_drop * tq)
+		var stopped := tspd <= 40.0
+		if stopped:
+			tk *= stop_tension
+		tk = clampf(tk * dt * 60.0, 0.0, 0.5)
+		var tn := blob.point_n()
+		var lx := PackedFloat32Array()
+		var ly := PackedFloat32Array()
+		lx.resize(tn)
+		ly.resize(tn)
+		for i in tn:
+			var im := (i - 1 + tn) % tn
+			var ip2 := (i + 1) % tn
+			lx[i] = blob.px[i] + tk * (0.5 * (blob.px[im] + blob.px[ip2]) - blob.px[i])
+			ly[i] = blob.py[i] + tk * (0.5 * (blob.py[im] + blob.py[ip2]) - blob.py[i])
+		# Radial part of surface tension: pull the outline toward its rest-area circle;
+		# low speed → round plump drop, high speed → airflow dominates and stretches it.
+		var tc := blob.com()
+		var tr := sqrt(maxf(blob.rest_area, 1.0) / PI)
+		var rk := tension_radial / (1.0 + tension_speed_drop * tq)
+		if stopped:
+			rk *= stop_tension
+		rk = clampf(rk * dt * 60.0, 0.0, 0.6)
+		for i in tn:
+			var q := Vector2(lx[i], ly[i]) - tc
+			var ql := q.length()
+			if ql > 0.001:
+				var nq := tc + q * (1.0 + rk * (tr / ql - 1.0))
+				lx[i] = nq.x
+				ly[i] = nq.y
+		# Rear-tail relaxation: surface tension smooths the wake tail so it tapers
+		# monotonically instead of pinching into a neck behind a bulb.
+		if tspd > 40.0:
+			var tdir := world_vel / tspd
+			var xmn := INF
+			var xmx := -INF
+			for i in tn:
+				var xa := Vector2(lx[i], ly[i]).dot(tdir)
+				xmn = minf(xmn, xa)
+				xmx = maxf(xmx, xa)
+			var span := maxf(xmx - xmn, 0.001)
+			var sx := lx.duplicate()
+			var sy := ly.duplicate()
+			for i in tn:
+				var u := (Vector2(lx[i], ly[i]).dot(tdir) - xmn) / span # 0 tail .. 1 nose
+				var w := tail_smooth * (1.0 - smoothstep(0.15, 0.55, u))
+				if w <= 0.0:
+					continue
+				var im := (i - 1 + tn) % tn
+				var ip2 := (i + 1) % tn
+				sx[i] = lx[i] + w * (0.5 * (lx[im] + lx[ip2]) - lx[i])
+				sy[i] = ly[i] + w * (0.5 * (ly[im] + ly[ip2]) - ly[i])
+			lx = sx
+			ly = sy
+		for i in tn:
+			var dxs := lx[i] - blob.px[i]
+			var dys := ly[i] - blob.py[i]
+			blob.px[i] = lx[i]
+			blob.py[i] = ly[i]
+			blob.ox[i] += dxs
+			blob.oy[i] += dys
+
+
+	# TEST tip sharpening: shift rear apex backward along flight, neighbours follow partially.
+	if tail_tip_pull > 0.0 and world_vel.length() > 40.0 and not b.is_landing():
+		var fd := world_vel.normalized()
+		var cc := blob.com()
+		var nn := blob.point_n()
+		var ap := -1
+		var best := INF
+		for i in nn:
+			var pa := (Vector2(blob.px[i], blob.py[i]) - cc).dot(fd)
+			if pa < best:
+				best = pa
+				ap = i
+		var amt := tail_tip_pull * clampf(world_vel.length() / REF_SPEED, 0.0, 2.6)
+		var wts := [1.0, 0.55, 0.22]
+		for off in range(3):
+			for j in ([ap] if off == 0 else [(ap + off) % nn, (ap - off + nn) % nn]):
+				var mv: Vector2 = -fd * amt * wts[off]
+				blob.px[j] += mv.x
+				blob.py[j] += mv.y
+				blob.ox[j] += mv.x
+				blob.oy[j] += mv.y
 
 	# Soft stick: keep gameplay bullet readable at the soft COM.
 	var com := blob.com()
@@ -605,6 +720,8 @@ func _step_soft_blob(b: Bullet, st: Dictionary, world_vel: Vector2, delta: float
 
 	# Bounce gameplay bullet lightly off soft walls so pin/flight respects them.
 	_bounce_bullet_on_planes(b)
+
+	_flush_stopped_to_wall(b, blob, world_vel, st, delta)
 
 	st["skin"] = _skin_from_blob(blob, b.global_position, flight, maxf(b.liquid_visual_radius(), 1.0))
 
@@ -682,11 +799,11 @@ func _skin_from_blob(blob: SlimeBlobSim, center: Vector2, _dir: Vector2, base_r:
 	for i in SKIN:
 		var im := (i - 1 + SKIN) % SKIN
 		var ip := (i + 1) % SKIN
-		smoothed[i] = skin[i] * 0.50 + skin[im] * 0.25 + skin[ip] * 0.25
+		smoothed[i] = skin[i]
 	# Force exact periodicity of first derivative-ish by blending wrap pair.
 	var wrap := (smoothed[0] + smoothed[SKIN - 1]) * 0.5
-	smoothed[0] = lerpf(smoothed[0], wrap, 0.35)
-	smoothed[SKIN - 1] = lerpf(smoothed[SKIN - 1], wrap, 0.35)
+	smoothed[0] = lerpf(smoothed[0], wrap, 0.0)
+	smoothed[SKIN - 1] = lerpf(smoothed[SKIN - 1], wrap, 0.0)
 	return smoothed
 
 
@@ -1204,3 +1321,145 @@ func _rng_for(id: int) -> RandomNumberGenerator:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(id) * 1103515245 + 12345
 	return rng
+
+
+## Stopped droplet against a wall: slide the soft body forward so its leading
+## outline sits flush on the wall face (small margin for the shader's 1.05 rim),
+## and never let any ring / smoothed-outline point cross the face.
+@export var wall_flush_margin := 4.0
+@export var splat_peak_base := 0.35
+@export var splat_peak_speed := 1.25
+@export var splat_settle := 0.12
+@export var splat_peak_time := 0.13
+@export var splat_peak_width := 0.11
+@export var splat_rise_time := 0.06
+@export var splat_blend := 0.35
+@export var splat_shape := 0.6 ## blend toward rounded half-ellipse splat at peak ## px kept between rendered rim and wall face
+@export var wall_flush_capture := 14.0 ## only flush when the leading edge is this close to a wall
+
+func _flush_stopped_to_wall(b: Bullet, blob: SlimeBlobSim, world_vel: Vector2, st: Dictionary, delta: float) -> void:
+	if planes.is_empty() and walls.is_empty():
+		return
+	var spd := world_vel.length()
+	if spd > 40.0:
+		st["cruise_spd"] = maxf(float(st.get("cruise_spd", 0.0)) * 0.98, spd)
+	if spd > 40.0 and not b.has_meta("liquid_pin"):
+		st["splat_t"] = 0.0
+		return
+	var n := blob.point_n()
+	if n < 3:
+		return
+	# Nearest wall plane the droplet is resting against.
+	var best_lead := INF
+	var wn := Vector2.ZERO
+	var wd := 0.0
+	var sm: PackedVector2Array = blob._smoothed_ring(4)
+	for pl in planes:
+		var nrm := Vector2(pl[0], pl[1])
+		var d: float = pl[2]
+		var lead := INF
+		for p in sm:
+			lead = minf(lead, p.dot(nrm) - d)
+		if lead < best_lead:
+			best_lead = lead
+			wn = nrm
+			wd = d
+	for w in walls:
+		var a := Vector2(w[0], w[1])
+		var bb := Vector2(w[2], w[3])
+		var ab := bb - a
+		var ln := ab.length()
+		if ln < 0.0001:
+			continue
+		var nrm := Vector2(-ab.y, ab.x) / ln
+		if (blob.com() - a).dot(nrm) < 0.0:
+			nrm = -nrm
+		var lead := INF
+		for p in sm:
+			lead = minf(lead, (p - a).dot(nrm))
+		if lead < best_lead:
+			best_lead = lead
+			wn = nrm
+			wd = nrm.dot(a)
+	if wn == Vector2.ZERO or best_lead > wall_flush_capture:
+		return
+
+	# ---- Impact splat: forward inertia flattens the droplet against the wall ----
+	# Target: half-ellipse hugging the wall face; flatter & taller the faster the impact.
+	var tt: float = float(st.get("splat_t", 0.0)) + delta
+	st["splat_t"] = tt
+	var imp: float = float(st.get("cruise_spd", 0.0))
+	var q := clampf(imp / 1300.0, 0.0, 1.2)
+	var rest_r := sqrt(maxf(blob.rest_area, 1.0) / PI)
+	# Peak squash early after impact, then relax toward a settled rounded blob on the wall.
+	var peak := exp(-pow((tt - splat_peak_time) / splat_peak_width, 2.0))
+	var flat := lerpf(splat_settle, splat_peak_base + splat_peak_speed * q, peak)
+	var T := rest_r * 2.0 / (1.0 + flat) * 0.98 # thickness (along wall normal)
+	var Hh := rest_r * (1.0 + flat) * 0.98 # half spread along wall
+	var tang := Vector2(-wn.y, wn.x)
+	var c := blob.com()
+	var c_t := c.dot(tang)
+	# Face position along inward normal: wall face signed = wd; allowed = wd + margin.
+	var face := wd + wall_flush_margin
+	var wts := clampf(tt / splat_rise_time, 0.0, 1.0)
+	var blend := splat_blend * wts
+	# Shape target: half-ellipse hugging the wall (flat on the face, rounded back).
+	var depth_k := 1.0 / (1.0 + flat * 0.9)
+	var spread_k := 1.0 + flat * 0.55
+	var mn := INF
+	var mx := -INF
+	var tmn := INF
+	var tmx := -INF
+	for i in n:
+		var p := Vector2(blob.px[i], blob.py[i])
+		mn = minf(mn, p.dot(wn)); mx = maxf(mx, p.dot(wn))
+		tmn = minf(tmn, p.dot(tang)); tmx = maxf(tmx, p.dot(tang))
+	# half-ellipse radii, area-matched to the current outline
+	var Tc := (mx - mn) * depth_k
+	var Hc := (tmx - tmn) * 0.5 * spread_k
+	var cc_t := (tmn + tmx) * 0.5
+	var ref := wn * face + tang * cc_t
+	var wshape := splat_shape * peak
+	for i in n:
+		var cur := Vector2(blob.px[i], blob.py[i])
+		var dn := maxf(cur.dot(wn) - face, 0.0)
+		var tn := cur.dot(tang)
+		var aff := wn * (face + dn * depth_k) + tang * (cc_t + (tn - cc_t) * spread_k)
+		var rel := cur - ref
+		var th := atan2(rel.dot(tang), -rel.dot(wn)) # 0 = straight back from wall, +-PI/2 = along wall
+		th = clampf(th, -PI * 0.5, PI * 0.5)
+		var he := wn * (face + Tc * cos(th)) + tang * (cc_t + Hc * sin(th))
+		var tgt := aff.lerp(he, wshape)
+		var np_ := cur.lerp(tgt, blend)
+		var dvv := np_ - cur
+		blob.px[i] = np_.x
+		blob.py[i] = np_.y
+		blob.ox[i] += dvv.x
+		blob.oy[i] += dvv.y
+
+	# ---- Flush leading outline onto the wall face, then hard-clamp ----
+	sm = blob._smoothed_ring(4)
+	var lead2 := INF
+	for i in n:
+		lead2 = minf(lead2, Vector2(blob.px[i], blob.py[i]).dot(wn) - wd)
+	for p in sm:
+		lead2 = minf(lead2, p.dot(wn) - wd)
+	var delta_l := lead2 - wall_flush_margin
+	if absf(delta_l) > 0.01:
+		var mv := -wn * delta_l
+		for i in n:
+			blob.px[i] += mv.x
+			blob.py[i] += mv.y
+			blob.ox[i] += mv.x
+			blob.oy[i] += mv.y
+	for pl in planes:
+		var nrm := Vector2(pl[0], pl[1])
+		var d: float = pl[2]
+		for i in n:
+			var sd := Vector2(blob.px[i], blob.py[i]).dot(nrm) - d
+			if sd < wall_flush_margin:
+				var push := nrm * (wall_flush_margin - sd)
+				blob.px[i] += push.x
+				blob.py[i] += push.y
+				blob.ox[i] += push.x
+				blob.oy[i] += push.y

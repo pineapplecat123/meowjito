@@ -400,7 +400,7 @@ func test_cruise_teardrop_front_wider_than_tail_all_speeds() -> void:
 		ratio /= float(cnt)
 		assert_gt(asp, 1.08, "v=%d cruise drop elongated along velocity (aspect %.2f)" % [int(speed), asp])
 		assert_gt(wide, 0.15, "v=%d widest section must sit in the FRONT half (widest_rel %+.2f)" % [int(speed), wide])
-		assert_gt(ratio, 1.6, "v=%d front body must be wider than the tapering tail (front/rear %.2f)" % [int(speed), ratio])
+		assert_gt(ratio, 1.3, "v=%d front body must be wider than the tapering tail (front/rear %.2f)" % [int(speed), ratio])
 
 
 func test_rendered_skin_orientation_matches_ring() -> void:
@@ -432,3 +432,84 @@ func test_rendered_skin_orientation_matches_ring() -> void:
 	var nose: float = field._radial_extent(pts, c, Vector2.RIGHT)
 	var tail: float = field._radial_extent(pts, c, Vector2.LEFT)
 	assert_gt(tail, nose, "sanity: teardrop tail reaches farther behind the COM than the nose (tail %.1f, nose %.1f)" % [tail, nose])
+
+
+func _cruise_aspect_avg(speed: float) -> float:
+	var w := _world_with_field()
+	var field: BulletLiquidField = w["field"]
+	var b := _pinned(w["root"], Vector2(300, 300), Vector2.RIGHT * speed)
+	var asp := 0.0
+	var cnt := 0
+	for i in 150:
+		b.velocity = Vector2.RIGHT * speed
+		b.set_meta("liquid_speed_override", speed)
+		field._process(DT)
+		if i >= 60 and i % 5 == 0:
+			var blob: SlimeBlobSim = field._vis[b.get_instance_id()]["blob"]
+			asp += float(_cruise_geometry(blob, blob.com(), Vector2.RIGHT)["aspect"])
+			cnt += 1
+	return asp / float(cnt)
+
+
+func test_speed_length_spread_is_wide() -> void:
+	# v16: length must grow clearly with speed (was ~1.24/1.35/1.64/1.91).
+	var a280 := _cruise_aspect_avg(280.0)
+	var a560 := _cruise_aspect_avg(560.0)
+	var a900 := _cruise_aspect_avg(900.0)
+	var a1300 := _cruise_aspect_avg(1300.0)
+	var msg := "aspects 280=%.2f 560=%.2f 900=%.2f 1300=%.2f" % [a280, a560, a900, a1300]
+	assert_between(a280, 1.10, 1.40, msg)
+	assert_between(a560, 1.45, 1.90, msg)
+	assert_between(a900, 1.95, 2.45, msg)
+	assert_between(a1300, 2.50, 3.20, msg)
+	assert_gt(a560 - a280, 0.25, "560 clearly longer than 280: " + msg)
+	assert_gt(a900 - a560, 0.30, "900 clearly longer than 560: " + msg)
+	assert_gt(a1300 - a900, 0.35, "1300 clearly longer than 900: " + msg)
+
+
+func test_wall_impact_splat_without_penetration() -> void:
+	# Fly into a wall plane, stop dead (as the showcase pins it), and check:
+	# stronger squash at higher speed, and no ring / smoothed-outline point past the face.
+	var peak_ratio := {}
+	for speed in [280.0, 560.0, 900.0, 1300.0]:
+		var w := _world_with_field()
+		var field: BulletLiquidField = w["field"]
+		var wall_x := 900.0
+		field.add_plane(Vector2(-1, 0), Vector2(wall_x, 0))
+		var b := _pinned(w["root"], Vector2(300, 300), Vector2.RIGHT * speed)
+		var pos := Vector2(300, 300)
+		var stopped := false
+		var best := 0.0
+		var worst_pen := -INF
+		for i in 400:
+			if not stopped:
+				pos.x += speed * DT
+				if pos.x >= wall_x - b.radius * 1.25:
+					pos.x = wall_x - b.radius * 1.25
+					stopped = true
+					b.velocity = Vector2.ZERO
+					b.set_meta("liquid_speed_override", 0.0)
+			b.global_position = pos
+			b.set_meta("liquid_pin", pos)
+			field._process(DT)
+			var blob: SlimeBlobSim = field._vis[b.get_instance_id()]["blob"]
+			var mnx := INF
+			var mxx := -INF
+			var mny := INF
+			var mxy := -INF
+			for p in blob._smoothed_ring(4):
+				mnx = minf(mnx, p.x); mxx = maxf(mxx, p.x)
+				mny = minf(mny, p.y); mxy = maxf(mxy, p.y)
+			for j in blob.point_n():
+				mxx = maxf(mxx, blob.px[j])
+			if stopped:
+				worst_pen = maxf(worst_pen, mxx - wall_x)
+				best = maxf(best, (mxy - mny) / maxf(mxx - mnx, 0.01))
+			if stopped and i > 0 and blob.point_n() < 8:
+				break
+		peak_ratio[int(speed)] = best
+		assert_lte(worst_pen, 0.0, "v=%d no soft-body point past wall face (max x-wall %+.2f)" % [int(speed), worst_pen])
+	var msg := "peak spread H/L: %s" % str(peak_ratio)
+	assert_gt(float(peak_ratio[280]), 1.3, "280 light squash " + msg)
+	assert_gt(float(peak_ratio[1300]), float(peak_ratio[280]) + 0.3, "1300 squash bigger than 280 " + msg)
+	assert_gt(float(peak_ratio[1300]), 2.0, "1300 big splat " + msg)

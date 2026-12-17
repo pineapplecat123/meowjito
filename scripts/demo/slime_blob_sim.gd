@@ -28,6 +28,8 @@ class_name SlimeBlobSim
 @export var highlight_color := Color(1.0, 1.0, 1.0, 0.30)
 ## When false, a manager (SlimeBlobField) steps this blob.
 @export var auto_step := true
+## Allow disabling the anti-filament compaction (bullet droplets manage their own elongation).
+var compact_enabled := true
 
 var px := PackedFloat32Array()
 var py := PackedFloat32Array()
@@ -317,6 +319,8 @@ func step_full(dt: float) -> void:
 
 ## Stop wall-smear / worm filaments: pull extreme outline back toward a soft disk.
 func _compact_filament() -> void:
+	if not compact_enabled:
+		return
 	var n := px.size()
 	if n < 8:
 		return
