@@ -18,6 +18,8 @@ var chest_offset: Vector2 = Vector2(-150, 40)
 var _bottles: int = 3
 var _max_bottles: int = 3
 var _fence_restrict: bool = false
+## When false, skip fence rails (preview / debug — bar+chest still draw).
+var draw_fence: bool = true
 
 
 func configure(p_bar_center: Vector2, p_bar_radius: float, bottles: int = 3, max_bottles: int = 3) -> void:
@@ -117,6 +119,8 @@ func _draw() -> void:
 
 
 func _draw_fence() -> void:
+	if not draw_fence:
+		return
 	var r := fence_rect()
 	var col := Color(0.85, 0.55, 0.3, 0.95) if _fence_restrict else Color(0.55, 0.48, 0.32, 0.8)
 	var fill := Color(0.2, 0.14, 0.08, 0.12) if _fence_restrict else Color(0.12, 0.1, 0.08, 0.06)

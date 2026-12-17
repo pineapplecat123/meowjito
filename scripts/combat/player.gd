@@ -72,6 +72,10 @@ func is_alive() -> bool:
 	return _alive and is_instance_valid(self)
 
 
+func get_body_radius() -> float:
+	return _radius
+
+
 func set_move_intent(dir: Vector2) -> void:
 	move_intent = dir
 

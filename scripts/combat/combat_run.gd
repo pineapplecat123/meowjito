@@ -62,6 +62,8 @@ var _dn_hud_accum: float = 0.0
 var camp_layout: CampLayout
 var turret_system: TurretSystem
 var phase_spawner: PhaseSpawner
+var cloud_ground: CloudGround
+var _hud_backdrop: ColorRect
 var _bottle_layer: Node2D
 var _turret_confirm_button: Button
 var _turret_cancel_button: Button
@@ -120,9 +122,12 @@ func _build_world() -> void:
 	_bg.size = Vector2(8000, 8000)
 	_bg.position = Vector2(-4000, -4000)
 	_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	# 背景压到最底层，否则 z_index 小于 0 的营地（栅栏/吧台/箱子）会被不透明背景盖住。
-	_bg.z_index = -10
+	# 纯色底垫在云层下面；营地仍高于云层。
+	_bg.z_index = -11
 	_world.add_child(_bg)
+	cloud_ground = CloudGround.new()
+	cloud_ground.name = "CloudGround"
+	_world.add_child(cloud_ground)
 	# Ground drops sit above the floor but under cats and enemies.
 	_ground_layer = Node2D.new()
 	_ground_layer.name = "GroundDrops"
@@ -425,6 +430,16 @@ func _build_ui() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(root)
 
+	_hud_backdrop = ColorRect.new()
+	_hud_backdrop.name = "HudBackdrop"
+	_hud_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud_backdrop.color = Color(0.04, 0.05, 0.09, 0.72)
+	_hud_backdrop.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_hud_backdrop.offset_left = 8
+	_hud_backdrop.offset_top = 6
+	_hud_backdrop.offset_right = -8
+	_hud_backdrop.offset_bottom = 248
+	root.add_child(_hud_backdrop)
 	_hud_label = Label.new()
 	_hud_label.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	_hud_label.offset_left = 20
@@ -1010,6 +1025,8 @@ func enter_sandbox() -> void:
 	if not awaiting_start_pick and _sandbox_dummy != null:
 		return
 	sandbox_mode = true
+	if cloud_ground:
+		cloud_ground.sandbox_mode = true
 	awaiting_start_pick = false
 	_set_day_night_ui_visible(false)
 	_bar_panel_open = false
@@ -1195,6 +1212,7 @@ func _init_day_night_systems() -> void:
 	day_night.game_ended.connect(_on_day_night_game_ended)
 	camp.changed.connect(_refresh_hud)
 	_build_camp_systems()
+	_setup_cloud_ground()
 	_set_day_night_ui_visible(not sandbox_mode)
 
 
@@ -1660,6 +1678,27 @@ func start_business() -> bool:
 
 
 ## ---- Cylinder：营地 / 炮塔 / 栅栏 / 恶魔抱酒 ----
+
+
+func _setup_cloud_ground() -> void:
+	if cloud_ground == null:
+		return
+	var cam: Camera2D = null
+	if _player:
+		for c in _player.get_children():
+			if c is Camera2D:
+				cam = c
+				break
+	cloud_ground.setup(
+		_player,
+		func() -> Array: return _spawner.get_alive_enemies() if _spawner else [],
+		func() -> Array: return turret_system.turret_nodes() if turret_system else [],
+		camp_layout,
+		day_night,
+		cam,
+		sandbox_mode
+	)
+
 
 func _build_camp_systems() -> void:
 	if _world == null:
