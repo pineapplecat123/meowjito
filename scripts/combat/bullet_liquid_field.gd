@@ -110,6 +110,7 @@ func _ready() -> void:
 	_mat.set_shader_parameter("glow_str", 0.22)
 	_mat.set_shader_parameter("rim_str", 0.85)
 	_mat.set_shader_parameter("bounce_str", 0.45)
+	_setup_splash_layer()
 
 
 func _process(delta: float) -> void:
@@ -230,6 +231,8 @@ func _sync_field(delta: float) -> void:
 
 	_step_burst_drops(dt)
 	_detect_bursts(bullets, live_ids)
+	_detect_wall_impacts(bullets)
+	_step_splashes(dt)
 
 	if bullets.is_empty() and _drops.is_empty():
 		if _rect != null:
@@ -1204,6 +1207,41 @@ func _drop_skin(d: Dictionary) -> PackedFloat32Array:
 	return _circle_skin()
 
 
+func _constrain_burst_drop_to_walls(d: Dictionary) -> void:
+	## End-of-life burst beads must not fly through walls/obstacles either.
+	if planes.is_empty() and walls.is_empty():
+		return
+	var rr: float = _drop_radius(d)
+	if not d.has("wall_sides"):
+		var sides := {}
+		for wi in walls.size():
+			var w := walls[wi]
+			var a := Vector2(w[0], w[1])
+			var nrm := Vector2(-(w[3] - w[1]), w[2] - w[0]).normalized()
+			sides[wi] = 1.0 if ((d["pos"] as Vector2) - a).dot(nrm) >= 0.0 else -1.0
+		d["wall_sides"] = sides
+	var proxy := {"pos": d["pos"], "vel": d["vel"]}
+	for pl in planes:
+		_push_off_plane(proxy, Vector2(pl[0], pl[1]), float(pl[2]), rr)
+	var sides2: Dictionary = d["wall_sides"]
+	for wi in walls.size():
+		var w := walls[wi]
+		var a := Vector2(w[0], w[1])
+		var b := Vector2(w[2], w[3])
+		var ab := b - a
+		var ln2 := ab.length_squared()
+		if ln2 < 0.0001:
+			continue
+		var p: Vector2 = proxy["pos"]
+		var t := (p - a).dot(ab) / ln2
+		if t < -0.05 or t > 1.05:
+			continue
+		var nrm := Vector2(-ab.y, ab.x) / sqrt(ln2) * float(sides2.get(wi, 1.0))
+		_push_off_plane(proxy, nrm, nrm.dot(a), rr)
+	d["pos"] = proxy["pos"]
+	d["vel"] = proxy["vel"]
+
+
 func _step_burst_drops(dt: float) -> void:
 	if _drops.is_empty():
 		return
@@ -1214,6 +1252,7 @@ func _step_burst_drops(dt: float) -> void:
 		var life := maxf(float(d.get("life", 0.6)), 0.01)
 		if str(d.get("kind", "")) == "burst":
 			_step_burst_drop(d, dt, age, life, keep)
+			_constrain_burst_drop_to_walls(d)
 		else:
 			# Legacy shed drops — just age out.
 			if age < life:
@@ -1345,6 +1384,8 @@ func _flush_stopped_to_wall(b: Bullet, blob: SlimeBlobSim, world_vel: Vector2, s
 		st["cruise_spd"] = maxf(float(st.get("cruise_spd", 0.0)) * 0.98, spd)
 	if spd > 40.0 and not b.has_meta("liquid_pin"):
 		st["splat_t"] = 0.0
+		st["wall_splash"] = false
+		st["wall_dir"] = world_vel.normalized()
 		return
 	var n := blob.point_n()
 	if n < 3:
@@ -1383,6 +1424,14 @@ func _flush_stopped_to_wall(b: Bullet, blob: SlimeBlobSim, world_vel: Vector2, s
 			wd = nrm.dot(a)
 	if wn == Vector2.ZERO or best_lead > wall_flush_capture:
 		return
+	if not bool(st.get("wall_splash", false)):
+		st["wall_splash"] = true
+		var imp_spd: float = float(st.get("cruise_spd", 0.0))
+		var wdir: Vector2 = st.get("wall_dir", -wn)
+		if wdir.dot(wn) > -0.05:
+			imp_spd *= 0.6 ## glancing hit
+		var fused_r := maxf(b.radius, sqrt(maxf(blob.rest_area, 1.0) / PI))
+		spawn_wall_splash(blob.com(), wn, wd, maxf(imp_spd, 120.0), fused_r, b.color)
 
 	# ---- Impact splat: forward inertia flattens the droplet against the wall ----
 	# Target: half-ellipse hugging the wall face; flatter & taller the faster the impact.
@@ -1463,3 +1512,474 @@ func _flush_stopped_to_wall(b: Bullet, blob: SlimeBlobSim, world_vel: Vector2, s
 				blob.py[i] += push.y
 				blob.ox[i] += push.x
 				blob.oy[i] += push.y
+
+
+# =====================================================================
+# Liquid impact splash (水爆开): wall / obstacle impact and enemy hit.
+# Splash droplets + splash cores are drawn in their own metaball layer that
+# uses the SAME liquid shader as the bullets (bright aqua, glossy rim/spec),
+# so bursting droplets bridge / stretch with the impact core while breaking off.
+# Droplet: {pos, vel, r0, radius, stretch, age, life, color, wall(bool),
+#           wn, wd (wall plane: legal side p.dot(wn) >= wd), impact}
+# =====================================================================
+const SPLASH_MAX_DROPS := 72
+const SPLASH_SLOTS := 32
+
+var _splashes: Array = []
+var _splash_cores: Array = [] ## {pos, r0, age, life, color, wall, wn, tang, impact}
+var _splash_rings: Array = [] ## {pos, r0, r1, age, life, color, wall, wn}
+var _splash_rect: ColorRect
+var _splash_mat: ShaderMaterial
+var _splash_fx: Node2D
+var _splash_rng := RandomNumberGenerator.new()
+var splash_wall_events: int = 0
+var splash_enemy_events: int = 0
+
+
+func _setup_splash_layer() -> void:
+	_splash_rng.randomize()
+	_splash_mat = ShaderMaterial.new()
+	_splash_mat.shader = load("res://shaders/bullet_liquid_metaball.gdshader") as Shader
+	_splash_rect = ColorRect.new()
+	_splash_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_splash_rect.material = _splash_mat
+	_splash_rect.visible = false
+	add_child(_splash_rect)
+	for k in ["influence_mul", "refract_px", "edge_aa", "meniscus_w", "specular_pow", "specular_str",
+			"body_alpha", "depth_darken", "brightness", "saturation_boost", "glow_str", "rim_str", "bounce_str"]:
+		var v: Variant = _mat.get_shader_parameter(k)
+		if v != null:
+			_splash_mat.set_shader_parameter(k, v)
+	_splash_mat.set_shader_parameter("bullet_count", 0)
+	_splash_fx = _SplashFx.new()
+	_splash_fx.field = self
+	add_child(_splash_fx)
+
+
+func splash_drop_count() -> int:
+	return _splashes.size()
+
+
+func splash_drops() -> Array:
+	return _splashes
+
+
+## Nearest wall/plane to point p within max_dist (signed distance of p to the face).
+## Returns {"n": inward normal, "d": plane offset (p.dot(n) - d = signed dist)} or {}.
+## Wall impact detection that does not depend on the bullet stopping: soft walls
+## bounce the gameplay bullet, so watch the soft body's leading edge approach the face.
+var _wall_armed: Dictionary = {}
+const WALL_IMPACT_GAP := 12.0
+
+
+func _lead_to_walls(blob: SlimeBlobSim) -> Array:
+	## [leading signed distance, inward normal, plane offset]
+	var best := INF
+	var wn := Vector2.ZERO
+	var wd := 0.0
+	var sm: PackedVector2Array = blob._smoothed_ring(4)
+	for pl in planes:
+		var nrm := Vector2(pl[0], pl[1])
+		var d: float = pl[2]
+		var lead := INF
+		for q in sm:
+			lead = minf(lead, q.dot(nrm) - d)
+		if lead < best:
+			best = lead
+			wn = nrm
+			wd = d
+	for w in walls:
+		var a := Vector2(w[0], w[1])
+		var b := Vector2(w[2], w[3])
+		var ab := b - a
+		var ln := ab.length()
+		if ln < 0.0001:
+			continue
+		var nrm := Vector2(-ab.y, ab.x) / ln
+		if (blob.com() - a).dot(nrm) < 0.0:
+			nrm = -nrm
+		var lead := INF
+		for q in sm:
+			lead = minf(lead, (q - a).dot(nrm))
+		if lead < best:
+			best = lead
+			wn = nrm
+			wd = nrm.dot(a)
+	return [best, wn, wd]
+
+
+func _detect_wall_impacts(bullets: Array[Bullet]) -> void:
+	if planes.is_empty() and walls.is_empty():
+		_wall_armed.clear()
+		return
+	var live := {}
+	for b in bullets:
+		var id := b.get_instance_id()
+		live[id] = true
+		if not _vis.has(id) or b.is_landing():
+			continue
+		var st: Dictionary = _vis[id]
+		var blob: SlimeBlobSim = st.get("blob")
+		if blob == null or not is_instance_valid(blob) or blob.point_n() < 3:
+			continue
+		var res := _lead_to_walls(blob)
+		var lead: float = res[0]
+		var wn: Vector2 = res[1]
+		if wn == Vector2.ZERO:
+			continue
+		var armed := bool(_wall_armed.get(id, true))
+		var spd := b.velocity.length()
+		if b.has_meta("liquid_speed_override"):
+			spd = maxf(spd, float(st.get("cruise_spd", 0.0)))
+		var approach := float(st.get("cruise_spd", spd))
+		if lead > WALL_IMPACT_GAP + b.radius * 1.5:
+			_wall_armed[id] = true
+			continue
+		if armed and lead <= WALL_IMPACT_GAP and approach > 60.0:
+			_wall_armed[id] = false
+			if not bool(st.get("wall_splash", false)):
+				st["wall_splash"] = true
+				var fused_r := maxf(b.radius, sqrt(maxf(blob.rest_area, 1.0) / PI))
+				spawn_wall_splash(blob.com(), wn, float(res[2]), approach, fused_r, b.color)
+		elif lead <= WALL_IMPACT_GAP:
+			_wall_armed[id] = false
+	for k in _wall_armed.keys():
+		if not live.has(k):
+			_wall_armed.erase(k)
+
+
+func _nearest_wall_plane(p: Vector2, max_dist: float) -> Dictionary:
+	var best := INF
+	var out := {}
+	for pl in planes:
+		var nrm := Vector2(pl[0], pl[1])
+		var sd: float = p.dot(nrm) - float(pl[2])
+		if absf(sd) < best:
+			best = absf(sd)
+			out = {"n": nrm, "d": float(pl[2])}
+	for w in walls:
+		var a := Vector2(w[0], w[1])
+		var b := Vector2(w[2], w[3])
+		var ab := b - a
+		var ln2 := ab.length_squared()
+		if ln2 < 0.0001:
+			continue
+		var t := clampf((p - a).dot(ab) / ln2, 0.0, 1.0)
+		var cp := a + ab * t
+		var dist := p.distance_to(cp)
+		if dist < best:
+			var nrm := Vector2(-ab.y, ab.x) / sqrt(ln2)
+			if (p - a).dot(nrm) < 0.0:
+				nrm = -nrm
+			best = dist
+			out = {"n": nrm, "d": nrm.dot(a)}
+	if best > max_dist:
+		return {}
+	return out
+
+
+func _splash_scale(speed: float, radius: float) -> float:
+	## Impulse scale: faster shots and bigger (fused) blobs burst harder.
+	var sq := clampf(speed / REF_SPEED, 0.25, 2.6)
+	var rq := clampf(radius / 15.0, 0.6, 2.2)
+	return sqrt(sq) * sqrt(rq)
+
+
+func _add_splash_drop(pos: Vector2, vel: Vector2, r0: float, life: float, col: Color, wall: bool, wn: Vector2, wd: float) -> void:
+	if _splashes.size() >= SPLASH_MAX_DROPS:
+		# Drop the oldest (most faded) droplet to keep the cap.
+		var oi := 0
+		var ot := -1.0
+		for i in _splashes.size():
+			var tt: float = float(_splashes[i]["age"]) / maxf(float(_splashes[i]["life"]), 0.01)
+			if tt > ot:
+				ot = tt
+				oi = i
+		_splashes.remove_at(oi)
+	var st := 1.0 + clampf(vel.length() / 420.0, 0.0, 1.0) * 0.9
+	_splashes.append({
+		"pos": pos, "vel": vel, "r0": r0, "radius": r0, "stretch": st,
+		"age": 0.0, "life": life, "color": col, "wall": wall, "wn": wn, "wd": wd,
+	})
+
+
+func _add_splash_core(pos: Vector2, r0: float, life: float, col: Color, wall: bool, wn: Vector2) -> void:
+	_splash_cores.append({"pos": pos, "r0": r0, "age": 0.0, "life": life, "color": col,
+		"wall": wall, "wn": wn, "tang": Vector2(-wn.y, wn.x)})
+
+
+## Wall / obstacle impact: droplets fan out along the wall tangent and rebound a
+## little along the inward normal. wn = inward normal (points to the legal side).
+func spawn_wall_splash(impact: Vector2, wn: Vector2, wd: float, speed: float, radius: float, col: Color) -> void:
+	if wn.length_squared() < 0.0001:
+		return
+	wn = wn.normalized()
+	var tang := Vector2(-wn.y, wn.x)
+	var s := _splash_scale(speed, radius)
+	var n := clampi(int(round(7.0 + 5.0 * s)), 8, 20)
+	var base := maxf(radius, 4.0)
+	var origin := wn * (wd + wall_flush_margin) + tang * impact.dot(tang)
+	for i in n:
+		var side := 1.0 if i % 2 == 0 else -1.0
+		var k := float(i / 2) / maxf(float(n / 2 - 1), 1.0) # 0..1 across the fan
+		# Elevation above the wall face: shallow runners along the wall → steep rebounds.
+		var elev := lerpf(0.12, 1.25, k) + _splash_rng.randf_range(-0.08, 0.08)
+		elev = clampf(elev, 0.08, 1.40)
+		var dir := (tang * side * cos(elev) + wn * sin(elev)).normalized()
+		var spd := (150.0 + 190.0 * s) * _splash_rng.randf_range(0.55, 1.15) * lerpf(1.15, 0.8, k)
+		var rr := base * _splash_rng.randf_range(0.20, 0.40) * lerpf(1.0, 1.25, clampf(s - 1.0, 0.0, 1.0))
+		var life := _splash_rng.randf_range(0.34, 0.58) * lerpf(1.0, 1.2, clampf(s - 1.0, 0.0, 1.0))
+		var p := origin + wn * (rr * 1.1 + 1.0) + tang * side * base * _splash_rng.randf_range(0.2, 0.9)
+		_add_splash_drop(p, dir * spd, rr, life, col, true, wn, wd)
+	_add_splash_core(origin + wn * base * 0.35, base * (0.9 + 0.25 * s), 0.26, col, true, wn)
+	_splash_rings.append({"pos": origin + wn * 2.0, "r0": base * 0.6, "r1": base * (2.2 + 1.1 * s),
+		"age": 0.0, "life": 0.30, "color": col, "wall": true, "wn": wn})
+	splash_wall_events += 1
+
+
+## Enemy hit: forward-deflected spray carrying the bullet momentum around the
+## target, radial splash droplets and a crisp expanding crown ring.
+func spawn_enemy_splash(hit_pos: Vector2, dir: Vector2, speed: float, radius: float, col: Color, enemy_pos: Vector2, enemy_r: float) -> void:
+	if dir.length_squared() < 0.0001:
+		dir = Vector2.RIGHT
+	dir = dir.normalized()
+	var s := _splash_scale(speed, radius)
+	var base := maxf(radius, 4.0)
+	# Contact normal: from enemy centre toward the incoming bullet.
+	var nrm := hit_pos - enemy_pos
+	if nrm.length_squared() < 1.0:
+		nrm = -dir
+	nrm = nrm.normalized()
+	var tang := Vector2(-nrm.y, nrm.x)
+	var side0 := 1.0 if dir.dot(tang) >= 0.0 else -1.0
+	# If the hit is near a wall, keep the spray on the legal side too.
+	var wp := _nearest_wall_plane(hit_pos, base * 3.0 + 20.0)
+	var has_wall := not wp.is_empty()
+	var wn: Vector2 = wp.get("n", Vector2.ZERO)
+	var wd: float = float(wp.get("d", 0.0))
+	# Forward-deflected spray: momentum glances off the target surface to both sides.
+	var nf := clampi(int(round(4.0 + 3.0 * s)), 5, 12)
+	for i in nf:
+		var side := 1.0 if i % 2 == 0 else -1.0
+		if side != side0 and _splash_rng.randf() < 0.25:
+			side = side0
+		var spread := _splash_rng.randf_range(0.35, 1.05)
+		var d := (dir.rotated(side * spread) * 0.75 + tang * side * 0.45).normalized()
+		var spd := (190.0 + 230.0 * s) * _splash_rng.randf_range(0.6, 1.1)
+		var rr := base * _splash_rng.randf_range(0.22, 0.42)
+		_add_splash_drop(hit_pos + d * base * 0.3, d * spd, rr, _splash_rng.randf_range(0.36, 0.60), col, has_wall, wn, wd)
+	# Radial splash back toward the shooter / sideways.
+	var nr := clampi(int(round(4.0 + 2.5 * s)), 4, 10)
+	for i in nr:
+		var a := _splash_rng.randf_range(-1.35, 1.35)
+		var d := nrm.rotated(a)
+		var spd := (110.0 + 130.0 * s) * _splash_rng.randf_range(0.6, 1.15)
+		var rr := base * _splash_rng.randf_range(0.18, 0.36)
+		_add_splash_drop(hit_pos + d * base * 0.25, d * spd, rr, _splash_rng.randf_range(0.32, 0.52), col, has_wall, wn, wd)
+	_add_splash_core(hit_pos + nrm * base * 0.2, base * (0.85 + 0.25 * s), 0.22, col, false, nrm)
+	_splash_rings.append({"pos": hit_pos, "r0": base * 0.5, "r1": base * (2.4 + 1.2 * s) + enemy_r * 0.15,
+		"age": 0.0, "life": 0.28, "color": col, "wall": false, "wn": nrm})
+	splash_enemy_events += 1
+
+
+func _push_off_plane(d: Dictionary, n: Vector2, d0: float, rr: float) -> void:
+	var p: Vector2 = d["pos"]
+	var v: Vector2 = d["vel"]
+	var lim := d0 + wall_flush_margin * 0.5 + rr * 0.55
+	var sd := p.dot(n)
+	if sd < lim:
+		p += n * (lim - sd)
+		var vn := v.dot(n)
+		if vn < 0.0:
+			v -= 1.35 * vn * n ## rebound off the wall normal
+			var vt := v - v.dot(n) * n
+			v -= vt * 0.10
+	d["pos"] = p
+	d["vel"] = v
+
+
+func _constrain_splash_to_walls(d: Dictionary) -> void:
+	var rr: float = float(d["radius"]) * float(d.get("stretch", 1.0)) * 1.05
+	if bool(d.get("wall", false)):
+		_push_off_plane(d, d["wn"], float(d["wd"]), rr)
+	for pl in planes:
+		_push_off_plane(d, Vector2(pl[0], pl[1]), float(pl[2]), rr)
+	for wi in walls.size():
+		var w := walls[wi]
+		var a := Vector2(w[0], w[1])
+		var b := Vector2(w[2], w[3])
+		var ab := b - a
+		var ln2 := ab.length_squared()
+		if ln2 < 0.0001:
+			continue
+		var p: Vector2 = d["pos"]
+		var t := (p - a).dot(ab) / ln2
+		var key := "wside_%d" % wi
+		var nrm := Vector2(-ab.y, ab.x) / sqrt(ln2)
+		var keep_side: float = float(d.get(key, 0.0))
+		if keep_side == 0.0:
+			var sd0 := (p - a).dot(nrm)
+			keep_side = 1.0 if sd0 >= 0.0 else -1.0
+			d[key] = keep_side
+		if t < -0.05 or t > 1.05:
+			continue
+		_push_off_plane(d, nrm * keep_side, (nrm * keep_side).dot(a), rr)
+
+
+func _step_splashes(dt: float) -> void:
+	var keep: Array = []
+	for d in _splashes:
+		d["age"] = float(d["age"]) + dt
+		var age := float(d["age"])
+		var life := maxf(float(d["life"]), 0.01)
+		if age >= life:
+			continue
+		var v: Vector2 = d["vel"]
+		v *= exp(-3.6 * dt) ## air drag
+		v += Vector2(0.0, 160.0) * dt * clampf(age / life * 1.5, 0.0, 1.0) * 0.6 ## gentle settle
+		d["vel"] = v
+		d["pos"] = (d["pos"] as Vector2) + v * dt
+		var t := age / life
+		var shrink := clampf((t - 0.25) / 0.75, 0.0, 1.0)
+		shrink = shrink * shrink * (3.0 - 2.0 * shrink)
+		d["radius"] = float(d["r0"]) * (1.0 - shrink)
+		d["stretch"] = 1.0 + clampf(v.length() / 420.0, 0.0, 1.0) * 0.9
+		_constrain_splash_to_walls(d)
+		if float(d["radius"]) > 0.4:
+			keep.append(d)
+	_splashes = keep
+	var kc: Array = []
+	for c in _splash_cores:
+		c["age"] = float(c["age"]) + dt
+		if float(c["age"]) < float(c["life"]):
+			kc.append(c)
+	_splash_cores = kc
+	var kr: Array = []
+	for r in _splash_rings:
+		r["age"] = float(r["age"]) + dt
+		if float(r["age"]) < float(r["life"]):
+			kr.append(r)
+	_splash_rings = kr
+	_upload_splash_layer()
+	if _splash_fx != null:
+		_splash_fx.queue_redraw()
+
+
+func _splash_skin(dir: Vector2, stretch: float) -> PackedFloat32Array:
+	var skin := PackedFloat32Array()
+	skin.resize(SKIN)
+	var a0 := dir.angle()
+	var sq := 1.0 / sqrt(stretch) # keep area roughly constant
+	for i in SKIN:
+		var a := TAU * float(i) / float(SKIN) - a0
+		var c := cos(a)
+		var sn := sin(a)
+		skin[i] = sq / sqrt(c * c / (stretch * stretch) + sn * sn)
+	return skin
+
+
+func _upload_splash_layer() -> void:
+	if _splash_rect == null:
+		return
+	if _splashes.is_empty() and _splash_cores.is_empty():
+		_splash_rect.visible = false
+		_splash_mat.set_shader_parameter("bullet_count", 0)
+		return
+	var items: Array = []
+	for c in _splash_cores:
+		var t: float = clampf(float(c["age"]) / float(c["life"]), 0.0, 1.0)
+		var rad: float = float(c["r0"]) * lerpf(0.75, 1.25, t) * (1.0 - t * t)
+		if rad > 0.5:
+			items.append({"pos": c["pos"], "r": rad, "op": 1.0 - t * 0.6, "dir": c.get("tang", Vector2.RIGHT) if bool(c["wall"]) else Vector2.RIGHT,
+				"stretch": 1.6 if bool(c["wall"]) else 1.0, "core": true, "color": c["color"]})
+	for d in _splashes:
+		var v: Vector2 = d["vel"]
+		var dd := v.normalized() if v.length_squared() > 1.0 else Vector2.RIGHT
+		items.append({"pos": d["pos"], "r": float(d["radius"]), "op": 1.0, "dir": dd, "stretch": float(d["stretch"]), "color": d["color"]})
+	if items.is_empty():
+		_splash_rect.visible = false
+		return
+	var min_p := Vector2(INF, INF)
+	var max_p := Vector2(-INF, -INF)
+	for it in items:
+		var p: Vector2 = it["pos"]
+		var rr: float = float(it["r"]) * 4.0 + 24.0
+		min_p = min_p.min(p - Vector2(rr, rr))
+		max_p = max_p.max(p + Vector2(rr, rr))
+	min_p -= Vector2(PAD, PAD) * 0.5
+	max_p += Vector2(PAD, PAD) * 0.5
+	var size := (max_p - min_p).max(Vector2(64, 64))
+	var local_min := to_local(min_p)
+	_splash_rect.position = local_min
+	_splash_rect.size = size
+	_splash_rect.visible = true
+	_splash_mat.set_shader_parameter("rect_size", size)
+	var pos_r := PackedVector4Array()
+	var dir_sq := PackedVector4Array()
+	var cols := PackedColorArray()
+	var sa := PackedVector4Array()
+	var sb := PackedVector4Array()
+	var sc := PackedVector4Array()
+	var sd := PackedVector4Array()
+	for arr in [pos_r, dir_sq, sa, sb, sc, sd]:
+		arr.resize(SPLASH_SLOTS)
+	cols.resize(SPLASH_SLOTS)
+	# Cores first, then largest droplets.
+	items.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var ca := bool(a.get("core", false))
+		var cb := bool(b.get("core", false))
+		if ca != cb:
+			return ca
+		return float(a["r"]) > float(b["r"]))
+	var slot := 0
+	var idx := 0
+	for it in items:
+		if slot >= SPLASH_SLOTS:
+			break
+		var lp: Vector2 = to_local(it["pos"]) - local_min
+		var stretch: float = float(it["stretch"])
+		var skin := _splash_skin(it["dir"], stretch)
+		# Stored radius is the minor axis scale; shader multiplies skin.
+		pos_r[slot] = Vector4(lp.x, lp.y, float(it["r"]), float(it["op"]))
+		var dv: Vector2 = it["dir"]
+		dir_sq[slot] = Vector4(dv.x, dv.y, 0.0, 0.0)
+		cols[slot] = it.get("color", Color(0.38, 0.76, 1.0))
+		sa[slot] = Vector4(skin[0], skin[1], skin[2], skin[3])
+		sb[slot] = Vector4(skin[4], skin[5], skin[6], skin[7])
+		sc[slot] = Vector4(skin[8], skin[9], skin[10], skin[11])
+		sd[slot] = Vector4(skin[12], skin[13], skin[14], skin[15])
+		slot += 1
+		idx += 1
+	_splash_mat.set_shader_parameter("bullet_count", slot)
+	_splash_mat.set_shader_parameter("bullet_pos_r", pos_r)
+	_splash_mat.set_shader_parameter("bullet_dir_sq", dir_sq)
+	_splash_mat.set_shader_parameter("bullet_color", cols)
+	_splash_mat.set_shader_parameter("bullet_skin_a", sa)
+	_splash_mat.set_shader_parameter("bullet_skin_b", sb)
+	_splash_mat.set_shader_parameter("bullet_skin_c", sc)
+	_splash_mat.set_shader_parameter("bullet_skin_d", sd)
+
+
+class _SplashFx extends Node2D:
+	var field: Node
+
+	func _draw() -> void:
+		if field == null:
+			return
+		for r in field._splash_rings:
+			var t: float = clampf(float(r["age"]) / float(r["life"]), 0.0, 1.0)
+			var e := 1.0 - pow(1.0 - t, 2.2)
+			var rad: float = lerpf(float(r["r0"]), float(r["r1"]), e)
+			var a := (1.0 - t) * 0.9
+			var col: Color = r["color"]
+			var bright := Color(lerpf(col.r, 0.85, 0.6), lerpf(col.g, 0.97, 0.6), lerpf(col.b, 1.0, 0.6), a)
+			var p: Vector2 = to_local(field.to_global(r["pos"]))
+			var wdt := lerpf(4.0, 1.2, t)
+			if bool(r["wall"]):
+				var wn: Vector2 = r["wn"]
+				var a0 := wn.angle()
+				draw_arc(p, rad, a0 - PI * 0.5, a0 + PI * 0.5, 28, bright, wdt, true)
+				draw_arc(p, rad * 0.82, a0 - PI * 0.42, a0 + PI * 0.42, 24, Color(col.r, col.g, col.b, a * 0.45), wdt * 0.8, true)
+			else:
+				draw_arc(p, rad, 0.0, TAU, 40, bright, wdt, true)
+				draw_arc(p, rad * 0.84, 0.0, TAU, 36, Color(col.r, col.g, col.b, a * 0.4), wdt * 0.8, true)

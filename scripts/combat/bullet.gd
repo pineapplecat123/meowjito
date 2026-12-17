@@ -297,6 +297,7 @@ func _on_hit_node(node: Node) -> void:
 		was_alive = node.is_alive()
 	node.receive_hit(dmg)
 	_apply_status(node)
+	_notify_liquid_splash(node)
 	if was_alive and node.has_method("is_alive") and not node.is_alive() and on_killed.is_valid():
 		on_killed.call(node, dmg)
 	if chain_jumps > 0:
@@ -323,6 +324,37 @@ func _on_hit_node(node: Node) -> void:
 		return
 	_spent = true
 	queue_free()
+
+
+func _notify_liquid_splash(node: Node) -> void:
+	## Liquid burst where the bullet strikes an enemy (drawn by the sibling BulletLiquidField).
+	var p := get_parent()
+	if p == null:
+		return
+	var field := p.get_node_or_null("LiquidField")
+	if field == null or not field.has_method("spawn_enemy_splash"):
+		return
+	var dir := velocity
+	if dir.length_squared() < 0.0001:
+		dir = Vector2.from_angle(rotation)
+	var spd := velocity.length()
+	if spd < 1.0:
+		spd = cruise_speed
+	var epos := global_position - dir.normalized() * radius
+	var er := _enemy_radius(node)
+	if node is Node2D:
+		epos = (node as Node2D).global_position
+	var hit := global_position
+	if node is Node2D:
+		var to_b := global_position - epos
+		if to_b.length() > er:
+			hit = epos + to_b.normalized() * er
+		elif to_b.length_squared() < 0.01:
+			hit = epos - dir.normalized() * er
+	var rr := radius
+	if has_meta("liquid_absorbed"):
+		return
+	field.spawn_enemy_splash(hit, dir, spd, rr, color, epos, er)
 
 
 func _node_alive(node: Node) -> bool:
