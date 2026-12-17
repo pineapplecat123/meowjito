@@ -38,6 +38,20 @@ const BURST_MAX := 8
 @export var max_points_per_blob := 40
 @export var ring_points := 24
 
+## Inertia (d'Alembert) — liquid lags behind the bullet's acceleration.
+@export var inertia_scale := 0.22 ## fraction of frame Δv fed to ring as relative kick
+@export var inertia_stop_boost := 2.2 ## extra inertia on sudden deceleration / impact
+@export var launch_k := 0.07 ## muzzle launch rearward kick (fraction of launch speed)
+@export var launch_window := 0.10 ## seconds after spawn during which launch kick is spread
+@export var inertia_max_kick := 5.0 ## px per frame cap on any inertial kick
+## Aerodynamic drag deformation (sustained, proportional to speed^2).
+@export var drag_nose := 900.0 ## light rounding cushion on windward nose (never crush it flat)
+@export var drag_flank := 2200.0 ## px/s^2 rearward sweep on flanks at REF_SPEED
+@export var drag_taper := 3000.0 ## px/s^2 inward pinch on rear-half flanks (streamline taper)
+@export var drag_tail := 4500.0 ## px/s^2 rearward pull on leeward tail at REF_SPEED
+@export var drag_flutter := 900.0 ## px/s^2 traveling-wave flutter amplitude at REF_SPEED
+@export var drag_max_accel := 14000.0
+
 var _rect: ColorRect
 var _mat: ShaderMaterial
 ## id -> soft state {blob, dir, prev_vel, skin, area_mul}
@@ -412,22 +426,129 @@ func _step_soft_blob(b: Bullet, st: Dictionary, world_vel: Vector2, delta: float
 	var flight: Vector2 = st["dir"]
 	if world_vel.length_squared() > 0.0001:
 		flight = world_vel.normalized()
-	var accel_along := dv.dot(flight)
-	var dt0 := 1.0 / 60.0
+	var dt := clampf(delta, 1.0 / 240.0, 1.0 / 30.0)
+	var dt0 := dt
 	var com0 := blob.com()
-	# Soft inertia: rear ring points keep less of the new velocity (lag / bulge).
-	for i in blob.point_n():
-		var p := Vector2(blob.px[i], blob.py[i])
-		var along := (p - com0).dot(flight) / scale
-		var rear_w := clampf(-along, 0.0, 1.5)
-		var nose_w := clampf(along, 0.0, 1.5)
-		var keep := 1.0 - 0.78 * rear_w + 0.22 * nose_w
-		blob.ox[i] -= dv.x * keep * dt0
-		blob.oy[i] -= dv.y * keep * dt0
-		if accel_along > 10.0:
-			blob.ox[i] += flight.x * accel_along * 0.035 * rear_w * dt0
-			blob.oy[i] += flight.y * accel_along * 0.035 * rear_w * dt0
+	var n := blob.point_n()
+	var launched: bool = st.get("launched", false)
+	var age: float = float(st.get("age", 0.0)) + dt
+	st["age"] = age
+
+	# ---- Inertia: frame acceleration of the bullet ----
+	var accel := Vector2.ZERO
+	if launched:
+		accel = dv / dt
+	else:
+		st["launched"] = true
+		st["launch_vel"] = world_vel
+	# Muzzle launch: the liquid lags behind the shot, stretching lengthwise, then
+	# springs back. Spread over launch_window so it reads as a stretch, not a spike.
+	if age <= launch_window + dt:
+		var lv: Vector2 = st.get("launch_vel", world_vel)
+		if lv.length() > 1.0:
+			var kick := -lv * launch_k * (dt / maxf(launch_window, dt)) * 1.6
+			for i in n:
+				var p0 := Vector2(blob.px[i], blob.py[i])
+				var along0 := (p0 - com0).dot(lv.normalized()) / scale
+				var rear0 := clampf(0.5 - along0 * 0.7, -0.6, 1.2)
+				var k := kick * rear0
+				k = k.limit_length(1.6)
+				blob.ox[i] -= k.x
+				blob.oy[i] -= k.y
+	var amax := 60000.0
+	if accel.length() > amax:
+		accel = accel.limit_length(amax)
+
+	if accel.length_squared() > 1.0:
+		var along_acc := accel.dot(flight)
+		var gain := inertia_scale
+		# Gradual cruise slowdown should not pancake the drop; sudden stops / impacts
+		# get a boosted forward surge so the rear mass slams and spreads wide.
+		if along_acc < 0.0:
+			var sudden := clampf((-along_acc - 6000.0) / 24000.0, 0.0, 1.0)
+			gain *= lerpf(0.0, inertia_stop_boost, sudden)
+		var kick_v := -accel * gain * dt # px/frame relative kick
+		# Weight: rear / outer vertices lag more than the nose.
+		var ref_dir := flight
+		if prev.length_squared() > 1.0:
+			ref_dir = prev.normalized()
+		var wsum := 0.0
+		var ws := PackedFloat32Array()
+		ws.resize(n)
+		for i in n:
+			var p := Vector2(blob.px[i], blob.py[i])
+			var rel := (p - com0) / scale
+			var along := rel.dot(ref_dir)
+			var side := absf(rel.dot(Vector2(-ref_dir.y, ref_dir.x)))
+			var w := 1.0 + 0.9 * clampf(-along, 0.0, 1.6) - 0.45 * clampf(along, 0.0, 1.6) + 0.25 * side
+			w = maxf(w, 0.05)
+			ws[i] = w
+			wsum += w
+		var wmean := wsum / float(n)
+		for i in n:
+			var k2 := kick_v * (ws[i] - wmean)
+			k2 = k2.limit_length(inertia_max_kick)
+			if k2.is_finite():
+				blob.ox[i] -= k2.x
+				blob.oy[i] -= k2.y
 	st["prev_vel"] = world_vel
+
+	# ---- Aerodynamic air-drag deformation (sustained while flying) ----
+	var spd := world_vel.length()
+	if not b.is_landing() and spd > 40.0:
+		var vdir := world_vel / spd
+		var flow := -vdir
+		var s2 := clampf((spd / REF_SPEED) * (spd / REF_SPEED), 0.0, 6.0)
+		var flut_t := age
+		var forces: Array[Vector2] = []
+		forces.resize(n)
+		var fsum := Vector2.ZERO
+		for i in n:
+			var p := Vector2(blob.px[i], blob.py[i])
+			var ip := (i - 1 + n) % n
+			var inx := (i + 1) % n
+			var tang := Vector2(blob.px[inx] - blob.px[ip], blob.py[inx] - blob.py[ip])
+			var nrm := Vector2(tang.y, -tang.x)
+			if nrm.length_squared() < 0.000001:
+				nrm = p - com0
+			nrm = nrm.normalized()
+			if nrm.dot(p - com0) < 0.0:
+				nrm = -nrm
+			var windward := nrm.dot(vdir) # >0 nose facing into the wind
+			var leeward := nrm.dot(flow)
+			var flank := absf(nrm.x * flow.y - nrm.y * flow.x)
+			var along := (p - com0).dot(vdir) / scale
+			var side_dir := Vector2(-vdir.y, vdir.x)
+			var f := Vector2.ZERO
+			# Windward: only a light cushion — keep the leading head rounded and full.
+			if windward > 0.0 and along > 0.2:
+				f -= nrm * drag_nose * s2 * windward * windward
+			# Rear-half flanks: inward pinch (streamline taper) + rearward shear.
+			var rear_half := clampf(-along / 0.8, 0.0, 1.0)
+			if rear_half > 0.0:
+				var lateral := nrm.dot(side_dir)
+				f -= side_dir * signf(lateral) * drag_taper * s2 * rear_half * flank * absf(lateral)
+				f += flow * drag_flank * s2 * rear_half * (0.4 + 0.6 * flank)
+			else:
+				f += flow * drag_flank * 0.35 * s2 * flank * flank
+			# Wake: tail trails backward into a tapering tip, plus traveling flutter.
+			if leeward > 0.0:
+				f += flow * drag_tail * s2 * leeward * leeward
+			var rear_zone := clampf(0.6 - along, 0.0, 1.2)
+			var phase := float(i) / float(n) * TAU * 3.0 - flut_t * (14.0 + 10.0 * s2)
+			f += nrm * sin(phase) * drag_flutter * 0.6 * s2 * (0.15 + rear_zone) * (flank * 0.6 + maxf(leeward, 0.0))
+			if not f.is_finite():
+				f = Vector2.ZERO
+			f = f.limit_length(drag_max_accel)
+			forces[i] = f
+			fsum += f
+		var fmean := fsum / float(n)
+		for i in n:
+			var rel_f: Vector2 = forces[i] - fmean
+			var dvel := rel_f * dt * dt # displacement this frame
+			dvel = dvel.limit_length(4.0)
+			blob.ox[i] -= dvel.x
+			blob.oy[i] -= dvel.y
 
 	# Landing: soak outward with visual radius, soften pressure.
 	if b.is_landing():
@@ -587,7 +708,6 @@ func _radial_extent(pts: PackedVector2Array, center: Vector2, ray: Vector2) -> f
 			t = clampf(t, 0.0, 1.0)
 			var hit := da + (db - da) * t
 			best = maxf(best, hit)
-		best = maxf(best, da)
 	return best
 
 

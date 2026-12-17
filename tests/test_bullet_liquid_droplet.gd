@@ -217,3 +217,101 @@ func test_skin_samples_follow_soft_ring() -> void:
 	assert_gt(amin, 0.3)
 	assert_lt(amax, 3.0)
 	assert_gt(amax - amin, 0.02, "soft oval / deformation should vary skin")
+
+
+func _extent(blob: SlimeBlobSim, axis: Vector2) -> float:
+	var c := blob.com()
+	var lo := INF
+	var hi := -INF
+	for i in blob.point_n():
+		var d := (Vector2(blob.px[i], blob.py[i]) - c).dot(axis)
+		lo = minf(lo, d)
+		hi = maxf(hi, d)
+	return hi - lo
+
+
+func _pinned(root: Node, pos: Vector2, vel: Vector2) -> Bullet:
+	var b := _spawn(root, maxf(vel.length(), 1.0), 6.0)
+	b.set_physics_process(false)
+	b.set_meta("liquid_pin", pos)
+	b.global_position = pos
+	b.velocity = vel
+	b.set_meta("liquid_speed_override", vel.length())
+	return b
+
+
+func test_launch_inertia_stretches_lengthwise() -> void:
+	var w := _world_with_field()
+	var b := _pinned(w["root"], Vector2(200, 200), Vector2.RIGHT * 1200.0)
+	var field: BulletLiquidField = w["field"]
+	var best := 0.0
+	for i in 7:
+		field._process(DT)
+		var blob: SlimeBlobSim = field._vis[b.get_instance_id()]["blob"]
+		best = maxf(best, _extent(blob, Vector2.RIGHT) / maxf(_extent(blob, Vector2.DOWN), 1.0))
+	assert_gt(best, 1.3, "muzzle launch should stretch the liquid along flight (got %.2f)" % best)
+
+
+func test_sudden_stop_forward_squash() -> void:
+	var w := _world_with_field()
+	var field: BulletLiquidField = w["field"]
+	var b := _pinned(w["root"], Vector2(200, 200), Vector2.RIGHT * 900.0)
+	for i in 14:
+		field._process(DT)
+	var blob: SlimeBlobSim = field._vis[b.get_instance_id()]["blob"]
+	# Let it settle shape reference then stop dead.
+	var before := _extent(blob, Vector2.RIGHT) / maxf(_extent(blob, Vector2.DOWN), 1.0)
+	b.velocity = Vector2.ZERO
+	b.set_meta("liquid_speed_override", 0.0)
+	var min_ratio := INF
+	for i in 12:
+		field._process(DT)
+		min_ratio = minf(min_ratio, _extent(blob, Vector2.RIGHT) / maxf(_extent(blob, Vector2.DOWN), 1.0))
+	assert_lt(min_ratio, before * 0.85, "sudden stop should squash along flight (before %.2f, min %.2f)" % [before, min_ratio])
+	assert_true(blob.is_single_blob())
+
+
+func test_flight_forms_streamlined_teardrop_not_pancake() -> void:
+	var w := _world_with_field()
+	var field: BulletLiquidField = w["field"]
+	var st := _pinned(w["root"], Vector2(200, 200), Vector2.ZERO)
+	var f := _pinned(w["root"], Vector2(200, 500), Vector2.RIGHT * 1500.0)
+	var sum := 0.0
+	var cnt := 0
+	var min_ratio := INF
+	for i in 40:
+		# constant speed: isolate aerodynamic shape from deceleration inertia
+		f.set_meta("liquid_speed_override", 1500.0)
+		f.velocity = Vector2.RIGHT * 1500.0
+		field._process(DT)
+		if i >= 10:
+			var fbb: SlimeBlobSim = field._vis[f.get_instance_id()]["blob"]
+			var rr := _extent(fbb, Vector2.RIGHT) / maxf(_extent(fbb, Vector2.DOWN), 1.0)
+			sum += rr
+			cnt += 1
+			min_ratio = minf(min_ratio, rr)
+	var sb: SlimeBlobSim = field._vis[st.get_instance_id()]["blob"]
+	var still_ratio := _extent(sb, Vector2.RIGHT) / maxf(_extent(sb, Vector2.DOWN), 1.0)
+	var mean_ratio := sum / float(cnt)
+	assert_gt(mean_ratio, 1.25, "in flight the drop should be elongated along velocity (mean %.2f)" % mean_ratio)
+	assert_gt(mean_ratio, still_ratio * 1.1, "flight shape should be more streamlined than stationary (still %.2f, fly %.2f)" % [still_ratio, mean_ratio])
+	assert_gt(min_ratio, 1.0, "in flight the drop must never become a sideways pancake (min %.2f)" % min_ratio)
+
+
+func test_high_speed_and_stop_stay_finite() -> void:
+	var w := _world_with_field()
+	var field: BulletLiquidField = w["field"]
+	var b := _pinned(w["root"], Vector2(300, 300), Vector2.RIGHT * 4000.0)
+	for i in 20:
+		b.velocity = Vector2.RIGHT.rotated(float(i) * 0.15) * 4000.0
+		b.set_meta("liquid_speed_override", 4000.0)
+		field._process(DT)
+	b.velocity = Vector2.ZERO
+	b.set_meta("liquid_speed_override", 0.0)
+	for i in 20:
+		field._process(DT)
+	var blob: SlimeBlobSim = field._vis[b.get_instance_id()]["blob"]
+	for i in blob.point_n():
+		assert_true(is_finite(blob.px[i]) and is_finite(blob.py[i]), "vertex finite")
+	assert_gt(absf(blob.current_area()), 20.0, "blob not collapsed")
+	assert_true(blob.is_single_blob())

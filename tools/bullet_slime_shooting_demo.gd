@@ -51,7 +51,7 @@ func _ready() -> void:
 			cam = c
 	if cam:
 		cam.position_smoothing_enabled = false
-		cam.zoom = Vector2(1.0, 1.0)
+		cam.zoom = Vector2(1.6, 1.6)
 		cam.position = Vector2(0, -110)
 	# Real game floor grid for refraction to read on.
 	var stripes := Node2D.new()
@@ -73,7 +73,7 @@ func _ready() -> void:
 	overlay.layer = 30
 	add_child(overlay)
 	label = Label.new()
-	label.position = Vector2(24, 186)
+	label.position = Vector2(24, 860)
 	label.add_theme_font_override("font", font)
 	label.add_theme_font_size_override("font_size", 26)
 	label.add_theme_color_override("font_color", Color(1.0, 0.9, 0.6, 0.97))
@@ -136,7 +136,7 @@ func _physics_process(delta: float) -> void:
 			_set_walls([])
 			_spawn_target(Vector2(20, -300), 400.0)
 			_spawn_target(Vector2(-120, -250), 400.0)
-		label.text = "实战射击 · 单发 / 连射\n软体液体弹飞行惯性变形"
+		label.text = "射击 · 发射惯性拉伸 → 回弹晃动\n飞行中空气阻力拉成流线水滴形：圆头、尾部收窄"
 	elif _t < 8.8:
 		if _phase != 1:
 			_phase = 1
@@ -147,7 +147,7 @@ func _physics_process(delta: float) -> void:
 			if cam:
 				cam.zoom = Vector2(ZOOM, ZOOM)
 				cam.position = Vector2(0, -110)
-		label.text = "连射撞墙 · 软体挤压\n后发追上前发 → 融合成大液团"
+		label.text = "连射撞墙 · 急停惯性前冲压扁、向两侧摊开\n后发追上前发 → 融合成大液团"
 		_park_on_walls()
 	else:
 		if _phase != 2:
@@ -160,7 +160,8 @@ func _physics_process(delta: float) -> void:
 			if cam:
 				cam.zoom = Vector2(2.4, 2.4)
 				cam.position = Vector2(0, -120)
-		label.text = "近景 · 连射液体弹\n高光 · 薄水边 · 折射质感"
+			Engine.time_scale = 0.5
+		label.text = "慢动作近景 · 发射拉伸 / 空气阻力形变\n高光 · 薄水边 · 折射质感"
 
 	if _t >= END_AT:
 		get_tree().quit()
