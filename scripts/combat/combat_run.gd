@@ -63,6 +63,8 @@ var camp_layout: CampLayout
 var turret_system: TurretSystem
 var phase_spawner: PhaseSpawner
 var _bottle_layer: Node2D
+var _turret_confirm_button: Button
+var _turret_cancel_button: Button
 var wine_bottles_spawned: int = 0
 const BAR_REVIVE_POS := Vector2(0, 280)
 
@@ -118,6 +120,8 @@ func _build_world() -> void:
 	_bg.size = Vector2(8000, 8000)
 	_bg.position = Vector2(-4000, -4000)
 	_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# 背景压到最底层，否则 z_index 小于 0 的营地（栅栏/吧台/箱子）会被不透明背景盖住。
+	_bg.z_index = -10
 	_world.add_child(_bg)
 	# Ground drops sit above the floor but under cats and enemies.
 	_ground_layer = Node2D.new()
@@ -1020,6 +1024,7 @@ func enter_sandbox() -> void:
 	if turret_system:
 		turret_system.cancel_placement()
 		turret_system.visible = false
+	_refresh_turret_mode_buttons()
 	if camp_layout:
 		camp_layout.visible = false
 	if _bottle_layer:
@@ -1251,11 +1256,12 @@ func _build_day_night_ui(root: Control) -> void:
 	_bar_panel = PanelContainer.new()
 	_bar_panel.name = "BarPanel"
 	_bar_panel.visible = false
-	_bar_panel.set_anchors_preset(Control.PRESET_CENTER)
-	_bar_panel.offset_left = -260
-	_bar_panel.offset_top = -280
-	_bar_panel.offset_right = 260
-	_bar_panel.offset_bottom = 220
+	# 贴右侧停靠：左侧留给营地画面，打开吧台时也能看到放置好的炮塔。
+	_bar_panel.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+	_bar_panel.offset_left = -372
+	_bar_panel.offset_top = -262
+	_bar_panel.offset_right = -12
+	_bar_panel.offset_bottom = 238
 	var panel_sb := StyleBoxFlat.new()
 	panel_sb.bg_color = Color(0.1, 0.09, 0.12, 0.96)
 	panel_sb.border_color = Color(0.95, 0.8, 0.45, 0.9)
@@ -1266,7 +1272,7 @@ func _build_day_night_ui(root: Control) -> void:
 
 	var vbox := VBoxContainer.new()
 	vbox.name = "BarVBox"
-	vbox.add_theme_constant_override("separation", 10)
+	vbox.add_theme_constant_override("separation", 6)
 	_bar_panel.add_child(vbox)
 
 	var title := Label.new()
@@ -1282,17 +1288,56 @@ func _build_day_night_ui(root: Control) -> void:
 	UiFont.apply_to_control(info, 20)
 	vbox.add_child(info)
 
-	_add_bar_action(vbox, "CraftCupButton", "合成空杯（1杯材）", craft_empty_cup_from_bar)
-	_add_bar_action(vbox, "DepositMatsButton", "杯材全部存仓", deposit_all_materials_from_bar)
-	_add_bar_action(vbox, "BuyShakerButton", "扩展摇酒器槽位", buy_shaker_upgrade_from_bar)
-	_add_bar_action(vbox, "BuyBagButton", "扩展背包容量", buy_backpack_upgrade_from_bar)
-	_add_bar_action(vbox, "BuyEnemyButton", "花钱加怪", buy_extra_enemies_from_bar)
-	_add_bar_action(vbox, "DepositPropButton", "背包首件存仓", deposit_first_prop_from_bar)
-	_add_bar_action(vbox, "WithdrawPropButton", "仓库首件取回", withdraw_first_prop_from_bar)
-	_add_bar_action(vbox, "PlaceTurretButton", "放置空杯炮塔", begin_turret_placement_from_bar)
-	_add_bar_action(vbox, "LoadTurretButton", "装填最近炮塔", load_nearest_turret_from_bar)
-	_add_bar_action(vbox, "ReclaimTurretButton", "收回最近炮塔", reclaim_nearest_turret_from_bar)
+	var actions := GridContainer.new()
+	actions.name = "BarActions"
+	actions.columns = 2
+	actions.add_theme_constant_override("h_separation", 8)
+	actions.add_theme_constant_override("v_separation", 6)
+	vbox.add_child(actions)
+	_add_bar_action(actions, "CraftCupButton", "合成空杯（1杯材）", craft_empty_cup_from_bar)
+	_add_bar_action(actions, "DepositMatsButton", "杯材全部存仓", deposit_all_materials_from_bar)
+	_add_bar_action(actions, "BuyShakerButton", "扩展摇酒器槽位", buy_shaker_upgrade_from_bar)
+	_add_bar_action(actions, "BuyBagButton", "扩展背包容量", buy_backpack_upgrade_from_bar)
+	_add_bar_action(actions, "BuyEnemyButton", "花钱加怪", buy_extra_enemies_from_bar)
+	_add_bar_action(actions, "DepositPropButton", "背包首件存仓", deposit_first_prop_from_bar)
+	_add_bar_action(actions, "WithdrawPropButton", "仓库首件取回", withdraw_first_prop_from_bar)
+	_add_bar_action(actions, "PlaceTurretButton", "放置空杯炮塔", begin_turret_placement_from_bar)
+	_add_bar_action(actions, "MoveTurretButton", "挪动最近炮塔", begin_turret_move_from_bar)
+	_add_bar_action(actions, "LoadTurretButton", "装填最近炮塔", load_nearest_turret_from_bar)
+	_add_bar_action(actions, "ReclaimTurretButton", "收回最近炮塔", reclaim_nearest_turret_from_bar)
+
 	_add_bar_action(vbox, "CloseBarButton", "关闭", close_bar_panel)
+
+	# 放置/挪动炮塔时的确认与取消（预览跟随玩家前方，走到合适位置再确认）。
+	_turret_confirm_button = _make_turret_mode_button("TurretConfirmButton", "确认放置", -130, -10)
+	_turret_confirm_button.pressed.connect(confirm_turret_placement)
+	root.add_child(_turret_confirm_button)
+	_turret_cancel_button = _make_turret_mode_button("TurretCancelButton", "取消放置", 10, 130)
+	_turret_cancel_button.pressed.connect(cancel_turret_placement)
+	root.add_child(_turret_cancel_button)
+
+
+func _make_turret_mode_button(node_name: String, label: String, left: float, right: float) -> Button:
+	var btn := Button.new()
+	btn.name = node_name
+	btn.text = label
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.visible = false
+	btn.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	btn.offset_left = left
+	btn.offset_top = 380
+	btn.offset_right = right
+	btn.offset_bottom = 444
+	UiFont.apply_to_control(btn, 24)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.18, 0.32, 0.22, 0.95)
+	sb.border_color = Color(0.6, 0.95, 0.65, 0.95)
+	sb.set_border_width_all(3)
+	sb.set_corner_radius_all(14)
+	btn.add_theme_stylebox_override("normal", sb)
+	btn.add_theme_stylebox_override("hover", sb)
+	btn.add_theme_stylebox_override("pressed", sb)
+	return btn
 
 
 func _add_bar_action(parent: Node, node_name: String, label: String, cb: Callable) -> void:
@@ -1300,6 +1345,8 @@ func _add_bar_action(parent: Node, node_name: String, label: String, cb: Callabl
 	btn.name = node_name
 	btn.text = label
 	btn.focus_mode = Control.FOCUS_NONE
+	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn.custom_minimum_size = Vector2(0, 44)
 	UiFont.apply_to_control(btn, 22)
 	parent.add_child(btn)
 	btn.pressed.connect(cb)
@@ -1318,6 +1365,7 @@ func _set_day_night_ui_visible(visible_on: bool) -> void:
 	if not visible_on and _bar_panel:
 		_bar_panel_open = false
 		_bar_panel.visible = false
+	_refresh_turret_mode_buttons()
 
 
 func _refresh_day_night_controls() -> void:
@@ -1355,6 +1403,7 @@ func toggle_bar_panel() -> void:
 	if _bar_panel_open:
 		_refresh_bar_panel_info()
 	_sync_pause()
+	_refresh_turret_mode_buttons()
 
 
 func _on_start_business_pressed() -> void:
@@ -1441,6 +1490,9 @@ func _on_day_night_phase_changed() -> void:
 	# 夜晚不因吧台面板暂停；准备阶段打开面板时仍暂停。
 	_sync_pause()
 	_sync_fence_for_phase()
+	if turret_system and turret_system.placement_mode and not turret_system.can_build_now():
+		turret_system.cancel_placement()
+	_refresh_turret_mode_buttons()
 
 
 func _on_day_night_game_ended(victory: bool) -> void:
@@ -1573,6 +1625,7 @@ func close_bar_panel() -> void:
 	if _bar_panel:
 		_bar_panel.visible = false
 	_sync_pause()
+	_refresh_turret_mode_buttons()
 
 
 func deposit_first_prop_from_bar() -> bool:
@@ -1725,18 +1778,73 @@ func wine_bottle_drops() -> Array:
 	return out
 
 
+## 进入放置模式：预览跟随玩家前方，玩家走到合适位置后点「确认放置」。
+## 之前这里会立刻在预览点确认，站在吧台旁时预览压在吧台上导致放置失败，且没有后续确认入口。
 func begin_turret_placement_from_bar() -> bool:
 	if turret_system == null:
 		return false
 	var ok := turret_system.begin_placement()
-	if ok and _player:
+	if ok:
+		close_bar_panel()
 		_update_turret_preview_follow()
-		# 立即在预览点确认一次，方便测试与手机操作。
-		var tid := turret_system.try_confirm_placement(turret_system.preview_pos)
-		_refresh_bar_panel_info()
-		_refresh_hud()
-		return tid != ""
+	_refresh_turret_mode_buttons()
+	_refresh_hud()
 	return ok
+
+
+## 进入挪动模式：选中离玩家最近的炮塔，走到新位置后点「确认放置」。
+func begin_turret_move_from_bar() -> bool:
+	if turret_system == null or _player == null:
+		return false
+	if not turret_system.can_build_now():
+		return false
+	var tid := turret_system.nearest_turret_id(_player.global_position, 9999.0)
+	if tid == "":
+		return false
+	var ok := turret_system.begin_move(tid)
+	if ok:
+		close_bar_panel()
+	_refresh_turret_mode_buttons()
+	return ok
+
+
+## 在当前预览点确认放置/挪动。位置不合法时保持放置模式，方便换位置再确认。
+func confirm_turret_placement() -> String:
+	if turret_system == null or not turret_system.placement_mode:
+		return ""
+	_update_turret_preview_follow()
+	var tid := turret_system.try_confirm_placement(turret_system.preview_pos)
+	_refresh_turret_mode_buttons()
+	_refresh_bar_panel_info()
+	_refresh_hud()
+	return tid
+
+
+func cancel_turret_placement() -> void:
+	if turret_system:
+		turret_system.cancel_placement()
+	_refresh_turret_mode_buttons()
+
+
+func turret_placement_active() -> bool:
+	return turret_system != null and turret_system.placement_mode
+
+
+func _refresh_turret_mode_buttons() -> void:
+	var moving := turret_system != null and turret_system.moving_turret_id != ""
+	var on := (
+		not sandbox_mode
+		and turret_system != null
+		and turret_system.placement_mode
+		and turret_system.can_build_now()
+		and not _bar_panel_open
+	)
+	if _turret_confirm_button:
+		_turret_confirm_button.visible = on
+		_turret_confirm_button.text = "确认挪动" if moving else "确认放置"
+	if _turret_cancel_button:
+		_turret_cancel_button.visible = on
+		_turret_cancel_button.text = "取消挪动" if moving else "取消放置"
 
 
 func load_nearest_turret_from_bar() -> bool:
