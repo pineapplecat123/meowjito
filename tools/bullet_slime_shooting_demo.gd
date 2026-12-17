@@ -51,7 +51,7 @@ func _ready() -> void:
 			cam = c
 	if cam:
 		cam.position_smoothing_enabled = false
-		cam.zoom = Vector2(ZOOM, ZOOM)
+		cam.zoom = Vector2(1.0, 1.0)
 		cam.position = Vector2(0, -110)
 	# Real game floor grid for refraction to read on.
 	var stripes := Node2D.new()
@@ -66,16 +66,16 @@ func _ready() -> void:
 
 	var walls_draw := _WallsDraw.new()
 	walls_draw.demo = self
-	walls_draw.z_index = 2
+	walls_draw.z_index = -3
 	run._world.add_child(walls_draw)
 
 	var overlay := CanvasLayer.new()
 	overlay.layer = 30
 	add_child(overlay)
 	label = Label.new()
-	label.position = Vector2(28, 236)
+	label.position = Vector2(24, 186)
 	label.add_theme_font_override("font", font)
-	label.add_theme_font_size_override("font_size", 28)
+	label.add_theme_font_size_override("font_size", 26)
 	label.add_theme_color_override("font_color", Color(1.0, 0.9, 0.6, 0.97))
 	label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
 	label.add_theme_constant_override("outline_size", 7)
@@ -144,6 +144,9 @@ func _physics_process(delta: float) -> void:
 			# One target straight ahead, behind the wall, so shots fly straight up into it.
 			_spawn_target(Vector2(0, -350), 400.0)
 			_set_walls([[Vector2(-150, -250), Vector2(150, -250)]])
+			if cam:
+				cam.zoom = Vector2(ZOOM, ZOOM)
+				cam.position = Vector2(0, -110)
 		label.text = "连射撞墙 · 软体挤压\n后发追上前发 → 融合成大液团"
 		_park_on_walls()
 	else:

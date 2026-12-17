@@ -78,9 +78,14 @@ func _ready() -> void:
 	_mat.set_shader_parameter("edge_aa", 0.012)
 	_mat.set_shader_parameter("meniscus_w", 0.028)
 	_mat.set_shader_parameter("specular_pow", 140.0)
-	_mat.set_shader_parameter("specular_str", 1.25)
-	_mat.set_shader_parameter("body_alpha", 0.88)
-	_mat.set_shader_parameter("depth_darken", 0.30)
+	_mat.set_shader_parameter("specular_str", 1.6)
+	_mat.set_shader_parameter("body_alpha", 0.94)
+	_mat.set_shader_parameter("depth_darken", 0.22)
+	_mat.set_shader_parameter("brightness", 1.35)
+	_mat.set_shader_parameter("saturation_boost", 1.45)
+	_mat.set_shader_parameter("glow_str", 0.22)
+	_mat.set_shader_parameter("rim_str", 0.85)
+	_mat.set_shader_parameter("bounce_str", 0.45)
 
 
 func _process(delta: float) -> void:

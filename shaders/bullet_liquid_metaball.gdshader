@@ -16,9 +16,14 @@ uniform float refract_px = 9.0;
 uniform float edge_aa = 0.010;
 uniform float meniscus_w = 0.028;
 uniform float specular_pow = 140.0;
-uniform float specular_str = 1.25;
-uniform float body_alpha = 0.88;
-uniform float depth_darken = 0.30;
+uniform float specular_str = 1.6;
+uniform float body_alpha = 0.94;
+uniform float depth_darken = 0.22;
+uniform float brightness = 1.35;
+uniform float saturation_boost = 1.45;
+uniform float glow_str = 0.22;
+uniform float rim_str = 0.85;
+uniform float bounce_str = 0.45;
 uniform vec2 light_dir = vec2(-0.40, -0.80);
 
 uniform sampler2D screen_texture : hint_screen_texture, filter_linear;
@@ -122,12 +127,24 @@ void fragment() {
 	vec3 N = length(n3_acc) > 0.0001 ? normalize(n3_acc) : vec3(0.0, 0.0, 1.0);
 	vec2 n2 = length(n2_acc) > 0.0001 ? normalize(n2_acc) : vec2(0.0, -1.0);
 
-	// Watery depth: clearer center, richer near edge absorption.
-	float core = 1.0 - smoothstep(0.0, 0.65, nd);
-	vec3 deep = liquid * (1.0 - depth_darken) + vec3(0.02, 0.09, 0.20) * depth_darken;
-	vec3 body = mix(deep, liquid * 1.04, clamp(0.35 + 0.65 * core, 0.0, 1.0));
+	// Vivid bright liquid colour: boost saturation + luminance of the bullet tint
+	// so it reads as glowing cyan/aqua instead of a dim shadow.
+	float lum = dot(liquid, vec3(0.299, 0.587, 0.114));
+	vec3 vivid = clamp(mix(vec3(lum), liquid, saturation_boost), 0.0, 1.0);
+	vivid = clamp(vivid * brightness, 0.0, 1.0);
+	// Push toward a luminous aqua without washing to white.
+	vivid = mix(vivid, vec3(0.30, 0.88, 1.0) * max(lum, 0.35) * 1.35, 0.18);
+	vivid = clamp(vivid, 0.0, 1.0);
 
-	// Refraction of background through the volume (no outline glow).
+	// Depth: brighter core glow (caustic-like), richer but still bright edge absorption.
+	float core = 1.0 - smoothstep(0.0, 0.70, nd);
+	vec3 deep = mix(vivid * (1.0 - depth_darken * 0.5), vivid * 0.85 + vec3(0.02, 0.20, 0.32), depth_darken);
+	vec3 body = mix(deep, vivid * 1.12, clamp(0.40 + 0.60 * core, 0.0, 1.0));
+	// Inner glow so large fused masses keep a juicy bright body instead of going hollow.
+	body += vivid * glow_str * (0.35 + 0.65 * core);
+	body = clamp(body, 0.0, 1.0);
+
+	// Refraction of background through the volume; tint dominates so the body stays bright.
 	vec2 uv_off = n2 * refract_px * (0.15 + 0.85 * (1.0 - nd)) * cover * SCREEN_PIXEL_SIZE;
 	vec3 bg = texture(screen_texture, SCREEN_UV - uv_off).rgb;
 	vec3 bg_c = vec3(
@@ -135,13 +152,22 @@ void fragment() {
 		bg.g,
 		texture(screen_texture, SCREEN_UV - uv_off * 0.95).b
 	);
-	float tint = mix(0.20, 0.58, core);
-	vec3 watery = mix(bg_c, body, tint);
+	// Center stays clearer (refraction visible), rim/body strongly tinted.
+	float tint = mix(0.70, 0.80, core) - 0.22 * core * core;
+	vec3 watery = mix(bg_c, body, clamp(tint, 0.0, 1.0));
 
-	// Thin meniscus: only a 1-3px band, slight brighten of liquid color (not grey fog).
-	float meniscus = smoothstep(1.0 - meniscus_w * 2.0, 1.0 - meniscus_w * 0.4, nd)
-		* (1.0 - smoothstep(1.0 - meniscus_w * 0.4, 1.0, nd));
-	watery = mix(watery, liquid * 1.18 + vec3(0.12, 0.18, 0.22), meniscus * 0.40);
+	// Crisp bright meniscus rim: thin 1-3px band, bright aqua-white, no fog.
+	float meniscus = smoothstep(1.0 - meniscus_w * 2.2, 1.0 - meniscus_w * 0.35, nd)
+		* (1.0 - smoothstep(1.0 - meniscus_w * 0.35, 1.0 + edge_aa * 0.1, nd));
+	vec3 rim_col = mix(vivid, vec3(0.80, 0.97, 1.0), 0.65);
+	watery = mix(watery, rim_col * 1.25, meniscus * rim_str);
+
+	// Secondary inner bounce / caustic on the shadow-side inner edge (opposite the light).
+	vec2 Ld = normalize(light_dir);
+	float facing_away = clamp(dot(n2, -Ld), 0.0, 1.0);
+	float bounce = smoothstep(0.62, 0.86, nd) * (1.0 - smoothstep(0.88, 0.97, nd))
+		* pow(facing_away, 1.6);
+	watery += mix(vivid, vec3(1.0), 0.35) * bounce * bounce_str;
 
 	// Crisp curved specular on the 3D droplet hemisphere — NEVER a radial spoke.
 	vec3 L = normalize(vec3(light_dir, 0.65));
@@ -149,13 +175,14 @@ void fragment() {
 	vec3 H = normalize(L + V);
 	float ndh = clamp(dot(N, H), 0.0, 1.0);
 	float spec = pow(ndh, specular_pow) * specular_str;
-	float glint = pow(ndh, specular_pow * 3.2) * 0.85;
-	// Narrow crescent / arc on the lit face — no soft flood fill.
+	float glint = pow(ndh, specular_pow * 3.2) * 1.0;
 	float lit = clamp(dot(N, normalize(vec3(light_dir, 0.55))), 0.0, 1.0);
 	float spec_mask = smoothstep(1.0, 0.88, nd) * smoothstep(0.08, 0.25, nd) * smoothstep(0.15, 0.55, lit);
 	watery += vec3(spec + glint) * spec_mask;
 
 	// Premultiplied alpha — AA fringe stays chromatic, no grey frosted halo.
-	float alpha = clamp(body_alpha * cover, 0.0, 0.96);
-	COLOR = vec4(watery * alpha, alpha);
+	float alpha = clamp(body_alpha * cover, 0.0, 0.98);
+	// Rim slightly more opaque so silhouette pops on dark backgrounds.
+	alpha = clamp(alpha + meniscus * cover * 0.06, 0.0, 0.98);
+	COLOR = vec4(min(watery, vec3(1.0)) * alpha, alpha);
 }
