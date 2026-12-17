@@ -32,11 +32,59 @@ static func _draw_sprite(ci: CanvasItem, tex: Texture2D, center: Vector2, radius
 	var rect := Rect2(center - draw_size * 0.5, draw_size)
 	var prev := ci.texture_filter
 	ci.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	if _tint != Color.WHITE:
+		# Same used-prop look as the shape fallback: darker + less saturated.
+		tex = _dim_sprite(tex)
 	ci.draw_texture_rect(tex, rect, false, Color(1.0, 1.0, 1.0, alpha))
 	ci.texture_filter = prev
 
 
-static func draw(ci: CanvasItem, id: String, center: Vector2, radius: float, alpha: float = 1.0) -> void:
+## Tint for "used" props (in the cup or discard pile): darker and less saturated.
+const DIM_BRIGHTNESS := 0.42
+const DIM_SATURATION := 0.55
+
+static var _tint := Color.WHITE
+static var _dim_sprite_cache: Dictionary = {}
+
+
+static func _dim_sprite(tex: Texture2D) -> Texture2D:
+	var key := tex.resource_path if not tex.resource_path.is_empty() else str(tex.get_instance_id())
+	if _dim_sprite_cache.has(key):
+		return _dim_sprite_cache[key]
+	var img := tex.get_image()
+	if img == null:
+		return tex
+	img = img.duplicate()
+	if img.is_compressed():
+		img.decompress()
+	img.convert(Image.FORMAT_RGBA8)
+	for y in img.get_height():
+		for x in img.get_width():
+			var c := img.get_pixel(x, y)
+			var lum := c.r * 0.299 + c.g * 0.587 + c.b * 0.114
+			img.set_pixel(x, y, Color(
+				lerpf(lum, c.r, DIM_SATURATION) * DIM_BRIGHTNESS,
+				lerpf(lum, c.g, DIM_SATURATION) * DIM_BRIGHTNESS,
+				lerpf(lum, c.b, DIM_SATURATION) * DIM_BRIGHTNESS,
+				c.a))
+	var dim := ImageTexture.create_from_image(img)
+	_dim_sprite_cache[key] = dim
+	return dim
+
+
+static func dim_tint() -> Color:
+	## Grey-ish multiply tint; applied to sprites and to every shape color.
+	return Color(DIM_BRIGHTNESS, DIM_BRIGHTNESS, DIM_BRIGHTNESS, 1.0)
+
+
+static func draw(ci: CanvasItem, id: String, center: Vector2, radius: float, alpha: float = 1.0, dimmed: bool = false) -> void:
+	var prev_tint := _tint
+	_tint = dim_tint() if dimmed else Color.WHITE
+	_draw_inner(ci, id, center, radius, alpha)
+	_tint = prev_tint
+
+
+static func _draw_inner(ci: CanvasItem, id: String, center: Vector2, radius: float, alpha: float) -> void:
 	var tex := _sprite(id)
 	if tex != null:
 		_draw_sprite(ci, tex, center, radius, alpha)
@@ -116,8 +164,19 @@ static func draw(ci: CanvasItem, id: String, center: Vector2, radius: float, alp
 			_fallback_wedge(ci, center, radius, Color(1.0, 0.55, 0.12, alpha))
 
 
+static func _tint_color(col: Color) -> Color:
+	if _tint == Color.WHITE:
+		return col
+	var lum := col.r * 0.299 + col.g * 0.587 + col.b * 0.114
+	var rr := lerpf(lum, col.r, DIM_SATURATION) * _tint.r
+	var gg := lerpf(lum, col.g, DIM_SATURATION) * _tint.g
+	var bb := lerpf(lum, col.b, DIM_SATURATION) * _tint.b
+	return Color(rr, gg, bb, col.a)
+
+
 static func _c(col: Color, alpha: float) -> Color:
-	return Color(col.r, col.g, col.b, col.a * alpha)
+	var t := _tint_color(col)
+	return Color(t.r, t.g, t.b, col.a * alpha)
 
 
 static func _poly(ci: CanvasItem, pts: PackedVector2Array, fill: Color, alpha: float, width: float = 2.0) -> void:
@@ -639,6 +698,6 @@ static func _fallback_wedge(ci: CanvasItem, pos: Vector2, radius: float, col: Co
 	for i in 11:
 		var a := lerpf(-PI * 0.55, PI * 0.55, float(i) / 10.0)
 		pts.append(pos + Vector2(cos(a), sin(a)) * radius)
-	ci.draw_colored_polygon(pts, col)
+	ci.draw_colored_polygon(pts, _tint_color(col))
 	for i in pts.size():
-		ci.draw_line(pts[i], pts[(i + 1) % pts.size()], Color(0.08, 0.07, 0.06, col.a), 2.2, true)
+		ci.draw_line(pts[i], pts[(i + 1) % pts.size()], _tint_color(Color(0.08, 0.07, 0.06, col.a)), 2.2, true)

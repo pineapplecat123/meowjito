@@ -648,11 +648,43 @@ func bag_physics_box() -> BagPhysicsBox:
 	return _bag_box
 
 
-## Keep physics box aligned with the draw pile, including while closed.
+## Props currently in the cup (loaded, not yet fired).
+func _cup_load_ids() -> Array[String]:
+	if _player == null:
+		return []
+	return _player.current_load_ids()
+
+
+## Every owned prop: draw pile + cup + discard.
+func bag_owned_count() -> int:
+	if deck == null:
+		return 0
+	return deck.total_count() + _cup_load_ids().size()
+
+
+## Keep physics box aligned with all owned props, including while closed.
+## Draw-pile props are normal; cup and discard props stay in the bag, dimmed.
 func _sync_bag_box() -> void:
-	if _bag_box == null or deck == null:
+	# Deferred: deck.draw_load() emits changed before the player stores the drawn
+	# ids in the cup, so syncing right away would briefly see them nowhere and
+	# drop their balls (which would then fall in again from the top).
+	if _bag_sync_queued:
 		return
-	_bag_box.sync_ammo_ids(deck.backpack_ids())
+	_bag_sync_queued = true
+	_sync_bag_box_now.call_deferred()
+
+
+var _bag_sync_queued: bool = false
+
+
+func _sync_bag_box_now() -> void:
+	_bag_sync_queued = false
+	if _bag_box == null or deck == null or not is_instance_valid(_bag_box):
+		return
+	var used: Array = []
+	used.append_array(_cup_load_ids())
+	used.append_array(deck.discard_ids())
+	_bag_box.sync_owned(deck.backpack_ids(), used)
 
 
 func refresh_backpack_panel() -> void:
@@ -661,7 +693,8 @@ func refresh_backpack_panel() -> void:
 		return
 	var title := _bag_panel.find_child("Title", true, false) as Label
 	if title:
-		var n := deck.backpack_count() if deck else 0
+		# Count every owned prop, matching the balls shown (incl. dimmed cup/discard ones).
+		var n := bag_owned_count()
 		title.text = "背包 %d/%d" % [n, deck.backpack_max if deck else 12]
 	if _bag_delete_button:
 		_bag_delete_button.disabled = _selected_backpack_id == ""
@@ -673,19 +706,37 @@ func _on_backpack_ball_clicked(ammo_id: String) -> void:
 		_bag_delete_button.disabled = ammo_id == ""
 
 
-## Remove the selected draw-pile prop from the backpack (normal run and sandbox).
+## Remove the selected prop from the backpack (normal run and sandbox).
+## A normal ball deletes a draw-pile copy; a dimmed ball deletes a used copy
+## (discard pile first, then the cup). Falls back to the other piles if needed.
 func delete_selected_backpack_item() -> bool:
 	if deck == null or _selected_backpack_id == "":
 		return false
 	var id := _selected_backpack_id
-	if not deck.remove_one_from_backpack(id):
+	var want_dim := _bag_box != null and _bag_box.selected_ball_dimmed()
+	var removed := false
+	if want_dim:
+		removed = _remove_used_copy(id) or deck.remove_one_from_backpack(id)
+	else:
+		removed = deck.remove_one_from_backpack(id) or _remove_used_copy(id)
+	if not removed:
 		return false
+	if _bag_box:
+		_bag_box.remove_selected_ball()
 	_selected_backpack_id = ""
 	if _bag_box:
 		_bag_box.clear_selection()
 	_sync_bag_box()
 	_refresh_hud()
 	return true
+
+
+func _remove_used_copy(id: String) -> bool:
+	if deck.remove_one_from_discard(id):
+		return true
+	if _player != null and _player.has_method("remove_one_from_current_load"):
+		return _player.remove_one_from_current_load(id)
+	return false
 
 
 func _on_joystick_dir(dir: Vector2) -> void:

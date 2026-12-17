@@ -54,6 +54,16 @@ func remove_one_from_backpack(ammo_id: String) -> bool:
 	return true
 
 
+## Remove one copy of ammo_id from the discard pile. Returns true if removed.
+func remove_one_from_discard(ammo_id: String) -> bool:
+	var idx := _discard.find(ammo_id)
+	if idx < 0:
+		return false
+	_discard.remove_at(idx)
+	changed.emit()
+	return true
+
+
 func free_slots() -> int:
 	return maxi(0, backpack_max - total_count())
 

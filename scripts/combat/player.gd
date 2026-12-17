@@ -96,6 +96,28 @@ func current_load_ids() -> Array[String]:
 	return _current_load.duplicate()
 
 
+## Delete one copy of ammo_id from the cup (current load). Keeps the reload
+## cycle's own copy in sync. Returns true if removed.
+func remove_one_from_current_load(ammo_id: String) -> bool:
+	var idx := _current_load.find(ammo_id)
+	if idx < 0:
+		return false
+	_current_load.remove_at(idx)
+	if _cycle != null:
+		var ci := _cycle.load_ids.find(ammo_id)
+		if ci >= 0:
+			_cycle.load_ids.remove_at(ci)
+			if ci < _cycle.show_index:
+				_cycle.show_index -= 1
+			elif _cycle.phase == ReloadCycle.Phase.SHOWING and _cycle.show_index >= _cycle.load_ids.size():
+				_cycle.phase = ReloadCycle.Phase.SHAKING
+				_cycle.timer = _cycle.shake_seconds
+			_last_show_index = -1
+	load_changed.emit(_current_load)
+	stats_changed.emit()
+	return true
+
+
 func current_shot_state() -> ShotState:
 	return _shot_state
 
