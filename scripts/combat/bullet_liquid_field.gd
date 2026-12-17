@@ -47,9 +47,10 @@ const BURST_MAX := 8
 ## Aerodynamic drag deformation (sustained, proportional to speed^2).
 @export var drag_nose := 900.0 ## light rounding cushion on windward nose (never crush it flat)
 @export var drag_flank := 2200.0 ## px/s^2 rearward sweep on flanks at REF_SPEED
-@export var drag_taper := 3000.0 ## px/s^2 inward pinch on rear-half flanks (streamline taper)
+@export var drag_taper := 2400.0 ## px/s^2 inward pinch on rear-half flanks (streamline taper)
 @export var drag_tail := 4500.0 ## px/s^2 rearward pull on leeward tail at REF_SPEED
-@export var drag_flutter := 900.0 ## px/s^2 traveling-wave flutter amplitude at REF_SPEED
+@export var drag_tip := 3000.0 ## px/s^2 inward pull on rear-tail vertices toward the centreline, proportional to lateral offset
+@export var drag_flutter := 0.0 ## px/s^2 traveling-wave flutter amplitude at REF_SPEED
 @export var drag_max_accel := 14000.0
 
 var _rect: ColorRect
@@ -499,6 +500,7 @@ func _step_soft_blob(b: Bullet, st: Dictionary, world_vel: Vector2, delta: float
 		var vdir := world_vel / spd
 		var flow := -vdir
 		var s2 := clampf((spd / REF_SPEED) * (spd / REF_SPEED), 0.0, 6.0)
+		var s1 := clampf(spd / REF_SPEED, 0.0, 2.6)
 		var flut_t := age
 		var forces: Array[Vector2] = []
 		forces.resize(n)
@@ -527,11 +529,14 @@ func _step_soft_blob(b: Bullet, st: Dictionary, world_vel: Vector2, delta: float
 			var rear_half := clampf(-along / 0.8, 0.0, 1.0)
 			if rear_half > 0.0:
 				var lateral := nrm.dot(side_dir)
-				f -= side_dir * signf(lateral) * drag_taper * s2 * rear_half * flank * absf(lateral)
+				f -= side_dir * signf(lateral) * drag_taper * s1 * rear_half * flank * absf(lateral)
 				f += flow * drag_flank * s2 * rear_half * (0.4 + 0.6 * flank)
 			else:
 				f += flow * drag_flank * 0.35 * s2 * flank * flank
 			# Wake: tail trails backward into a tapering tip, plus traveling flutter.
+			var tip_w := clampf((-along - 0.35) / 0.9, 0.0, 1.0)
+			if tip_w > 0.0:
+				f -= side_dir * ((p - com0).dot(side_dir) / scale) * drag_tip * s1 * tip_w
 			if leeward > 0.0:
 				f += flow * drag_tail * s2 * leeward * leeward
 			var rear_zone := clampf(0.6 - along, 0.0, 1.2)
@@ -664,8 +669,10 @@ func _skin_from_blob(blob: SlimeBlobSim, center: Vector2, _dir: Vector2, base_r:
 	var br := maxf(maxf(base_r, blob.approx_radius()), 1.0)
 	for i in SKIN:
 		# Same mapping as shader: u in [0,1) → ang in [-PI, PI) via atan domain.
-		var u := (float(i) + 0.5) / float(SKIN)
-		var ang := u * TAU - PI
+		# Shader _skin_radius maps angle a -> u = a / TAU (wrapped to [0,1)), and reads
+		# skin[i] at u = i / SKIN. Sample at exactly those angles, otherwise the drawn
+		# outline is rotated by half a turn (PI) and the teardrop appears inverted.
+		var ang := float(i) / float(SKIN) * TAU
 		var ray := Vector2(cos(ang), sin(ang))
 		var ext := _radial_extent(pts, center, ray)
 		skin[i] = clampf(ext / br, 0.55, 2.2)

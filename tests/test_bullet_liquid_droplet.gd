@@ -315,3 +315,120 @@ func test_high_speed_and_stop_stay_finite() -> void:
 		assert_true(is_finite(blob.px[i]) and is_finite(blob.py[i]), "vertex finite")
 	assert_gt(absf(blob.current_area()), 20.0, "blob not collapsed")
 	assert_true(blob.is_single_blob())
+
+
+## Width (perpendicular to flight) of the smoothed ring outline at axial position x.
+func _width_at(pts: PackedVector2Array, c: Vector2, dir: Vector2, x: float) -> float:
+	var side := Vector2(-dir.y, dir.x)
+	var lo := INF
+	var hi := -INF
+	var n := pts.size()
+	for i in n:
+		var a := (pts[i] - c).dot(dir)
+		var b := (pts[(i + 1) % n] - c).dot(dir)
+		if (a - x) * (b - x) <= 0.0 and absf(a - b) > 0.00001:
+			var t := (x - a) / (b - a)
+			var ya := (pts[i] - c).dot(side)
+			var yb := (pts[(i + 1) % n] - c).dot(side)
+			var y := ya + (yb - ya) * t
+			lo = minf(lo, y)
+			hi = maxf(hi, y)
+	if lo == INF:
+		return 0.0
+	return hi - lo
+
+
+## Cruise geometry: length/width, widest-point position along flight (fraction of
+## half-length from the midpoint, +1 = nose), front-half vs rear-tail widths.
+func _cruise_geometry(blob: SlimeBlobSim, c: Vector2, dir: Vector2) -> Dictionary:
+	var pts: PackedVector2Array = blob._smoothed_ring(4)
+	var xmin := INF
+	var xmax := -INF
+	for p in pts:
+		var x := (p - c).dot(dir)
+		xmin = minf(xmin, x)
+		xmax = maxf(xmax, x)
+	var L := xmax - xmin
+	var mid := (xmin + xmax) * 0.5
+	var best_w := 0.0
+	var best_x := mid
+	var n := 60
+	for k in n + 1:
+		var x := xmin + L * float(k) / float(n)
+		var w := _width_at(pts, c, dir, x)
+		if w > best_w:
+			best_w = w
+			best_x = x
+	# front body: max width over the front half [mid, mid + 0.6 * L/2]
+	var front_w := 0.0
+	for k in 13:
+		front_w = maxf(front_w, _width_at(pts, c, dir, mid + (L * 0.5) * 0.6 * float(k) / 12.0))
+	var rear_w := maxf(_width_at(pts, c, dir, mid - L * 0.25), _width_at(pts, c, dir, mid - L * 0.375))
+	return {
+		"aspect": L / maxf(best_w, 0.01),
+		"widest_rel": (best_x - mid) / maxf(L * 0.5, 0.01),
+		"front_w": front_w,
+		"rear_w": rear_w,
+	}
+
+
+func test_cruise_teardrop_front_wider_than_tail_all_speeds() -> void:
+	# Sustained cruise at the 4 showcase speeds: the drop must be elongated along
+	# velocity AND oriented as a real teardrop (round head in front, tapering tail
+	# behind) — never the inverted wedge (bulgy back, narrow front).
+	for speed in [280.0, 560.0, 900.0, 1300.0]:
+		var w := _world_with_field()
+		var field: BulletLiquidField = w["field"]
+		var b := _pinned(w["root"], Vector2(300, 300), Vector2.RIGHT * speed)
+		var asp := 0.0
+		var wide := 0.0
+		var ratio := 0.0
+		var cnt := 0
+		for i in 150:
+			b.velocity = Vector2.RIGHT * speed
+			b.set_meta("liquid_speed_override", speed)
+			field._process(DT)
+			if i >= 60 and i % 5 == 0:
+				var blob: SlimeBlobSim = field._vis[b.get_instance_id()]["blob"]
+				var g := _cruise_geometry(blob, blob.com(), Vector2.RIGHT)
+				asp += float(g["aspect"])
+				wide += float(g["widest_rel"])
+				ratio += float(g["front_w"]) / maxf(float(g["rear_w"]), 0.01)
+				cnt += 1
+		asp /= float(cnt)
+		wide /= float(cnt)
+		ratio /= float(cnt)
+		assert_gt(asp, 1.08, "v=%d cruise drop elongated along velocity (aspect %.2f)" % [int(speed), asp])
+		assert_gt(wide, 0.15, "v=%d widest section must sit in the FRONT half (widest_rel %+.2f)" % [int(speed), wide])
+		assert_gt(ratio, 1.6, "v=%d front body must be wider than the tapering tail (front/rear %.2f)" % [int(speed), ratio])
+
+
+func test_rendered_skin_orientation_matches_ring() -> void:
+	# The polar skin fed to the shader must be indexed in the shader's atan domain
+	# (skin[i] at angle i / SKIN * TAU). A PI offset drew the teardrop rotated by
+	# half a turn, which made a correct ring look like an inverted wedge.
+	var w := _world_with_field()
+	var field: BulletLiquidField = w["field"]
+	var b := _pinned(w["root"], Vector2(300, 300), Vector2.RIGHT * 900.0)
+	for i in 100:
+		b.velocity = Vector2.RIGHT * 900.0
+		b.set_meta("liquid_speed_override", 900.0)
+		field._process(DT)
+	var st: Dictionary = field._vis[b.get_instance_id()]
+	var blob: SlimeBlobSim = st["blob"]
+	var skin: PackedFloat32Array = st["skin"]
+	var pts: PackedVector2Array = blob._smoothed_ring(4)
+	var c := blob.com()
+	var br := maxf(maxf(b.liquid_visual_radius(), blob.approx_radius()), 1.0)
+	var err_aligned := 0.0
+	var err_flipped := 0.0
+	for i in skin.size():
+		var ang := float(i) / float(skin.size()) * TAU
+		var e0: float = field._radial_extent(pts, c, Vector2(cos(ang), sin(ang)))
+		var e1: float = field._radial_extent(pts, c, Vector2(cos(ang + PI), sin(ang + PI)))
+		err_aligned += absf(skin[i] - clampf(e0 / br, 0.55, 2.2))
+		err_flipped += absf(skin[i] - clampf(e1 / br, 0.55, 2.2))
+	assert_lt(err_aligned, err_flipped * 0.5, "skin must follow the ring un-rotated (aligned err %.2f, half-turn err %.2f)" % [err_aligned, err_flipped])
+	var nose: float = field._radial_extent(pts, c, Vector2.RIGHT)
+	var tail: float = field._radial_extent(pts, c, Vector2.LEFT)
+	assert_gt(tail, nose, "sanity: teardrop tail reaches farther behind the COM than the nose (tail %.1f, nose %.1f)" % [tail, nose])
