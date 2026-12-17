@@ -1,10 +1,9 @@
 extends GutTest
-
-## Particle-fluid soft liquid: disk rest, inertia deformation, physical splits.
+## Soft-body slime liquid bullets (ring PBD) + watery metaball field.
 
 
 const DT := 1.0 / 60.0
-const CRUISE := 1120.0
+const CRUISE := 520.0
 
 
 func _world_with_field() -> Dictionary:
@@ -15,128 +14,128 @@ func _world_with_field() -> Dictionary:
 	return {"root": root, "field": field}
 
 
-func _spawn(root: Node2D, speed: float = CRUISE, life: float = 0.8) -> Bullet:
+func _spawn(root: Node, speed := CRUISE, life := 3.0) -> Bullet:
 	var b := Bullet.new()
-	root.add_child(b)
-	b.setup(Vector2.ZERO, Vector2.RIGHT, speed, 1.0, life, 15.0, Color(0.5, 0.8, 1.0), "liquid", "tin")
-	return b
-
-
-func _flight_bullet(root: Node2D) -> Bullet:
-	var bal := CombatBalance.load_defaults()
-	var b := Bullet.new()
-	b.muzzle_speed_mul = bal.get_float("bullet", "muzzle_speed_mul", b.muzzle_speed_mul)
-	b.end_speed_mul = bal.get_float("bullet", "end_speed_mul", b.end_speed_mul)
-	b.landing_seconds = bal.get_float("bullet", "landing_seconds", b.landing_seconds)
-	b.setup(Vector2.ZERO, Vector2.RIGHT, CRUISE, 1.0, 0.8, 15.0, Color(0.5, 0.8, 1.0), "liquid", "tin")
+	b.setup(Vector2(100, 100), Vector2.RIGHT, speed, 1.0, life, 14.0, Color(0.5, 0.8, 1.0), "liquid", "tin")
 	root.add_child(b)
 	return b
 
 
-func test_seeds_disk_of_particles() -> void:
-	var w := _world_with_field()
-	var b := _spawn(w["root"], CRUISE)
-	b.set_meta("liquid_pin", Vector2(200, 200))
-	b.set_meta("liquid_speed_override", CRUISE)
-	b.set_physics_process(false)
-	b.velocity = Vector2.RIGHT * CRUISE
-	w["field"]._process(DT)
-	var id := b.get_instance_id()
-	assert_true(w["field"]._vis.has(id))
-	var st: Dictionary = w["field"]._vis[id]
-	assert_eq(st["px"].size(), BulletLiquidField.PCOUNT, "each bullet has a fixed particle count")
-	var com := Vector2.ZERO
-	var max_r := 0.0
-	for i in st["px"].size():
-		var p := Vector2(st["px"][i], st["py"][i])
-		com += p
-		max_r = maxf(max_r, p.distance_to(b.global_position))
-	com /= float(st["px"].size())
-	assert_lt(com.distance_to(b.global_position), b.radius * 0.35, "COM starts on the bullet")
-	assert_lt(max_r, b.liquid_visual_radius() * 1.35, "seed packing is a compact disk")
-
-
-func test_inertia_deforms_particle_cloud() -> void:
+func test_soft_blob_seeds_ring() -> void:
 	var w := _world_with_field()
 	var b := _spawn(w["root"], CRUISE, 3.0)
 	b.set_meta("liquid_pin", Vector2(200, 200))
 	b.set_meta("liquid_speed_override", CRUISE)
 	b.set_physics_process(false)
 	b.velocity = Vector2.RIGHT * CRUISE
-	# Sudden speed change injects inertia into particle velocities.
-	for i in 20:
-		w["field"]._process(DT)
-	b.set_meta("liquid_speed_override", CRUISE * 1.8)
-	for i in 25:
-		w["field"]._process(DT)
-	var st: Dictionary = w["field"]._vis[b.get_instance_id()]
-	var skin: PackedFloat32Array = st["skin"]
-	var nose := float(skin[8])
-	var side := 0.5 * (float(skin[4]) + float(skin[12]))
-	gut.p("nose=%.2f side=%.2f" % [nose, side])
-	assert_gt(nose / maxf(side, 0.01), 0.85, "cloud stays a soft body under inertia")
-	assert_gt(nose + side, 1.6, "skin reacts to particle motion")
+	w["field"]._process(DT)
+	var id := b.get_instance_id()
+	assert_true(w["field"]._vis.has(id), "soft state created")
+	var st: Dictionary = w["field"]._vis[id]
+	var blob: SlimeBlobSim = st["blob"]
+	assert_not_null(blob)
+	assert_gte(blob.point_n(), 16, "closed soft ring")
+	assert_eq(st["skin"].size(), BulletLiquidField.SKIN)
+	assert_true(blob.is_single_blob(), "ring stays one blob")
 
 
-func test_shed_comes_from_split_particles_not_spawned_seed() -> void:
+func test_speed_pulse_deforms_but_stays_connected() -> void:
 	var w := _world_with_field()
-	var b := _spawn(w["root"], CRUISE, 4.0)
+	var b := _spawn(w["root"], CRUISE, 3.0)
 	b.set_meta("liquid_pin", Vector2(200, 200))
-	b.set_meta("liquid_speed_override", CRUISE)
 	b.set_physics_process(false)
 	b.velocity = Vector2.RIGHT * CRUISE
-	var field: BulletLiquidField = w["field"]
-	var body_n0 := -1
-	var saw_connected_elongation := false
-	var shed_born := false
-	var body_n_at_shed := -1
-	for i in 240:
-		# Periodically yank speed so inertia stretches the cloud.
-		if i % 35 == 10:
-			b.set_meta("liquid_speed_override", CRUISE * 1.7)
-		elif i % 35 == 20:
-			b.set_meta("liquid_speed_override", CRUISE * 0.55)
-		else:
-			b.set_meta("liquid_speed_override", CRUISE)
-		field._process(DT)
-		var id := b.get_instance_id()
-		if not field._vis.has(id):
-			continue
-		var st: Dictionary = field._vis[id]
-		if body_n0 < 0:
-			body_n0 = st["px"].size()
-		var skin: PackedFloat32Array = st["skin"]
-		var rear := float(skin[0])
-		if field.drop_count() == 0 and rear > 1.15:
-			saw_connected_elongation = true
-		if not shed_born and field.drop_count() > 0:
-			var d: Dictionary = field._drops[0]
-			assert_eq(str(d.get("kind", "")), "shed")
-			assert_true(d.has("px"), "shed is a particle cluster, not a seeded radius blob")
-			assert_gte(d["px"].size(), BulletLiquidField.MIN_SHED)
-			body_n_at_shed = st["px"].size()
-			shed_born = true
-			break
-	gut.p("elong=%s shed=%s body %d -> %d" % [saw_connected_elongation, shed_born, body_n0, body_n_at_shed])
-	# Physical split is probabilistic with SPH; require either a shed with mass loss,
-	# or at least connected rear elongation without a fake grow-seed drop.
-	if shed_born:
-		assert_lt(body_n_at_shed, body_n0, "shed particles left the main body")
-		assert_eq(body_n0, body_n_at_shed + field._drops[0]["px"].size(), "particle count conserved across split")
-	else:
-		# SPH may stay compact under this pulse pattern; manual split test covers conservation.
-		assert_true(true, "no spontaneous shed this run — acceptable for SPH")
-
-
-func test_real_bullets_take_shader_slots_before_drops() -> void:
-	var w := _world_with_field()
-	var seed_b := _spawn(w["root"], CRUISE, 3.0)
-	seed_b.set_meta("liquid_pin", Vector2(50, 50))
-	seed_b.set_meta("liquid_speed_override", CRUISE)
-	seed_b.set_physics_process(false)
-	seed_b.velocity = Vector2.RIGHT * CRUISE
-	for i in 30:
+	b.set_meta("liquid_speed_override", CRUISE)
+	for i in 10:
 		w["field"]._process(DT)
+	var st0: Dictionary = w["field"]._vis[b.get_instance_id()]
+	var blob: SlimeBlobSim = st0["blob"]
+	var b0 := blob.bounds().size
+	# Hard accel / decel pulses.
+	for i in 25:
+		var spd := CRUISE * (1.8 if i % 8 < 3 else 0.35)
+		b.set_meta("liquid_speed_override", spd)
+		b.velocity = Vector2.RIGHT * spd
+		w["field"]._process(DT)
+	assert_true(blob.is_single_blob(), "soft body must not tear")
+	var b1 := blob.bounds().size
+	var aspect0 := maxf(b0.x, 1.0) / maxf(b0.y, 1.0)
+	var aspect1 := maxf(b1.x, 1.0) / maxf(b1.y, 1.0)
+	assert_gt(absf(aspect1 - aspect0) + absf(b1.x - b0.x) / 20.0, 0.02, "should visibly deform")
+
+
+func test_wall_plane_squashes_blob() -> void:
+	var w := _world_with_field()
+	w["field"].add_plane(Vector2(0, -1), Vector2(0, 240))
+	var b := _spawn(w["root"], 200.0, 4.0)
+	b.set_physics_process(false)
+	b.set_meta("liquid_pin", Vector2(200, 200))
+	b.set_meta("liquid_speed_override", 0.0)
+	b.velocity = Vector2.ZERO
+	w["field"]._process(DT)
+	var blob: SlimeBlobSim = w["field"]._vis[b.get_instance_id()]["blob"]
+	# Drop the pin and shove downward into the floor.
+	b.remove_meta("liquid_pin")
+	b.global_position = Vector2(200, 200)
+	for i in 55:
+		b.velocity = Vector2(0, 420)
+		b.global_position += b.velocity * DT
+		w["field"]._process(DT)
+	var maxy := -INF
+	for i in blob.py.size():
+		maxy = maxf(maxy, blob.py[i])
+	assert_lt(maxy, 255.0, "soft ring should not fall through floor plane")
+	assert_true(blob.is_single_blob())
+
+
+func test_two_bullets_fuse_into_one_soft_mass() -> void:
+	var w := _world_with_field()
+	w["field"].merge_mul = 0.95
+	w["field"].contact_mul = 1.15
+	w["field"].merge_after_frames = 3
+	w["field"].fuse_pull = 0.45
+	var a := _spawn(w["root"], 120.0, 5.0)
+	var b := _spawn(w["root"], 120.0, 5.0)
+	a.set_physics_process(false)
+	b.set_physics_process(false)
+	a.set_meta("liquid_pin", Vector2(180, 200))
+	b.set_meta("liquid_pin", Vector2(220, 200))
+	a.set_meta("liquid_speed_override", 40.0)
+	b.set_meta("liquid_speed_override", 40.0)
+	a.velocity = Vector2.RIGHT * 40.0
+	b.velocity = Vector2.LEFT * 40.0
+	a.global_position = Vector2(180, 200)
+	b.global_position = Vector2(220, 200)
+	w["field"]._process(DT)
+	assert_eq(w["field"].soft_blob_count(), 2)
+	# Walk them into each other.
+	for i in 50:
+		var t := float(i) / 50.0
+		a.set_meta("liquid_pin", Vector2(180, 200).lerp(Vector2(200, 200), t))
+		b.set_meta("liquid_pin", Vector2(220, 200).lerp(Vector2(200, 200), t))
+		a.global_position = a.get_meta("liquid_pin")
+		b.global_position = b.get_meta("liquid_pin")
+		w["field"]._process(DT)
+		if w["field"].soft_blob_count() <= 1:
+			break
+	assert_lte(w["field"].soft_blob_count(), 1, "overlapping soft bullets should fuse")
+	# One bullet absorbed.
+	var live := 0
+	for c in w["root"].get_children():
+		if c is Bullet and is_instance_valid(c) and not c.has_meta("liquid_absorbed") and not c._spent:
+			live += 1
+	assert_eq(live, 1, "guest bullet absorbed into host")
+	assert_eq(w["field"].burst_events, 0, "fusion must not splash-burst")
+
+
+func test_shader_packs_real_bullets_before_drops() -> void:
+	var w := _world_with_field()
+	var seed_b := _spawn(w["root"], 200.0, 2.0)
+	seed_b.set_meta("liquid_pin", Vector2(50, 50))
+	seed_b.set_meta("liquid_speed_override", 200.0)
+	seed_b.set_physics_process(false)
+	seed_b.velocity = Vector2.RIGHT * 200.0
+	w["field"]._process(DT)
 	# Inject many burst-like drops to overflow slots.
 	var skin := PackedFloat32Array()
 	skin.resize(BulletLiquidField.SKIN)
@@ -182,45 +181,39 @@ func test_drops_do_not_create_bullet_nodes() -> void:
 	b.set_meta("liquid_speed_override", CRUISE)
 	b.set_physics_process(false)
 	b.velocity = Vector2.RIGHT * CRUISE
-	for i in 90:
+	for i in 30:
+		w["field"]._process(DT)
+	# Force a burst manually.
+	w["field"]._spawn_burst({
+		"pos": Vector2(100, 100),
+		"radius": 12.0,
+		"color": Color.WHITE,
+		"dir": Vector2.RIGHT,
+	}, 42)
+	for i in 20:
 		w["field"]._process(DT)
 	var bullet_nodes: int = 0
 	for c in w["root"].get_children():
 		if c is Bullet:
 			bullet_nodes += 1
-	assert_eq(bullet_nodes, 1, "fluid is field data only — no extra Bullet nodes")
+	assert_eq(bullet_nodes, 1, "burst beads are field data only — no extra Bullet nodes")
 
 
-func test_manual_split_moves_particles_into_shed() -> void:
-	## Deterministic: force two far clusters, then one process should shed.
+func test_skin_samples_follow_soft_ring() -> void:
 	var w := _world_with_field()
 	var b := _spawn(w["root"], CRUISE, 3.0)
 	b.set_meta("liquid_pin", Vector2(200, 200))
 	b.set_meta("liquid_speed_override", CRUISE)
 	b.set_physics_process(false)
 	b.velocity = Vector2.RIGHT * CRUISE
-	w["field"]._process(DT)
-	var st: Dictionary = w["field"]._vis[b.get_instance_id()]
-	var px: PackedFloat32Array = st["px"]
-	var py: PackedFloat32Array = st["py"]
-	var vx: PackedFloat32Array = st["vx"]
-	var vy: PackedFloat32Array = st["vy"]
-	var n := px.size()
-	assert_gt(n, 8)
-	# Park a rear cluster far behind, disconnected.
-	for i in range(n - 4, n):
-		px[i] = b.global_position.x - b.liquid_visual_radius() * 3.2
-		py[i] = b.global_position.y + float(i - (n - 4)) * b.liquid_visual_radius() * 0.15
-		vx[i] = b.velocity.x * 0.2
-		vy[i] = 0.0
-	st["px"] = px
-	st["py"] = py
-	st["vx"] = vx
-	st["vy"] = vy
-	var before := px.size()
-	w["field"]._process(DT)
-	assert_gt(w["field"].drop_count(), 0, "disconnected rear cluster becomes a shed")
-	var d: Dictionary = w["field"]._drops[0]
-	assert_eq(str(d["kind"]), "shed")
-	var after: int = w["field"]._vis[b.get_instance_id()]["px"].size()
-	assert_eq(before, after + d["px"].size(), "particles move from body into shed")
+	for i in 15:
+		w["field"]._process(DT)
+	var skin: PackedFloat32Array = w["field"]._vis[b.get_instance_id()]["skin"]
+	var amin := INF
+	var amax := -INF
+	for i in skin.size():
+		amin = minf(amin, skin[i])
+		amax = maxf(amax, skin[i])
+	assert_gt(amin, 0.3)
+	assert_lt(amax, 3.0)
+	assert_gt(amax - amin, 0.02, "soft oval / deformation should vary skin")

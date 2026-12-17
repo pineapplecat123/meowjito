@@ -1,49 +1,67 @@
 extends Node2D
 class_name BulletLiquidField
 
-## In-flight bullets drawn as a metaball density field.
-## Physics: small 2D particle fluid per bullet (SPH-like pressure, viscosity,
-## cohesion). Rest packing is a disk. Flight inertia deforms the blob; a rear
-## bead only appears when a particle cluster physically disconnects — those
-## particles leave the body (no separately spawned growing drop).
-## Outline refraction lives in the metaball shader. Particle count is small
-## so web / many bullets stay cheap; rendering stays 1 slot per body/cluster.
+## In-flight bullets drawn as a soft-body slime liquid field.
+## Physics: closed PBD/Verlet ring per bullet (SlimeBlobSim) — soft wobble,
+## wall squash, and multi-bullet collision fusion into a larger mass.
+## Rendering: polar skin sampled from the Catmull-Rom ring → watery metaball
+## shader (translucency, refraction, fresnel rim, specular).
 
 const MAX_BULLETS := 32
 const REF_SPEED := 560.0
-const PAD := 140.0
+const PAD := 160.0
 const SKIN := 16
-
-## Particles per in-flight liquid bullet (controllable cost).
-const PCOUNT := 16
-## Interaction radius in "unit blob" space (rest disk radius ≈ 1).
-const H := 0.70
-const MASS := 1.0
-const GAS_K := 52.0
-const REST_DENS := 2.8
-const VISC := 0.55
-const COHESION := 30.0
-const DAMP := 2.4
-const SUBSTEPS := 3
-## Clusters closer than this (× unit scale) stay one body.
-const LINK := 1.05
+## Kept for older tests / tooling that still mention particle counts.
+const PCOUNT := 24
 const MIN_SHED := 2
-const MAX_SHEDS_PER_BULLET := 2
+const MAX_SHEDS_PER_BULLET := 0
+const BODY_VISIBLE_OPACITY := 0.42
+const BURST_MIN := 5
+const BURST_MAX := 8
 
+## Soft-body tuning (mirrors approved v7 slime feel, flight-scaled).
+@export var edge_compliance := 0.90
+@export var bend_compliance := 0.97
+@export var pressure_k := 0.020
+@export var rest_plasticity := 0.050
+@export var global_damp := 0.970
+@export var substeps := 8
+@export var constraint_iters := 2
+@export var collide_radius := 5.5
+@export var wall_bounce := 0.14
+@export var wall_friction := 0.45
+@export var merge_mul := 0.90
+@export var contact_mul := 1.10
+@export var soft_push := 0.12
+@export var fuse_pull := 0.34
+@export var merge_after_frames := 8
+@export var max_points_per_blob := 40
+@export var ring_points := 24
 
 var _rect: ColorRect
 var _mat: ShaderMaterial
+## id -> soft state {blob, dir, prev_vel, skin, area_mul}
 var _vis: Dictionary = {}
-## Free particle clusters + burst beads drawn as metaball slots.
-## Shed: {kind:"shed", px,py,vx,vy, color, opacity, age, life, dir}
+## Free burst beads drawn as metaball slots.
 ## Burst: {kind:"burst", pos, vel, radius, r0, life, age, color, dir, skin, opacity}
 var _drops: Array = []
 var _tracked: Dictionary = {}
 var burst_events: int = 0
 
+## Shared walls/planes for soft collision (demo + level hooks).
+var planes: Array[PackedFloat32Array] = []
+var walls: Array[PackedFloat32Array] = []
+var _merge_cooldown := 0.0
+var _contact_frames: Dictionary = {}
+var _blob_host: Node2D
+
 
 func _ready() -> void:
 	z_index = 8
+	_blob_host = Node2D.new()
+	_blob_host.name = "SoftBlobs"
+	_blob_host.visible = false
+	add_child(_blob_host)
 	var bbc := BackBufferCopy.new()
 	bbc.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT
 	add_child(bbc)
@@ -55,12 +73,14 @@ func _ready() -> void:
 	_rect.material = _mat
 	_rect.color = Color(1, 1, 1, 1)
 	add_child(_rect)
-	_mat.set_shader_parameter("influence_mul", 2.35)
-	_mat.set_shader_parameter("threshold", 0.42)
-	_mat.set_shader_parameter("refract_px", 14.0)
-	_mat.set_shader_parameter("rim_soft", 0.72)
-	_mat.set_shader_parameter("rim_mix", 0.95)
-	_mat.set_shader_parameter("rim_boost", 0.40)
+	_mat.set_shader_parameter("influence_mul", 1.05)
+	_mat.set_shader_parameter("refract_px", 9.0)
+	_mat.set_shader_parameter("edge_aa", 0.012)
+	_mat.set_shader_parameter("meniscus_w", 0.028)
+	_mat.set_shader_parameter("specular_pow", 140.0)
+	_mat.set_shader_parameter("specular_str", 1.25)
+	_mat.set_shader_parameter("body_alpha", 0.88)
+	_mat.set_shader_parameter("depth_darken", 0.30)
 
 
 func _process(delta: float) -> void:
@@ -79,6 +99,42 @@ func burst_drop_count() -> int:
 	return n
 
 
+func soft_blob_count() -> int:
+	var n := 0
+	for id in _vis.keys():
+		var st: Dictionary = _vis[id]
+		var blob: SlimeBlobSim = st.get("blob")
+		if blob != null and is_instance_valid(blob) and blob.point_n() >= 8:
+			n += 1
+	return n
+
+
+func add_plane(inward_normal: Vector2, point_on_plane: Vector2) -> void:
+	var n := inward_normal.normalized()
+	planes.append(PackedFloat32Array([n.x, n.y, n.dot(point_on_plane)]))
+	_sync_walls_to_blobs()
+
+
+func add_wall(a: Vector2, b: Vector2) -> void:
+	walls.append(PackedFloat32Array([a.x, a.y, b.x, b.y]))
+	_sync_walls_to_blobs()
+
+
+func clear_walls() -> void:
+	planes.clear()
+	walls.clear()
+	_sync_walls_to_blobs()
+
+
+func _sync_walls_to_blobs() -> void:
+	for id in _vis.keys():
+		var st: Dictionary = _vis[id]
+		var blob: SlimeBlobSim = st.get("blob")
+		if blob != null and is_instance_valid(blob):
+			blob.planes = planes.duplicate()
+			blob.walls = walls.duplicate()
+
+
 func _sync_field(delta: float) -> void:
 	var bullets: Array[Bullet] = []
 	var parent := get_parent()
@@ -86,6 +142,8 @@ func _sync_field(delta: float) -> void:
 		for c in parent.get_children():
 			if c is Bullet and is_instance_valid(c) and (c as Bullet).is_in_flight():
 				var bb := c as Bullet
+				if bb.has_meta("liquid_absorbed"):
+					continue
 				if bb.has_meta("liquid_pin"):
 					bb.global_position = bb.get_meta("liquid_pin")
 				bullets.append(bb)
@@ -93,6 +151,7 @@ func _sync_field(delta: float) -> void:
 	var live_ids: Dictionary = {}
 	var bullet_vis: Array = []
 	var dt := clampf(delta, 0.0, 0.05)
+	_merge_cooldown = maxf(_merge_cooldown - dt, 0.0)
 
 	for b in bullets:
 		live_ids[b.get_instance_id()] = true
@@ -104,7 +163,7 @@ func _sync_field(delta: float) -> void:
 			dir = Vector2.from_angle(b.rotation)
 		else:
 			dir = dir.normalized()
-		var st := _fluid_state(b, dir, speed, dt)
+		var st := _soft_state(b, dir, speed, dt)
 		dir = st["dir"]
 		bullet_vis.append({
 			"b": b,
@@ -114,7 +173,33 @@ func _sync_field(delta: float) -> void:
 			"st": st,
 		})
 
-	_step_sheds(dt)
+	_soft_contacts(bullet_vis)
+	if _merge_cooldown <= 0.0:
+		_try_bullet_merges(bullet_vis)
+
+	# Rebuild live list after possible absorbs.
+	bullets.clear()
+	bullet_vis.clear()
+	live_ids.clear()
+	if parent != null:
+		for c in parent.get_children():
+			if c is Bullet and is_instance_valid(c) and (c as Bullet).is_in_flight():
+				var bb2 := c as Bullet
+				if bb2.has_meta("liquid_absorbed"):
+					continue
+				live_ids[bb2.get_instance_id()] = true
+				bullets.append(bb2)
+				if _vis.has(bb2.get_instance_id()):
+					var st2: Dictionary = _vis[bb2.get_instance_id()]
+					bullet_vis.append({
+						"b": bb2,
+						"dir": st2.get("dir", Vector2.RIGHT),
+						"speed": bb2.velocity.length(),
+						"skin": st2.get("skin", _circle_skin()),
+						"st": st2,
+					})
+
+	_step_burst_drops(dt)
 	_detect_bursts(bullets, live_ids)
 
 	if bullets.is_empty() and _drops.is_empty():
@@ -127,30 +212,38 @@ func _sync_field(delta: float) -> void:
 	var min_p := Vector2(INF, INF)
 	var max_p := Vector2(-INF, -INF)
 	for b in bullets:
-		var r := maxf(b.liquid_visual_radius() * 7.0, 48.0)
+		var r := maxf(b.liquid_visual_radius() * 8.0, 56.0)
 		var gp := b.global_position
 		min_p.x = minf(min_p.x, gp.x - r)
 		min_p.y = minf(min_p.y, gp.y - r)
 		max_p.x = maxf(max_p.x, gp.x + r)
 		max_p.y = maxf(max_p.y, gp.y + r)
+		if _vis.has(b.get_instance_id()):
+			var blob: SlimeBlobSim = _vis[b.get_instance_id()].get("blob")
+			if blob != null and is_instance_valid(blob) and blob.point_n() >= 3:
+				var bb := blob.bounds()
+				min_p.x = minf(min_p.x, bb.position.x - 24.0)
+				min_p.y = minf(min_p.y, bb.position.y - 24.0)
+				max_p.x = maxf(max_p.x, bb.end.x + 24.0)
+				max_p.y = maxf(max_p.y, bb.end.y + 24.0)
 	for d in _drops:
 		var gp2: Vector2 = _drop_center(d)
-		var r2: float = maxf(_drop_radius(d) * 7.0, 24.0)
-		min_p.x = minf(min_p.x, gp2.x - r2)
-		min_p.y = minf(min_p.y, gp2.y - r2)
-		max_p.x = maxf(max_p.x, gp2.x + r2)
-		max_p.y = maxf(max_p.y, gp2.y + r2)
+		var rr := maxf(_drop_radius(d) * 4.0, 24.0)
+		min_p.x = minf(min_p.x, gp2.x - rr)
+		min_p.y = minf(min_p.y, gp2.y - rr)
+		max_p.x = maxf(max_p.x, gp2.x + rr)
+		max_p.y = maxf(max_p.y, gp2.y + rr)
 
 	min_p -= Vector2(PAD, PAD)
 	max_p += Vector2(PAD, PAD)
 	var size := max_p - min_p
-	size.x = maxf(size.x, 4.0)
-	size.y = maxf(size.y, 4.0)
-
+	size.x = maxf(size.x, 64.0)
+	size.y = maxf(size.y, 64.0)
 	var local_min := to_local(min_p)
 	_rect.position = local_min
 	_rect.size = size
 	_rect.visible = true
+	_mat.set_shader_parameter("rect_size", size)
 
 	var pos_r := PackedVector4Array()
 	var dir_sq := PackedVector4Array()
@@ -174,8 +267,14 @@ func _sync_field(delta: float) -> void:
 		var b2: Bullet = entry["b"]
 		var dir2: Vector2 = entry["dir"]
 		var skin: PackedFloat32Array = entry["skin"]
+		var vis_r := b2.liquid_visual_radius()
+		# Prefer soft-blob approx radius so fused mass reads larger.
+		if _vis.has(b2.get_instance_id()):
+			var blob2: SlimeBlobSim = _vis[b2.get_instance_id()].get("blob")
+			if blob2 != null and is_instance_valid(blob2):
+				vis_r = maxf(vis_r, blob2.approx_radius() * 0.92)
 		var local := to_local(b2.global_position) - local_min
-		pos_r[slot] = Vector4(local.x, local.y, b2.liquid_visual_radius(), b2.liquid_opacity())
+		pos_r[slot] = Vector4(local.x, local.y, vis_r, b2.liquid_opacity())
 		dir_sq[slot] = Vector4(dir2.x, dir2.y, 0.0, 0.0)
 		cols[slot] = b2.color
 		skin_a[slot] = Vector4(skin[0], skin[1], skin[2], skin[3])
@@ -211,16 +310,6 @@ func _sync_field(delta: float) -> void:
 		skin_d[slot] = Vector4(dskin[12], dskin[13], dskin[14], dskin[15])
 		slot += 1
 
-	for i in range(slot, MAX_BULLETS):
-		pos_r[i] = Vector4.ZERO
-		dir_sq[i] = Vector4(1, 0, 0, 0)
-		cols[i] = Color(0, 0, 0, 0)
-		skin_a[i] = Vector4(1, 1, 1, 1)
-		skin_b[i] = Vector4(1, 1, 1, 1)
-		skin_c[i] = Vector4(1, 1, 1, 1)
-		skin_d[i] = Vector4(1, 1, 1, 1)
-
-	_mat.set_shader_parameter("rect_size", size)
 	_mat.set_shader_parameter("bullet_count", slot)
 	_mat.set_shader_parameter("bullet_pos_r", pos_r)
 	_mat.set_shader_parameter("bullet_dir_sq", dir_sq)
@@ -229,33 +318,23 @@ func _sync_field(delta: float) -> void:
 	_mat.set_shader_parameter("bullet_skin_b", skin_b)
 	_mat.set_shader_parameter("bullet_skin_c", skin_c)
 	_mat.set_shader_parameter("bullet_skin_d", skin_d)
-	_prune_vis(live_ids.keys())
+
+	var keep_ids: Array = []
+	for b3 in bullets:
+		keep_ids.append(b3.get_instance_id())
+	_prune_vis(keep_ids)
 
 
-func _prune_vis(live: Array) -> void:
-	if live.is_empty():
-		_vis.clear()
-		return
-	var keep: Dictionary = {}
-	for id in live:
-		keep[int(id)] = true
-	var drop: Array = []
-	for id in _vis.keys():
-		if not keep.has(int(id)):
-			drop.append(id)
-	for id in drop:
-		_vis.erase(id)
-
-
-func _unit_scale(b: Bullet) -> float:
-	return maxf(b.liquid_visual_radius(), 1.0)
-
-
-func _fluid_state(b: Bullet, target_dir: Vector2, speed: float, delta: float) -> Dictionary:
+func _soft_state(b: Bullet, target_dir: Vector2, speed: float, delta: float) -> Dictionary:
 	var id := b.get_instance_id()
 	if not _vis.has(id):
-		_vis[id] = _seed_fluid(b, target_dir)
+		_vis[id] = _seed_soft(b, target_dir)
 	var st: Dictionary = _vis[id]
+	var blob: SlimeBlobSim = st["blob"]
+	if blob == null or not is_instance_valid(blob):
+		_vis[id] = _seed_soft(b, target_dir)
+		st = _vis[id]
+		blob = st["blob"]
 
 	var follow := 1.0 - exp(-10.0 * maxf(delta, 0.0))
 	var lagged_dir: Vector2 = st["dir"]
@@ -273,389 +352,568 @@ func _fluid_state(b: Bullet, target_dir: Vector2, speed: float, delta: float) ->
 	elif not b.is_landing() and b.velocity.length_squared() > 0.0001:
 		world_vel = b.velocity
 
-	_step_bullet_fluid(b, st, world_vel, delta)
+	_step_soft_blob(b, st, world_vel, delta)
 	_vis[id] = st
 	return st
 
 
-func _seed_fluid(b: Bullet, dir: Vector2) -> Dictionary:
-	var rng := _rng_for(b.get_instance_id())
-	var scale := _unit_scale(b)
-	var px := PackedFloat32Array()
-	var py := PackedFloat32Array()
-	var vx := PackedFloat32Array()
-	var vy := PackedFloat32Array()
-	px.resize(PCOUNT)
-	py.resize(PCOUNT)
-	vx.resize(PCOUNT)
-	vy.resize(PCOUNT)
-	# Disk packing in world space around the bullet.
-	var golden := PI * (3.0 - sqrt(5.0))
-	for i in PCOUNT:
-		var t := (float(i) + 0.5) / float(PCOUNT)
-		var r := sqrt(t) * 0.82 * scale
-		var ang := float(i) * golden + rng.randf_range(-0.08, 0.08)
-		px[i] = b.global_position.x + cos(ang) * r
-		py[i] = b.global_position.y + sin(ang) * r
-		vx[i] = b.velocity.x
-		vy[i] = b.velocity.y
-	var skin := PackedFloat32Array()
-	skin.resize(SKIN)
-	for i in SKIN:
-		skin[i] = 1.0
+func _seed_soft(b: Bullet, dir: Vector2) -> Dictionary:
+	var blob := SlimeBlobSim.new()
+	blob.auto_step = false
+	blob.gravity_enabled = false
+	blob.edge_compliance = edge_compliance
+	blob.bend_compliance = bend_compliance
+	blob.pressure_k = pressure_k
+	blob.rest_plasticity = rest_plasticity
+	blob.global_damp = global_damp
+	blob.substeps = substeps
+	blob.constraint_iters = constraint_iters
+	blob.collide_radius = collide_radius
+	blob.wall_bounce = wall_bounce
+	blob.wall_friction = wall_friction
+	blob.liquid_color = b.color
+	blob.visible = false
+	blob.planes = planes.duplicate()
+	blob.walls = walls.duplicate()
+	if _blob_host != null:
+		_blob_host.add_child(blob)
+	else:
+		add_child(blob)
+	var r0 := maxf(b.liquid_visual_radius(), 8.0)
+	var squash := Vector2(1.12, 0.88)
+	if dir.length_squared() > 0.0001:
+		# Slightly elongate along flight so the first frame already reads soft.
+		squash = Vector2(1.20, 0.82)
+	blob.spawn_soft_oval(b.global_position, r0, ring_points, b.velocity, squash, 0.10)
+	var skin := _skin_from_blob(blob, b.global_position, dir, r0)
 	return {
 		"dir": dir,
-		"px": px,
-		"py": py,
-		"vx": vx,
-		"vy": vy,
-		"skin": skin,
+		"blob": blob,
 		"prev_vel": b.velocity,
-		"rng": rng,
-		"shed_count": 0,
+		"skin": skin,
+		"area_mul": 1.0,
 	}
 
 
-func _step_bullet_fluid(b: Bullet, st: Dictionary, world_vel: Vector2, delta: float) -> void:
-	var px: PackedFloat32Array = st["px"]
-	var py: PackedFloat32Array = st["py"]
-	var vx: PackedFloat32Array = st["vx"]
-	var vy: PackedFloat32Array = st["vy"]
-	var n := px.size()
-	if n < 1:
+func _step_soft_blob(b: Bullet, st: Dictionary, world_vel: Vector2, delta: float) -> void:
+	var blob: SlimeBlobSim = st["blob"]
+	if blob == null or not is_instance_valid(blob) or blob.point_n() < 8:
 		st["skin"] = _circle_skin()
 		return
 
-	var scale := _unit_scale(b)
+	var scale := maxf(maxf(b.liquid_visual_radius(), blob.approx_radius()), 1.0)
 	var prev: Vector2 = st.get("prev_vel", world_vel)
-	# Inertia in the bullet frame: acceleration does not land evenly.
-	# Rear particles keep more of the old momentum → they lag and the cloud
-	# stretches; this is particle dynamics, not a filament timeline.
 	var dv := world_vel - prev
-	var com0 := _com(px, py)
 	var flight: Vector2 = st["dir"]
 	if world_vel.length_squared() > 0.0001:
 		flight = world_vel.normalized()
 	var accel_along := dv.dot(flight)
-	for i in n:
-		var along := (Vector2(px[i], py[i]) - com0).dot(flight) / scale
-		# behind center → rear_w > 0; ahead → 0
-		var rear_w := clampf(-along, 0.0, 1.4)
-		var nose_w := clampf(along, 0.0, 1.4)
-		# Speeding up: rear keeps less of the new velocity (lags).
-		# Slowing down: rear overruns (bulges aft).
-		var keep := 1.0 - 0.85 * rear_w + 0.25 * nose_w
-		vx[i] += dv.x * keep
-		vy[i] += dv.y * keep
-		# Extra aft slip while accelerating hard — feeds physical necking.
-		if accel_along > 8.0:
-			vx[i] -= flight.x * accel_along * 0.045 * rear_w
-			vy[i] -= flight.y * accel_along * 0.045 * rear_w
+	var dt0 := 1.0 / 60.0
+	var com0 := blob.com()
+	# Soft inertia: rear ring points keep less of the new velocity (lag / bulge).
+	for i in blob.point_n():
+		var p := Vector2(blob.px[i], blob.py[i])
+		var along := (p - com0).dot(flight) / scale
+		var rear_w := clampf(-along, 0.0, 1.5)
+		var nose_w := clampf(along, 0.0, 1.5)
+		var keep := 1.0 - 0.78 * rear_w + 0.22 * nose_w
+		blob.ox[i] -= dv.x * keep * dt0
+		blob.oy[i] -= dv.y * keep * dt0
+		if accel_along > 10.0:
+			blob.ox[i] += flight.x * accel_along * 0.035 * rear_w * dt0
+			blob.oy[i] += flight.y * accel_along * 0.035 * rear_w * dt0
 	st["prev_vel"] = world_vel
 
-	var dt := clampf(delta, 0.0, 0.05) / float(SUBSTEPS)
-	for _s in SUBSTEPS:
-		_sph_integrate(px, py, vx, vy, scale, dt, not b.is_landing())
+	# Landing: soak outward with visual radius, soften pressure.
+	if b.is_landing():
+		blob.pressure_k = pressure_k * 0.45
+		blob.edge_compliance = minf(edge_compliance + 0.04, 0.96)
+		var target_r := maxf(b.liquid_visual_radius(), 1.0)
+		var cur_r := maxf(blob.approx_radius(), 1.0)
+		if absf(target_r - cur_r) > 0.5:
+			var s := clampf(target_r / cur_r, 0.85, 1.25)
+			var c := blob.com()
+			for i in blob.point_n():
+				var p2 := Vector2(blob.px[i], blob.py[i])
+				var q := c + (p2 - c) * s
+				blob.px[i] = q.x
+				blob.py[i] = q.y
+			blob.rest_area = maxf(PI * target_r * target_r, blob.rest_area)
+	else:
+		blob.pressure_k = pressure_k
+		blob.edge_compliance = edge_compliance
 
-	# Soft stick: pull particle COM onto the gameplay bullet so shots stay readable.
-	var com := _com(px, py)
+	blob.step_full(delta)
+
+	# Soft stick: keep gameplay bullet readable at the soft COM.
+	var com := blob.com()
 	var shift := b.global_position - com
-	for i in n:
-		px[i] += shift.x
-		py[i] += shift.y
-		# Light blend — keep relative particle velocities (the deformation).
-		vx[i] = lerpf(vx[i], world_vel.x, 0.045)
-		vy[i] = lerpf(vy[i], world_vel.y, 0.045)
+	if shift.length_squared() > 0.0001:
+		for i in blob.point_n():
+			blob.px[i] += shift.x
+			blob.py[i] += shift.y
+			blob.ox[i] += shift.x
+			blob.oy[i] += shift.y
+	# Stick must not drag the ring through shared walls/planes.
+	if not planes.is_empty() or not walls.is_empty():
+		blob._collide()
+		# If walls blocked the stick, ease the gameplay bullet back onto the soft COM.
+		if not b.has_meta("liquid_pin"):
+			var com2 := blob.com()
+			if com2.distance_squared_to(b.global_position) > 4.0:
+				b.global_position = b.global_position.lerp(com2, 0.55)
 
-	# Physical split: connected components of the particle graph.
-	if not b.is_landing() and int(st.get("shed_count", 0)) < MAX_SHEDS_PER_BULLET:
-		_maybe_split_clusters(b, st, px, py, vx, vy, scale)
+	# Light velocity blend so the blob rides with the bullet without going stiff.
+	var mean := blob.mean_velocity()
+	var blend := 0.06 if not b.is_landing() else 0.18
+	var corr := (world_vel - mean) * blend
+	if corr.length_squared() > 0.0001:
+		for i in blob.point_n():
+			blob.ox[i] -= corr.x * dt0
+			blob.oy[i] -= corr.y * dt0
 
-	# Arrays may have shrunk after a split.
-	px = st["px"]
-	py = st["py"]
-	vx = st["vx"]
-	vy = st["vy"]
-	st["skin"] = _skin_from_particles(px, py, b.global_position, st["dir"], scale)
+	# Bounce gameplay bullet lightly off soft walls so pin/flight respects them.
+	_bounce_bullet_on_planes(b)
+
+	st["skin"] = _skin_from_blob(blob, b.global_position, flight, maxf(b.liquid_visual_radius(), 1.0))
 
 
-func _sph_integrate(px: PackedFloat32Array, py: PackedFloat32Array, vx: PackedFloat32Array, vy: PackedFloat32Array, scale: float, dt: float, flying: bool) -> void:
-	var n := px.size()
-	if n < 1:
+func _bounce_bullet_on_planes(b: Bullet) -> void:
+	if b.has_meta("liquid_pin"):
 		return
-	var h := H * scale
-	var h2 := h * h
-	var dens := PackedFloat32Array()
-	dens.resize(n)
-	for i in n:
-		var di := MASS * (4.0 / (PI * h2)) # self
-		for j in n:
-			if i == j:
+	var p := b.global_position
+	var v := b.velocity
+	var rad := maxf(b.radius * 0.65, collide_radius)
+	var hit := false
+	for pl in planes:
+		var nrm := Vector2(pl[0], pl[1])
+		var d: float = pl[2]
+		var signed := p.dot(nrm) - d
+		if signed >= rad:
+			continue
+		p += nrm * (rad - signed)
+		var vn := v.dot(nrm)
+		if vn < 0.0:
+			v -= (1.0 + wall_bounce) * vn * nrm
+			var vt := v - nrm * v.dot(nrm)
+			v -= vt * wall_friction
+		hit = true
+	for w in walls:
+		var a := Vector2(w[0], w[1])
+		var bw := Vector2(w[2], w[3])
+		var ab := bw - a
+		var len := ab.length()
+		if len < 0.0001:
+			continue
+		var tangent := ab / len
+		var nrm2 := Vector2(-tangent.y, tangent.x)
+		var t := clampf((p - a).dot(ab) / (len * len), 0.0, 1.0)
+		var closest := a + ab * t
+		var delta := p - closest
+		var signed2 := delta.dot(nrm2)
+		if signed2 >= rad:
+			continue
+		if t <= 0.0 or t >= 1.0:
+			if delta.length() > rad * 1.5:
 				continue
-			var dx := px[i] - px[j]
-			var dy := py[i] - py[j]
-			var r2 := dx * dx + dy * dy
-			if r2 < h2:
-				var q := 1.0 - r2 / h2
-				di += MASS * (4.0 / (PI * h2)) * q * q
-		dens[i] = maxf(di, 0.05)
+		p += nrm2 * (rad - signed2)
+		var vn2 := v.dot(nrm2)
+		if vn2 < 0.0:
+			v -= (1.0 + wall_bounce) * vn2 * nrm2
+			var vt2 := v - nrm2 * v.dot(nrm2)
+			v -= vt2 * wall_friction
+		hit = true
+	if hit:
+		b.global_position = p
+		b.velocity = v
 
-	var fx := PackedFloat32Array()
-	var fy := PackedFloat32Array()
-	fx.resize(n)
-	fy.resize(n)
-	var rest_d := REST_DENS * (MASS * (4.0 / (PI * h2)))
+
+func _skin_from_blob(blob: SlimeBlobSim, center: Vector2, _dir: Vector2, base_r: float) -> PackedFloat32Array:
+	## World-space polar skin (matches shader atan(y,x)) — no flight-aligned seam.
+	var skin := PackedFloat32Array()
+	skin.resize(SKIN)
+	var pts := blob._smoothed_ring(4)
+	if pts.size() < 3:
+		pts = blob.ring_points()
+	var br := maxf(maxf(base_r, blob.approx_radius()), 1.0)
+	for i in SKIN:
+		# Same mapping as shader: u in [0,1) → ang in [-PI, PI) via atan domain.
+		var u := (float(i) + 0.5) / float(SKIN)
+		var ang := u * TAU - PI
+		var ray := Vector2(cos(ang), sin(ang))
+		var ext := _radial_extent(pts, center, ray)
+		skin[i] = clampf(ext / br, 0.55, 2.2)
+	# Periodic smooth (wrap ends) so Hermite has no spoke discontinuity.
+	var smoothed := PackedFloat32Array()
+	smoothed.resize(SKIN)
+	for i in SKIN:
+		var im := (i - 1 + SKIN) % SKIN
+		var ip := (i + 1) % SKIN
+		smoothed[i] = skin[i] * 0.50 + skin[im] * 0.25 + skin[ip] * 0.25
+	# Force exact periodicity of first derivative-ish by blending wrap pair.
+	var wrap := (smoothed[0] + smoothed[SKIN - 1]) * 0.5
+	smoothed[0] = lerpf(smoothed[0], wrap, 0.35)
+	smoothed[SKIN - 1] = lerpf(smoothed[SKIN - 1], wrap, 0.35)
+	return smoothed
+
+
+func _radial_extent(pts: PackedVector2Array, center: Vector2, ray: Vector2) -> float:
+	var best := 0.0
+	var n := pts.size()
+	if n < 2:
+		return best
+	var rdir := ray.normalized()
 	for i in n:
-		var f := Vector2.ZERO
-		var pi_p := GAS_K * (dens[i] - rest_d)
-		for j in n:
-			if i == j:
-				continue
-			var dx := px[i] - px[j]
-			var dy := py[i] - py[j]
-			var r2 := dx * dx + dy * dy
-			if r2 >= h2 or r2 < 0.0000001:
-				continue
-			var r := sqrt(r2)
-			var q := 1.0 - r / h
-			var dir := Vector2(dx, dy) / r
-			var pj_p := GAS_K * (dens[j] - rest_d)
-			# Pressure (repulsion when dense).
-			var pforce := -MASS * (pi_p + pj_p) / (2.0 * dens[j]) * (30.0 / (PI * h * h * h)) * q * q
-			f += dir * pforce
-			# Viscosity.
-			var dv := Vector2(vx[j] - vx[i], vy[j] - vy[i])
-			f += dv * (VISC * MASS / dens[j]) * q
-			# Cohesion / surface tension — pulls a soft blob together.
-			f += -dir * (COHESION * MASS * q)
-		# Light world drag so free oscillations die.
-		f += -DAMP * Vector2(vx[i], vy[i]) * (0.15 if flying else 0.55)
-		fx[i] = f.x
-		fy[i] = f.y
+		var a := pts[i] - center
+		var b := pts[(i + 1) % n] - center
+		# Project edge onto ray; keep positive hits.
+		var da := a.dot(rdir)
+		var db := b.dot(rdir)
+		var ca := a - rdir * da
+		var cb := b - rdir * db
+		# If edge crosses the ray half-line, interpolate.
+		var cross_a := ca.x * rdir.y - ca.y * rdir.x
+		var cross_b := cb.x * rdir.y - cb.y * rdir.x
+		if cross_a * cross_b <= 0.0 and maxf(da, db) > 0.0:
+			var denom := (cross_a - cross_b)
+			var t := 0.5
+			if absf(denom) > 0.0001:
+				t = cross_a / denom
+			t = clampf(t, 0.0, 1.0)
+			var hit := da + (db - da) * t
+			best = maxf(best, hit)
+		best = maxf(best, da)
+	return best
 
+
+func _soft_contacts(bullet_vis: Array) -> void:
+	var n := bullet_vis.size()
 	for i in n:
-		vx[i] += fx[i] * dt
-		vy[i] += fy[i] * dt
-		px[i] += vx[i] * dt
-		py[i] += vy[i] * dt
-
-
-func _com(px: PackedFloat32Array, py: PackedFloat32Array) -> Vector2:
-	var n := px.size()
-	if n < 1:
-		return Vector2.ZERO
-	var c := Vector2.ZERO
-	for i in n:
-		c.x += px[i]
-		c.y += py[i]
-	return c / float(n)
-
-
-func _maybe_split_clusters(b: Bullet, st: Dictionary, px: PackedFloat32Array, py: PackedFloat32Array, vx: PackedFloat32Array, vy: PackedFloat32Array, scale: float) -> void:
-	var n := px.size()
-	if n < MIN_SHED + 4:
-		return
-	var link := LINK * H * scale
-	var link2 := link * link
-	var parentu := PackedInt32Array()
-	parentu.resize(n)
-	for i in n:
-		parentu[i] = i
-	for i in n:
+		var a_e: Dictionary = bullet_vis[i]
+		var a_b: Bullet = a_e["b"]
+		if not _vis.has(a_b.get_instance_id()):
+			continue
+		var a_blob: SlimeBlobSim = _vis[a_b.get_instance_id()].get("blob")
+		if a_blob == null or not is_instance_valid(a_blob):
+			continue
 		for j in range(i + 1, n):
-			var dx := px[i] - px[j]
-			var dy := py[i] - py[j]
-			if dx * dx + dy * dy > link2:
+			var b_e: Dictionary = bullet_vis[j]
+			var b_b: Bullet = b_e["b"]
+			if not _vis.has(b_b.get_instance_id()):
 				continue
-			var a := i
-			while parentu[a] != a:
-				parentu[a] = parentu[parentu[a]]
-				a = parentu[a]
-			var bb := j
-			while parentu[bb] != bb:
-				parentu[bb] = parentu[parentu[bb]]
-				bb = parentu[bb]
-			if a != bb:
-				parentu[a] = bb
-	var roots: Dictionary = {}
+			var b_blob: SlimeBlobSim = _vis[b_b.get_instance_id()].get("blob")
+			if b_blob == null or not is_instance_valid(b_blob):
+				continue
+			var ca := a_blob.com()
+			var cb := b_blob.com()
+			var ra := a_blob.approx_radius()
+			var rb := b_blob.approx_radius()
+			var dist := ca.distance_to(cb)
+			var contact := (ra + rb) * contact_mul
+			var merge_at := (ra + rb) * merge_mul
+			if dist >= contact or dist < 0.0001:
+				continue
+			var nrm := (cb - ca) / dist
+			if dist < merge_at:
+				var pull := nrm * ((merge_at - dist) * fuse_pull * 0.5)
+				_nudge_blob(a_blob, pull, ca, nrm)
+				_nudge_blob(b_blob, -pull, cb, -nrm)
+				continue
+			var overlap := contact - dist
+			var band_t := clampf((contact - dist) / maxf(contact - merge_at, 0.001), 0.0, 1.0)
+			var push_amt := overlap * soft_push * (1.0 - band_t) * 0.5
+			var pull_amt := overlap * fuse_pull * band_t * 0.5
+			var push := nrm * (push_amt - pull_amt)
+			_nudge_blob(a_blob, -push, ca, nrm)
+			_nudge_blob(b_blob, push, cb, -nrm)
+
+
+func _nudge_blob(blob: SlimeBlobSim, push: Vector2, center: Vector2, outward: Vector2) -> void:
+	for i in blob.point_n():
+		var p := Vector2(blob.px[i], blob.py[i])
+		var along := (p - center).normalized()
+		var w := clampf(along.dot(outward) * 0.5 + 0.5, 0.15, 1.0)
+		blob.px[i] += push.x * w
+		blob.py[i] += push.y * w
+		blob.ox[i] -= push.x * w * 0.35
+		blob.oy[i] -= push.y * w * 0.35
+
+
+func _try_bullet_merges(bullet_vis: Array) -> void:
+	_update_contact_frames(bullet_vis)
+	var guard := 0
+	while guard < 6:
+		guard += 1
+		var pair := _find_merge_pair(bullet_vis)
+		if pair.x < 0:
+			return
+		_merge_bullet_pair(bullet_vis, int(pair.x), int(pair.y))
+		_merge_cooldown = 0.05
+		_contact_frames.clear()
+		# Refresh list after absorb.
+		var kept: Array = []
+		for e in bullet_vis:
+			var b: Bullet = e["b"]
+			if is_instance_valid(b) and not b.has_meta("liquid_absorbed") and b.is_in_flight():
+				kept.append(e)
+		bullet_vis.clear()
+		for e2 in kept:
+			bullet_vis.append(e2)
+
+
+func _pair_key_ids(a: int, b: int) -> String:
+	return "%s|%s" % [str(mini(a, b)), str(maxi(a, b))]
+
+
+func _update_contact_frames(bullet_vis: Array) -> void:
+	var seen: Dictionary = {}
+	var n := bullet_vis.size()
 	for i in n:
-		var r := i
-		while parentu[r] != r:
-			parentu[r] = parentu[parentu[r]]
-			r = parentu[r]
-		if not roots.has(r):
-			roots[r] = []
-		(roots[r] as Array).append(i)
-
-	if roots.size() < 2:
-		return
-
-	# Main cluster = largest; prefer one that still covers the bullet center.
-	var best_root := -1
-	var best_n := -1
-	var center := b.global_position
-	for r in roots.keys():
-		var members: Array = roots[r]
-		var score := members.size() * 10
-		var c := Vector2.ZERO
-		for idx in members:
-			c.x += px[int(idx)]
-			c.y += py[int(idx)]
-		c /= float(members.size())
-		if c.distance_squared_to(center) < (scale * 1.2) * (scale * 1.2):
-			score += 100
-		if score > best_n:
-			best_n = score
-			best_root = int(r)
-	if best_root < 0:
-		return
-
-	var shed_idxs: Array = []
-	for r in roots.keys():
-		if int(r) == best_root:
+		var a_b: Bullet = bullet_vis[i]["b"]
+		if not _vis.has(a_b.get_instance_id()):
 			continue
-		var members: Array = roots[r]
-		if members.size() < MIN_SHED:
+		var a_blob: SlimeBlobSim = _vis[a_b.get_instance_id()].get("blob")
+		if a_blob == null or not is_instance_valid(a_blob):
 			continue
-		# Only shed clusters that sit mostly behind the flight direction.
-		var c := Vector2.ZERO
-		for idx in members:
-			c.x += px[int(idx)]
-			c.y += py[int(idx)]
-		c /= float(members.size())
-		var along := (c - center).dot(st["dir"])
-		if along > scale * 0.15:
-			continue
-		for idx in members:
-			shed_idxs.append(int(idx))
-		break # one cluster per frame
+		for j in range(i + 1, n):
+			var b_b: Bullet = bullet_vis[j]["b"]
+			if not _vis.has(b_b.get_instance_id()):
+				continue
+			var b_blob: SlimeBlobSim = _vis[b_b.get_instance_id()].get("blob")
+			if b_blob == null or not is_instance_valid(b_blob):
+				continue
+			var ca := a_blob.com()
+			var cb := b_blob.com()
+			var ra := a_blob.approx_radius()
+			var rb := b_blob.approx_radius()
+			var dist := ca.distance_to(cb)
+			var key := _pair_key_ids(a_b.get_instance_id(), b_b.get_instance_id())
+			if dist < (ra + rb) * maxf(contact_mul, merge_mul):
+				_contact_frames[key] = int(_contact_frames.get(key, 0)) + 1
+				seen[key] = true
+	for k in _contact_frames.keys():
+		if not seen.has(k):
+			_contact_frames.erase(k)
 
-	if shed_idxs.is_empty():
-		return
 
-	shed_idxs.sort()
-	var spx := PackedFloat32Array()
-	var spy := PackedFloat32Array()
-	var svx := PackedFloat32Array()
-	var svy := PackedFloat32Array()
-	spx.resize(shed_idxs.size())
-	spy.resize(shed_idxs.size())
-	svx.resize(shed_idxs.size())
-	svy.resize(shed_idxs.size())
-	for k in shed_idxs.size():
-		var i: int = shed_idxs[k]
-		spx[k] = px[i]
-		spy[k] = py[i]
-		svx[k] = vx[i]
-		svy[k] = vy[i]
-
-	_drops.append({
-		"kind": "shed",
-		"from": b.get_instance_id(),
-		"px": spx,
-		"py": spy,
-		"vx": svx,
-		"vy": svy,
-		"color": b.color,
-		"dir": st["dir"],
-		"opacity": 1.0,
-		"age": 0.0,
-		"life": 0.70,
-		"scale": scale,
-	})
-	st["shed_count"] = int(st.get("shed_count", 0)) + 1
-
-	# Remove shed particles from the body (mass actually leaves).
-	var keep_mask := PackedByteArray()
-	keep_mask.resize(n)
+func _find_merge_pair(bullet_vis: Array) -> Vector2i:
+	var n := bullet_vis.size()
 	for i in n:
-		keep_mask[i] = 1
-	for i in shed_idxs:
-		keep_mask[i] = 0
-	var npx := PackedFloat32Array()
-	var npy := PackedFloat32Array()
-	var nvx := PackedFloat32Array()
-	var nvy := PackedFloat32Array()
-	for i in n:
-		if keep_mask[i] == 0:
+		var a_b: Bullet = bullet_vis[i]["b"]
+		if not _vis.has(a_b.get_instance_id()):
 			continue
-		npx.append(px[i])
-		npy.append(py[i])
-		nvx.append(vx[i])
-		nvy.append(vy[i])
-	st["px"] = npx
-	st["py"] = npy
-	st["vx"] = nvx
-	st["vy"] = nvy
+		var a_blob: SlimeBlobSim = _vis[a_b.get_instance_id()].get("blob")
+		if a_blob == null or not is_instance_valid(a_blob):
+			continue
+		for j in range(i + 1, n):
+			var b_b: Bullet = bullet_vis[j]["b"]
+			if not _vis.has(b_b.get_instance_id()):
+				continue
+			var b_blob: SlimeBlobSim = _vis[b_b.get_instance_id()].get("blob")
+			if b_blob == null or not is_instance_valid(b_blob):
+				continue
+			if _should_merge(a_b, a_blob, b_b, b_blob):
+				return Vector2i(i, j)
+	return Vector2i(-1, -1)
 
 
-func _step_sheds(delta: float) -> void:
-	if _drops.is_empty():
+func _should_merge(a_b: Bullet, a: SlimeBlobSim, b_b: Bullet, b: SlimeBlobSim) -> bool:
+	if a_b.is_landing() or b_b.is_landing():
+		return false
+	var ca := a.com()
+	var cb := b.com()
+	var ra := a.approx_radius()
+	var rb := b.approx_radius()
+	var dist := ca.distance_to(cb)
+	if dist <= (ra + rb) * merge_mul:
+		return true
+	if dist <= (ra + rb) * 0.85 and _rings_overlap(a, b, 0.45):
+		return true
+	var frames := int(_contact_frames.get(_pair_key_ids(a_b.get_instance_id(), b_b.get_instance_id()), 0))
+	if frames >= merge_after_frames and dist <= (ra + rb) * maxf(contact_mul, 1.05):
+		return true
+	return false
+
+
+func _rings_overlap(a: SlimeBlobSim, b: SlimeBlobSim, frac: float) -> bool:
+	var cb := b.com()
+	var rb := b.approx_radius() * frac
+	for i in a.point_n():
+		if Vector2(a.px[i], a.py[i]).distance_to(cb) < rb:
+			return true
+	var ca := a.com()
+	var ra := a.approx_radius() * frac
+	for i in b.point_n():
+		if Vector2(b.px[i], b.py[i]).distance_to(ca) < ra:
+			return true
+	return false
+
+
+func _merge_bullet_pair(bullet_vis: Array, i: int, j: int) -> void:
+	if i < 0 or j < 0 or i >= bullet_vis.size() or j >= bullet_vis.size() or i == j:
 		return
-	var dt := clampf(delta, 0.0, 0.05)
-	var keep: Array = []
-	for d in _drops:
-		d["age"] = float(d["age"]) + dt
-		var age := float(d["age"])
-		var life: float = maxf(float(d.get("life", 0.6)), 0.001)
-		if str(d.get("kind", "")) == "burst":
-			_step_burst_drop(d, dt, age, life, keep)
-			continue
-		# Shed = the same particles, still fluid, slowly dying.
-		var px: PackedFloat32Array = d["px"]
-		var py: PackedFloat32Array = d["py"]
-		var vx: PackedFloat32Array = d["vx"]
-		var vy: PackedFloat32Array = d["vy"]
-		var scale := float(d.get("scale", 15.0))
-		var sub := dt / float(SUBSTEPS)
-		for _s in SUBSTEPS:
-			_sph_integrate(px, py, vx, vy, scale, sub, false)
-		# Extra drag so the bead settles instead of flying forever.
-		for i in px.size():
-			vx[i] *= exp(-1.8 * dt)
-			vy[i] *= exp(-1.8 * dt)
-		d["px"] = px
-		d["py"] = py
-		d["vx"] = vx
-		d["vy"] = vy
-		var t := clampf(age / life, 0.0, 1.0)
-		var shrink := clampf((t - 0.25) / 0.75, 0.0, 1.0)
-		shrink = shrink * shrink
-		d["opacity"] = clampf(1.0 - shrink * 1.05, 0.0, 1.0)
-		if float(d["opacity"]) > 0.05 and t < 1.0 and px.size() >= 2:
-			keep.append(d)
-	_drops = keep
+	var a_b: Bullet = bullet_vis[i]["b"]
+	var b_b: Bullet = bullet_vis[j]["b"]
+	if not is_instance_valid(a_b) or not is_instance_valid(b_b):
+		return
+	if not _vis.has(a_b.get_instance_id()) or not _vis.has(b_b.get_instance_id()):
+		return
+	var a_st: Dictionary = _vis[a_b.get_instance_id()]
+	var b_st: Dictionary = _vis[b_b.get_instance_id()]
+	var a_blob: SlimeBlobSim = a_st["blob"]
+	var b_blob: SlimeBlobSim = b_st["blob"]
+	if a_blob == null or b_blob == null or not is_instance_valid(a_blob) or not is_instance_valid(b_blob):
+		return
+
+	# Keep the larger / older as host.
+	var host_b := a_b
+	var guest_b := b_b
+	var host_st := a_st
+	var guest_st := b_st
+	var host_blob := a_blob
+	var guest_blob := b_blob
+	if b_blob.rest_area > a_blob.rest_area * 1.05:
+		host_b = b_b
+		guest_b = a_b
+		host_st = b_st
+		guest_st = a_st
+		host_blob = b_blob
+		guest_blob = a_blob
+
+	var fused := _build_fused_blob(host_blob, guest_blob)
+	# Swap host blob for fused.
+	if is_instance_valid(host_blob):
+		host_blob.queue_free()
+	host_st["blob"] = fused
+	host_st["area_mul"] = float(host_st.get("area_mul", 1.0)) + float(guest_st.get("area_mul", 1.0))
+	host_st["prev_vel"] = fused.mean_velocity()
+	host_st["dir"] = host_b.velocity.normalized() if host_b.velocity.length_squared() > 0.0001 else host_st.get("dir", Vector2.RIGHT)
+	host_st["skin"] = _skin_from_blob(fused, host_b.global_position, host_st["dir"], maxf(host_b.liquid_visual_radius(), fused.approx_radius()))
+	_vis[host_b.get_instance_id()] = host_st
+
+	# Move host bullet to fused COM; blend velocity by area.
+	var area_h := maxf(host_blob.rest_area, 1.0)
+	var area_g := maxf(guest_blob.rest_area, 1.0)
+	var mean_v := (host_b.velocity * area_h + guest_b.velocity * area_g) / (area_h + area_g)
+	host_b.global_position = fused.com()
+	host_b.velocity = mean_v
+	host_b.radius = maxf(host_b.radius, sqrt((area_h + area_g) / PI) * 0.55)
+	if host_b.has_meta("liquid_pin"):
+		host_b.set_meta("liquid_pin", host_b.global_position)
+	if host_b.has_meta("liquid_speed_override"):
+		host_b.set_meta("liquid_speed_override", mean_v.length())
+
+	# Absorb guest — no burst splash.
+	guest_b.set_meta("liquid_absorbed", true)
+	_tracked[guest_b.get_instance_id()] = {"burst": true, "absorbed": true}
+	if _vis.has(guest_b.get_instance_id()):
+		var gst: Dictionary = _vis[guest_b.get_instance_id()]
+		var gblob: SlimeBlobSim = gst.get("blob")
+		if gblob != null and is_instance_valid(gblob) and gblob != fused:
+			gblob.queue_free()
+		_vis.erase(guest_b.get_instance_id())
+	guest_b._spent = true
+	guest_b.queue_free()
 
 
-func _drop_center(d: Dictionary) -> Vector2:
-	if str(d.get("kind", "")) == "shed":
-		return _com(d["px"], d["py"])
-	return d["pos"] as Vector2
+func _build_fused_blob(a: SlimeBlobSim, b: SlimeBlobSim) -> SlimeBlobSim:
+	var pts_a := a.ring_points()
+	var pts_b := b.ring_points()
+	var all := PackedVector2Array()
+	all.append_array(pts_a)
+	all.append_array(pts_b)
+	var hull := SlimeBlobField.convex_hull(all)
+	var area_a := maxf(a.rest_area, a.current_area())
+	var area_b := maxf(b.rest_area, b.current_area())
+	var target_area := area_a + area_b
+	var fused := SlimeBlobSim.new()
+	fused.auto_step = false
+	fused.gravity_enabled = false
+	fused.edge_compliance = edge_compliance
+	fused.bend_compliance = bend_compliance
+	fused.pressure_k = pressure_k
+	fused.rest_plasticity = rest_plasticity
+	fused.global_damp = global_damp
+	fused.substeps = substeps
+	fused.constraint_iters = constraint_iters
+	fused.collide_radius = collide_radius
+	fused.wall_bounce = wall_bounce
+	fused.wall_friction = wall_friction
+	fused.visible = false
+	fused.planes = planes.duplicate()
+	fused.walls = walls.duplicate()
+	if _blob_host != null:
+		_blob_host.add_child(fused)
+	else:
+		add_child(fused)
+
+	if hull.size() < 8:
+		var c := (a.com() * area_a + b.com() * area_b) / maxf(area_a + area_b, 1.0)
+		var r := sqrt(target_area / PI)
+		var n := clampi(int((a.point_n() + b.point_n()) * 0.55), 20, max_points_per_blob)
+		var v := (a.mean_velocity() * area_a + b.mean_velocity() * area_b) / maxf(area_a + area_b, 1.0)
+		fused.spawn_circle(c, r, n, v)
+		fused.rest_area = target_area
+		fused.area_floor = target_area * 0.90
+		return fused
+
+	var target_n := clampi(int((a.point_n() + b.point_n()) * 0.55), 20, max_points_per_blob)
+	var ring := SlimeBlobField.resample_closed(hull, target_n)
+	var vels := PackedVector2Array()
+	vels.resize(ring.size())
+	var va := a.ring_velocities()
+	var vb := b.ring_velocities()
+	var mean_v := (a.mean_velocity() * area_a + b.mean_velocity() * area_b) / maxf(area_a + area_b, 1.0)
+	for i in ring.size():
+		var p := ring[i]
+		var na := _nearest_idx(pts_a, p)
+		var nb := _nearest_idx(pts_b, p)
+		var da := p.distance_to(pts_a[na])
+		var db := p.distance_to(pts_b[nb])
+		var w := db / maxf(da + db, 0.0001)
+		vels[i] = va[na] * w + vb[nb] * (1.0 - w)
+		vels[i] = vels[i].lerp(mean_v, 0.35)
+	ring = _scale_ring_to_area(ring, target_area * 0.92)
+	fused.rebuild_from_ring(ring, vels, target_area)
+	fused.rest_area = target_area
+	fused.area_floor = target_area * 0.90
+	fused.rest_radius = sqrt(target_area / PI)
+	return fused
 
 
-func _drop_radius(d: Dictionary) -> float:
-	if str(d.get("kind", "")) != "shed":
-		return float(d["radius"])
-	var px: PackedFloat32Array = d["px"]
-	var py: PackedFloat32Array = d["py"]
-	var c := _com(px, py)
-	var max_r := 0.0
-	for i in px.size():
-		max_r = maxf(max_r, Vector2(px[i], py[i]).distance_to(c))
-	var scale := float(d.get("scale", 15.0))
-	var base := maxf(max_r * 1.05, scale * 0.22)
-	var t := clampf(float(d["age"]) / maxf(float(d["life"]), 0.001), 0.0, 1.0)
-	var shrink := clampf((t - 0.25) / 0.75, 0.0, 1.0)
-	return base * (1.0 - shrink * shrink)
+func _nearest_idx(pts: PackedVector2Array, p: Vector2) -> int:
+	var best := 0
+	var best_d := INF
+	for i in pts.size():
+		var d := p.distance_squared_to(pts[i])
+		if d < best_d:
+			best_d = d
+			best = i
+	return best
 
 
-func _drop_skin(d: Dictionary) -> PackedFloat32Array:
-	if str(d.get("kind", "")) == "shed":
-		var c := _drop_center(d)
-		var dir: Vector2 = d.get("dir", Vector2.RIGHT)
-		var scale := float(d.get("scale", 15.0))
-		return _skin_from_particles(d["px"], d["py"], c, dir, scale)
-	return d["skin"] as PackedFloat32Array
+func _scale_ring_to_area(ring: PackedVector2Array, target_area: float) -> PackedVector2Array:
+	var n := ring.size()
+	if n < 3:
+		return ring
+	var c := Vector2.ZERO
+	for p in ring:
+		c += p
+	c /= float(n)
+	var area := 0.0
+	for i in n:
+		var j := (i + 1) % n
+		area += ring[i].x * ring[j].y - ring[j].x * ring[i].y
+	area = absf(area) * 0.5
+	if area < 1.0:
+		return ring
+	var s := sqrt(maxf(target_area, 1.0) / area)
+	s = clampf(s, 0.90, 1.12)
+	var out := PackedVector2Array()
+	out.resize(n)
+	for i in n:
+		out[i] = c + (ring[i] - c) * s
+	return out
 
 
 func _circle_skin() -> PackedFloat32Array:
@@ -666,91 +924,73 @@ func _circle_skin() -> PackedFloat32Array:
 	return skin
 
 
-func _skin_from_particles(px: PackedFloat32Array, py: PackedFloat32Array, center: Vector2, dir: Vector2, scale: float) -> PackedFloat32Array:
-	## Polar radii of the particle cloud in flight-aligned local space.
-	## One metaball slot draws the whole cluster — not one slot per particle.
-	var skin := _circle_skin()
-	var n := px.size()
-	if n < 1 or scale < 0.001:
+func _prune_vis(keep_ids: Array) -> void:
+	var keep: Dictionary = {}
+	for id in keep_ids:
+		keep[int(id)] = true
+	var drop: Array = []
+	for id in _vis.keys():
+		if not keep.has(int(id)):
+			drop.append(id)
+	for id2 in drop:
+		var st: Dictionary = _vis[id2]
+		var blob: SlimeBlobSim = st.get("blob")
+		if blob != null and is_instance_valid(blob):
+			blob.queue_free()
+		_vis.erase(id2)
+
+
+func _drop_center(d: Dictionary) -> Vector2:
+	return d.get("pos", Vector2.ZERO)
+
+
+func _drop_radius(d: Dictionary) -> float:
+	return maxf(float(d.get("radius", 2.0)), 0.5)
+
+
+func _drop_skin(d: Dictionary) -> PackedFloat32Array:
+	var skin: PackedFloat32Array = d.get("skin", PackedFloat32Array())
+	if skin.size() == SKIN:
 		return skin
-	if dir.length_squared() < 0.0001:
-		dir = Vector2.RIGHT
-	else:
-		dir = dir.normalized()
-	var perp := Vector2(-dir.y, dir.x)
-	var samples: Array = []
-	for i in n:
-		var w := Vector2(px[i], py[i]) - center
-		var along := w.dot(dir) / scale
-		var across := w.dot(perp) / scale
-		samples.append(Vector2(along, across))
-	# For each skin angle, take the farthest particle projection (with soft padding).
-	for s in SKIN:
-		var ang := -PI + float(s) * TAU / float(SKIN)
-		var ray := Vector2(cos(ang), sin(ang))
-		var best := 0.55
-		for p in samples:
-			var radial := (p as Vector2).dot(ray)
-			if radial > 0.0:
-				best = maxf(best, radial + 0.28)
-		skin[s] = clampf(best, 0.45, 2.8)
-	return _smooth_skin(skin)
+	return _circle_skin()
 
 
-func _smooth_skin(skin: PackedFloat32Array) -> PackedFloat32Array:
-	var n := skin.size()
-	var out := PackedFloat32Array()
-	out.resize(n)
-	const SIGMA := 0.85
-	var rad := 2
-	var kernel := PackedFloat32Array()
-	kernel.resize(rad * 2 + 1)
-	var ksum := 0.0
-	for j in range(-rad, rad + 1):
-		var kv := exp(-0.5 * float(j * j) / (SIGMA * SIGMA))
-		kernel[j + rad] = kv
-		ksum += kv
-	for j in kernel.size():
-		kernel[j] /= ksum
-	for i in n:
-		var acc := 0.0
-		for j in range(-rad, rad + 1):
-			acc += kernel[j + rad] * skin[(i + j + n) % n]
-		out[i] = acc
-	return out
-
-
-## Burst beads when a bullet stops being drawn.
-const BODY_VISIBLE_OPACITY := 0.42
-const BURST_MIN := 5
-const BURST_MAX := 8
+func _step_burst_drops(dt: float) -> void:
+	if _drops.is_empty():
+		return
+	var keep: Array = []
+	for d in _drops:
+		d["age"] = float(d["age"]) + dt
+		var age := float(d["age"])
+		var life := maxf(float(d.get("life", 0.6)), 0.01)
+		if str(d.get("kind", "")) == "burst":
+			_step_burst_drop(d, dt, age, life, keep)
+		else:
+			# Legacy shed drops — just age out.
+			if age < life:
+				d["opacity"] = clampf(1.0 - age / life, 0.0, 1.0)
+				keep.append(d)
+	_drops = keep
 
 
 func _detect_bursts(bullets: Array[Bullet], live_ids: Dictionary) -> void:
-	var ended: Array = []
-	for id in _tracked.keys():
-		if not live_ids.has(id):
-			ended.append(id)
-	for id in ended:
-		var info: Dictionary = _tracked[id]
-		_tracked.erase(id)
-		if bool(info.get("burst", false)):
-			continue
-		var obj: Object = instance_from_id(int(id))
-		if obj != null and is_instance_valid(obj) and obj is Bullet:
-			var ob := obj as Bullet
-			if not ob._spent and not ob.is_queued_for_deletion():
-				continue
-			info["pos"] = ob.global_position
-		_spawn_burst(info, int(id))
+	## Landing fade / spent bullets spawn burst beads once.
 	for b in bullets:
 		var bid := b.get_instance_id()
+		if b.has_meta("liquid_absorbed"):
+			_tracked[bid] = {"burst": true, "absorbed": true}
+			continue
 		var dir := b.velocity
 		if dir.length_squared() < 0.0001:
 			dir = Vector2.from_angle(b.rotation)
 		if b.is_landing() and b.liquid_opacity() < BODY_VISIBLE_OPACITY \
 				and not bool(_tracked.get(bid, {}).get("burst", false)):
-			_spawn_burst({"pos": b.global_position, "radius": b.radius, "color": b.color}, bid)
+			_spawn_burst({
+				"pos": b.global_position,
+				"radius": b.radius,
+				"color": b.color,
+				"dir": dir,
+			}, bid)
 			_tracked[bid] = {"burst": true}
 		if bool(_tracked.get(bid, {}).get("burst", false)):
 			continue
@@ -760,6 +1000,24 @@ func _detect_bursts(bullets: Array[Bullet], live_ids: Dictionary) -> void:
 			"color": b.color,
 			"dir": dir.normalized(),
 		}
+
+	# Bullets that vanished without absorb → burst at last known spot.
+	var gone: Array = []
+	for bid2 in _tracked.keys():
+		if live_ids.has(bid2):
+			continue
+		var info: Dictionary = _tracked[bid2]
+		if bool(info.get("absorbed", false)):
+			gone.append(bid2)
+			continue
+		if not bool(info.get("burst", false)):
+			_spawn_burst(info, int(bid2))
+			info["burst"] = true
+			_tracked[bid2] = info
+		gone.append(bid2)
+	for g in gone:
+		# Keep absorbed markers briefly? erase gone.
+		_tracked.erase(g)
 
 
 func _spawn_burst(info: Dictionary, seed_id: int) -> void:

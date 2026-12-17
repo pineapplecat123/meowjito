@@ -276,7 +276,7 @@ func _draw() -> void:
 
 
 func _draw_liquid() -> void:
-	## 飞行中的液体外形由 BulletLiquidField 的 metaball 场绘制（随速度形变、多弹黏连）。
+	## 飞行中的液体外形由 BulletLiquidField 的软体史莱姆环 + 液体 metaball 着色绘制（软变形、碰撞融合）。
 	## 这里不再画圆形弹头和后方拖尾。
 	pass
 
