@@ -63,6 +63,8 @@ var camp_layout: CampLayout
 var turret_system: TurretSystem
 var phase_spawner: PhaseSpawner
 var cloud_ground: CloudGround
+## 设置按钮 + 设置面板（云效果开关，user://settings.cfg 持久化）
+var settings_ui: SettingsUI
 var _hud_backdrop: ColorRect
 var _bottle_layer: Node2D
 var _turret_confirm_button: Button
@@ -90,6 +92,7 @@ func _ready() -> void:
 	_build_player()
 	_build_spawner()
 	_build_ui()
+	_build_settings_ui()
 	_init_day_night_systems()
 	_begin_start_pick_if_needed()
 	_refresh_hud()
@@ -682,7 +685,32 @@ func _sync_pause() -> void:
 		hud.process_mode = Node.PROCESS_MODE_ALWAYS
 	# 夜晚边守边建：吧台面板打开也不暂停。
 	var bar_pauses := _bar_panel_open and day_night != null and day_night.phase == DayNightCycle.Phase.PREP
-	get_tree().paused = backpack_panel_visible() or pickup_showcase_visible() or bar_pauses
+	get_tree().paused = backpack_panel_visible() or pickup_showcase_visible() or bar_pauses or settings_panel_visible()
+
+
+func settings_panel_visible() -> bool:
+	return settings_ui != null and settings_ui.is_open()
+
+
+func _build_settings_ui() -> void:
+	settings_ui = SettingsUI.new()
+	add_child(settings_ui)
+	var cloud_on := GameSettings.load_cloud_effect()
+	settings_ui.set_cloud_effect_enabled(cloud_on)
+	_apply_cloud_effect(cloud_on)
+	settings_ui.cloud_effect_toggled.connect(_on_cloud_effect_toggled)
+	settings_ui.opened.connect(_sync_pause)
+	settings_ui.closed.connect(_sync_pause)
+
+
+func _on_cloud_effect_toggled(enabled: bool) -> void:
+	_apply_cloud_effect(enabled)
+	GameSettings.save_cloud_effect(enabled)
+
+
+func _apply_cloud_effect(enabled: bool) -> void:
+	if cloud_ground:
+		cloud_ground.set_cloud_effect_enabled(enabled)
 
 
 func backpack_panel_visible() -> bool:

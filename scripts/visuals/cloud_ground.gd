@@ -17,6 +17,8 @@ const TILE_WORLD_SIZE := 460.0
 ## Above turrets (5), below liquid bullets (8).
 const FRONT_Z := 6
 const BACK_Z := -10
+## 云下面的连续地面：只在云效果关闭、CloudBack 隐藏时看得到。
+const FLOOR_Z := -10
 
 var player: Player
 var enemies_provider: Callable = Callable()
@@ -26,6 +28,8 @@ var day_night: DayNightCycle
 var camera: Camera2D
 var sandbox_mode: bool = false
 
+var _floor_rect: ColorRect
+var _floor_mat: ShaderMaterial
 var _back_rect: ColorRect
 var _front_rect: ColorRect
 var _back_mat: ShaderMaterial
@@ -40,6 +44,8 @@ var has_floor_texture: bool = false
 var last_dent_count: int = 0
 var last_dents: PackedVector4Array = PackedVector4Array()
 var last_unit_count: int = 0
+## 云效果开关（设置面板）。关闭时隐藏 CloudBack / CloudFront，跳过云层每帧更新。
+var cloud_effect_enabled: bool = true
 
 
 func _ready() -> void:
@@ -52,6 +58,14 @@ func _ready() -> void:
 	_back_mat.shader = sh
 	_front_mat = ShaderMaterial.new()
 	_front_mat.shader = sh
+
+	_floor_mat = ShaderMaterial.new()
+	_floor_mat.shader = load("res://shaders/floor_base.gdshader") as Shader
+	_floor_rect = _make_rect("FloorBase", _floor_mat, FLOOR_Z)
+	_floor_mat.set_shader_parameter("world_origin", Vector2(-4000, -4000))
+	_floor_mat.set_shader_parameter("rect_size", Vector2(8000, 8000))
+	_floor_mat.set_shader_parameter("tile_world_size", TILE_WORLD_SIZE)
+	add_child(_floor_rect)
 
 	_back_rect = _make_rect("CloudBack", _back_mat, BACK_Z)
 	_front_rect = _make_rect("CloudFront", _front_mat, FRONT_Z)
@@ -93,7 +107,7 @@ func _bind_floor_texture() -> void:
 		if tex is Texture2D:
 			floor_texture = tex as Texture2D
 			has_floor_texture = true
-	for mat in [_back_mat, _front_mat]:
+	for mat in [_back_mat, _front_mat, _floor_mat]:
 		if mat == null:
 			continue
 		if has_floor_texture and floor_texture != null:
@@ -124,6 +138,10 @@ func setup(
 
 
 func _process(delta: float) -> void:
+	if not cloud_effect_enabled:
+		# 云层隐藏：只更新地面的昼夜色调，跳过踩压 / 单位等云层 uniform 更新。
+		_update_phase_palette(delta)
+		return
 	_time += delta
 	_update_trails(delta)
 	_fit_to_view()
@@ -131,6 +149,22 @@ func _process(delta: float) -> void:
 	_collect_and_push_units()
 	_update_phase_palette(delta)
 	_set_both("cloud_time", _time)
+
+
+func set_cloud_effect_enabled(enabled: bool) -> void:
+	cloud_effect_enabled = enabled
+	if _back_rect:
+		_back_rect.visible = enabled
+	if _front_rect:
+		_front_rect.visible = enabled
+
+
+func is_cloud_effect_enabled() -> bool:
+	return cloud_effect_enabled
+
+
+func floor_layer_or_null() -> ColorRect:
+	return _floor_rect
 
 
 func phase_blend() -> float:
@@ -383,6 +417,8 @@ func _update_phase_palette(delta: float) -> void:
 				target = 0.0
 	_phase_blend = move_toward(_phase_blend, target, 2.8 * maxf(delta, 0.0))
 	_set_both("phase_blend", _phase_blend)
+	if _floor_mat:
+		_floor_mat.set_shader_parameter("phase_blend", _phase_blend)
 	var sun := Vector3(0.45, -0.55, 0.70)
 	if _phase_blend > 0.5 and _phase_blend < 1.5:
 		sun = Vector3(0.75, -0.25, 0.55)
