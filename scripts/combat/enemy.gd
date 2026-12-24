@@ -1377,16 +1377,24 @@ func _draw() -> void:
 			Vector2(r * 0.45, cy)
 		]), crown_c)
 
-	# 眼睛（朝向 facing_dir）
+	# 眼睛：正面 2.5D 左右横排（Grok Bot 风格竖向小胶囊），随朝向左右偏移、上下轻微偏移
 	var face := facing_dir.normalized() if facing_dir.length_squared() > 0.001 else Vector2.RIGHT
-	var perp := Vector2(-face.y, face.x)
 	var eye_c := Color(0.98, 0.92, 0.35, 1.0) if faction == "night_demon" else Color(0.12, 0.1, 0.12, 0.95)
+	var eye_sep := r * 0.28
+	var eye_mid := Vector2(face.x * r * 0.22, -r * 0.06 + face.y * r * 0.10)
+	var left_eye := eye_mid + Vector2(-eye_sep, 0.0)
+	var right_eye := eye_mid + Vector2(eye_sep, 0.0)
 	if asleep:
-		draw_line(face * (r * 0.35) + perp * (r * 0.25) - Vector2(4, 0), face * (r * 0.35) + perp * (r * 0.25) + Vector2(4, 0), eye_c, 2.0)
-		draw_line(face * (r * 0.35) - perp * (r * 0.25) - Vector2(4, 0), face * (r * 0.35) - perp * (r * 0.25) + Vector2(4, 0), eye_c, 2.0)
+		# 睡着：左右两条横线闭眼 "-  -"
+		var lid_half := maxf(2.6, r * 0.15)
+		var lid_w := maxf(1.6, r * 0.07)
+		draw_line(left_eye - Vector2(lid_half, 0.0), left_eye + Vector2(lid_half, 0.0), eye_c, lid_w, true)
+		draw_line(right_eye - Vector2(lid_half, 0.0), right_eye + Vector2(lid_half, 0.0), eye_c, lid_w, true)
 	else:
-		draw_circle(face * (r * 0.38) + perp * (r * 0.26), maxf(2.4, r * 0.14), eye_c)
-		draw_circle(face * (r * 0.38) - perp * (r * 0.26), maxf(2.4, r * 0.14), eye_c)
+		var eye_w := maxf(2.2, r * 0.115) ## 胶囊半宽
+		var eye_h := maxf(3.2, r * 0.19) ## 胶囊半高（竖向）
+		_draw_eye_pill(left_eye, eye_w, eye_h, eye_c)
+		_draw_eye_pill(right_eye, eye_w, eye_h, eye_c)
 
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
@@ -1412,6 +1420,17 @@ func _draw() -> void:
 			var p := Vector2(r * 0.55 + float(i) * 11.0, -r * 0.75)
 			draw_rect(Rect2(p + Vector2(-4.5, -11.0), Vector2(9.0, 16.0)), Color(0.55, 0.12, 0.22, 1.0), true)
 			draw_circle(p + Vector2(0.0, -13.0), 3.2, Color(0.95, 0.8, 0.35, 1.0))
+
+
+## 竖向小胶囊眼睛：中间矩形 + 上下两个半圆端。
+func _draw_eye_pill(center: Vector2, half_w: float, half_h: float, col: Color) -> void:
+	var cap := maxf(0.0, half_h - half_w)
+	if cap <= 0.01:
+		draw_circle(center, half_w, col)
+		return
+	draw_rect(Rect2(center + Vector2(-half_w, -cap), Vector2(half_w * 2.0, cap * 2.0)), col, true)
+	draw_circle(center + Vector2(0.0, -cap), half_w, col)
+	draw_circle(center + Vector2(0.0, cap), half_w, col)
 
 
 ## 头顶小粉心，标记魅惑状态。
