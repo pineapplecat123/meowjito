@@ -78,6 +78,21 @@ const SANDBOX_DUMMY_HP := 9999.0
 ## Where the last enemy died, so harvest bonus drops land there too.
 var _last_kill_pos: Vector2 = Vector2.ZERO
 
+## ---- 无限火力模式（v3.5 95 卡 + 10 槽随机抽取 + 19 怪精英 + 吸血鬼幸存者升级）----
+var infinite_firepower_mode: bool = false
+var if_catalog: InfiniteFirepowerCatalog
+var if_runtime: InfiniteFirepowerShakerRuntime
+var if_engine: InfiniteFirepowerCombatEngine
+var if_spawner: InfiniteFirepowerSpawner
+var if_ui: InfiniteFirepowerUI
+var if_level: int = 1
+var if_xp: int = 0
+var if_levels_without_rare_plus: int = 0
+var if_pending_level_ups: int = 0
+var _if_enemy_catalog: EnemyCatalog
+var _if_rng := RandomNumberGenerator.new()
+var _if_hud_accum: float = 0.0
+
 
 func _ready() -> void:
 	balance = CombatBalance.load_defaults()
@@ -345,6 +360,9 @@ func ground_pickups() -> Array:
 
 
 func _physics_process(delta: float) -> void:
+	if infinite_firepower_mode:
+		_tick_infinite_firepower(delta)
+		return
 	_try_sandbox_respawns()
 	_try_pickup_nearby()
 	_try_loot_pickup()
@@ -752,7 +770,8 @@ func _sync_pause() -> void:
 		hud.process_mode = Node.PROCESS_MODE_ALWAYS
 	# 夜晚边守边建：吧台面板打开也不暂停。
 	var bar_pauses := _bar_panel_open and day_night != null and day_night.phase == DayNightCycle.Phase.PREP
-	get_tree().paused = backpack_panel_visible() or pickup_showcase_visible() or bar_pauses or settings_panel_visible()
+	var if_pauses := if_ui != null and (if_ui.level_up_open or if_ui.backpack_open)
+	get_tree().paused = backpack_panel_visible() or pickup_showcase_visible() or bar_pauses or settings_panel_visible() or if_pauses
 
 
 func settings_panel_visible() -> bool:
@@ -926,6 +945,16 @@ func _on_player_died() -> void:
 	if _player:
 		_player.set_move_intent(Vector2.ZERO)
 	# 主玩法：掉落随身资源，有酒则吧台复活；沙盘仍直接结束。
+	if infinite_firepower_mode:
+		_running = false
+		if if_spawner:
+			if_spawner.stop()
+		if if_engine:
+			if_engine.enabled = false
+		_game_over_kind = "dead_waiting_restart"
+		_overlay.visible = true
+		_overlay.text = "无限火力结束 · Lv.%d · 击杀 %d\n点摇杆外任意处或按 R 重开" % [if_level, _kills]
+		return
 	if not sandbox_mode and day_night != null:
 		_spawn_death_loot_bag()
 		var revived := day_night.on_player_died()
@@ -1012,6 +1041,26 @@ func _build_start_pick_ui(choices: PackedStringArray) -> void:
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	UiFont.apply_to_control(title, 44)
 	box.add_child(title)
+
+	var if_btn := Button.new()
+	if_btn.name = "InfiniteFirepowerButton"
+	if_btn.text = "无限火力（95 卡 · 10 槽随机 · 19 怪）"
+	if_btn.focus_mode = Control.FOCUS_NONE
+	if_btn.custom_minimum_size = Vector2(560, 108)
+	var ifsb := StyleBoxFlat.new()
+	ifsb.bg_color = Color(0.24, 0.14, 0.36, 0.98)
+	ifsb.border_color = Color(1.0, 0.78, 0.28, 0.98)
+	ifsb.set_border_width_all(4)
+	ifsb.set_corner_radius_all(22)
+	var ifsb_h := ifsb.duplicate() as StyleBoxFlat
+	ifsb_h.bg_color = Color(0.32, 0.19, 0.48, 1.0)
+	if_btn.add_theme_stylebox_override("normal", ifsb)
+	if_btn.add_theme_stylebox_override("hover", ifsb_h)
+	if_btn.add_theme_stylebox_override("pressed", ifsb_h)
+	if_btn.add_theme_stylebox_override("focus", ifsb)
+	UiFont.apply_to_control(if_btn, 32)
+	if_btn.pressed.connect(func() -> void: enter_infinite_firepower())
+	box.add_child(if_btn)
 
 	for id in choices:
 		box.add_child(_make_pick_card(str(id)))
@@ -2067,3 +2116,234 @@ func load_prop_into_turret_id(turret_id: String, prop_id: String, from_warehouse
 
 func unload_prop_from_turret_id(turret_id: String, prop_id: String) -> bool:
 	return turret_system.unload_prop(turret_id, prop_id) if turret_system else false
+
+
+## ---- 无限火力模式主循环 ----
+
+func enter_infinite_firepower(seed_value: int = -1) -> void:
+	if infinite_firepower_mode:
+		return
+	infinite_firepower_mode = true
+	awaiting_start_pick = false
+	_close_start_pick_layer()
+	if seed_value >= 0:
+		_if_rng.seed = seed_value
+	else:
+		_if_rng.randomize()
+
+	# 关闭旧昼夜/营地/旧刷怪/旧 HUD，保留摇杆与设置按钮
+	_set_day_night_ui_visible(false)
+	_bar_panel_open = false
+	if _bar_panel:
+		_bar_panel.visible = false
+	if _hud_label:
+		_hud_label.visible = false
+	if _hud_backdrop:
+		_hud_backdrop.visible = false
+	if _bag_button:
+		_bag_button.visible = false
+	if _bag_panel:
+		_bag_panel.visible = false
+	if _spawner:
+		_spawner.enabled = false
+	if phase_spawner:
+		phase_spawner.enabled = false
+	if turret_system:
+		turret_system.cancel_placement()
+		turret_system.visible = false
+	if camp_layout:
+		camp_layout.visible = false
+	if _bar_marker:
+		_bar_marker.visible = false
+	if cloud_ground:
+		cloud_ground.sandbox_mode = true
+	if perspective_stage:
+		perspective_stage.sandbox_mode = true
+
+	# 停掉旧 Player 装填/射击，保留移动、受击、血量与猫猫外观
+	if _player:
+		_player.combat_locked = true
+		_player.hp = _player.max_hp
+
+	# 载入 95 卡配置与模式参数
+	if_catalog = InfiniteFirepowerCatalog.new()
+	if_catalog.reload()
+	if_runtime = InfiniteFirepowerShakerRuntime.new()
+	if_runtime.setup(if_catalog, seed_value)
+	_if_enemy_catalog = EnemyCatalog.new()
+	_if_enemy_catalog.reload()
+
+	if_level = 1
+	if_xp = 0
+	if_levels_without_rare_plus = 0
+	if_pending_level_ups = 0
+	_kills = 0
+	_running = true
+
+	var cam := _player.get_node_or_null("Camera2D") as Camera2D if _player else null
+	if_spawner = InfiniteFirepowerSpawner.new()
+	if_spawner.name = "InfiniteFirepowerSpawner"
+	if_spawner.setup(if_catalog, _if_enemy_catalog, _player, _entities, _world, cam, seed_value)
+	if_spawner.enemy_spawned.connect(_on_if_enemy_spawned)
+	if_spawner.boss_spawned.connect(_on_if_boss_spawned)
+	add_child(if_spawner)
+	if_spawner.enabled = true
+
+	if_engine = InfiniteFirepowerCombatEngine.new()
+	if_engine.name = "InfiniteFirepowerCombatEngine"
+	if_engine.setup(if_catalog, if_runtime, _player, _bullets, func() -> Array: return if_spawner.get_alive_enemies(), seed_value)
+	if_engine.cup_cast_completed.connect(_on_if_cup_cast)
+	_world.add_child(if_engine)
+	if_engine.enabled = true
+
+	if_ui = InfiniteFirepowerUI.new()
+	if_ui.name = "InfiniteFirepowerUI"
+	if_ui.setup(if_catalog, if_runtime)
+	if_ui.level_up_picked.connect(_on_if_level_up_picked)
+	if_ui.backpack_toggled.connect(func(_open: bool) -> void: _sync_pause())
+	add_child(if_ui)
+	_refresh_if_hud()
+
+
+func _on_if_enemy_spawned(enemy: Enemy) -> void:
+	if enemy != null and is_instance_valid(enemy) and not enemy.died.is_connected(_on_if_enemy_died):
+		enemy.died.connect(_on_if_enemy_died)
+
+
+func _on_if_boss_spawned(_boss: Enemy) -> void:
+	if if_ui:
+		if_ui.show_toast("大恶魔降临！小心全屏弹幕！", 3.2)
+
+
+func _on_if_enemy_died(enemy: Enemy) -> void:
+	if not infinite_firepower_mode or enemy == null:
+		return
+	_kills += 1
+	var xp_val := int(enemy.get_meta("xp_value", 1))
+	var is_elite := bool(enemy.get_meta("is_elite", false))
+	spawn_xp_gem(enemy.global_position, xp_val, is_elite)
+	if is_elite and if_catalog != null:
+		var bonus_cfg: Dictionary = if_catalog.elite_cfg.get("guaranteed_bonus_drop", {})
+		var bonus_xp := int(bonus_cfg.get("bonus_xp", 12))
+		var card_chance := float(bonus_cfg.get("card_chance", 0.25))
+		if _if_rng.randf() < card_chance and if_runtime != null:
+			var rare_id := if_catalog.roll_rare_plus_card(_if_rng)
+			if not rare_id.is_empty():
+				if_runtime.add_card_to_backpack(rare_id)
+				if if_ui:
+					if_ui.show_toast("精英掉落稀有+道具：%s！" % if_catalog.item_name(rare_id), 2.8)
+		else:
+			spawn_xp_gem(enemy.global_position + Vector2(18, -12), bonus_xp, true)
+
+
+func spawn_xp_gem(pos: Vector2, xp_val: int, is_elite: bool = false) -> XpGem:
+	if _ground_layer == null or if_catalog == null:
+		return null
+	var gem := XpGem.new()
+	gem.setup(
+		pos,
+		xp_val,
+		is_elite,
+		if_catalog.xp_magnet_radius(),
+		if_catalog.xp_magnet_speed(),
+		if_catalog.xp_pickup_radius()
+	)
+	_ground_layer.add_child(gem)
+	return gem
+
+
+func xp_gems() -> Array:
+	var out: Array = []
+	if _ground_layer == null:
+		return out
+	for c in _ground_layer.get_children():
+		if c is XpGem and is_instance_valid(c) and not (c as XpGem).collected:
+			out.append(c)
+	return out
+
+
+func grant_if_xp(amount: int) -> void:
+	if not infinite_firepower_mode or if_catalog == null or amount <= 0:
+		return
+	if if_level >= if_catalog.max_level():
+		return
+	if_xp += amount
+	var needed := if_catalog.xp_to_next(if_level)
+	var leveled := false
+	while if_xp >= needed and if_level < if_catalog.max_level():
+		if_xp -= needed
+		if_level += 1
+		if_pending_level_ups += 1
+		leveled = true
+		if if_catalog.full_heal_on_level_up() and _player != null and is_instance_valid(_player) and _player.is_alive():
+			_player.hp = _player.max_hp
+			_player.stats_changed.emit()
+		if if_spawner != null:
+			if_spawner.set_level(if_level)
+		needed = if_catalog.xp_to_next(if_level)
+	if leveled and if_ui != null and not if_ui.level_up_open:
+		_open_next_if_level_up()
+
+
+func _open_next_if_level_up() -> void:
+	if if_pending_level_ups <= 0 or if_catalog == null or if_runtime == null or if_ui == null:
+		return
+	var roll := if_catalog.roll_level_up_choices(if_level, if_runtime.backpack_ids(), if_levels_without_rare_plus, _if_rng)
+	if bool(roll.get("had_rare_plus", false)):
+		if_levels_without_rare_plus = 0
+	else:
+		if_levels_without_rare_plus += 1
+	var choices: Array[String] = []
+	for c in roll.get("choices", []):
+		choices.append(str(c))
+	if_ui.open_level_up_choices(if_level, choices)
+	_sync_pause()
+
+
+func _on_if_level_up_picked(card_id: String) -> void:
+	if if_runtime != null:
+		if_runtime.add_card_to_backpack(card_id)
+	if_pending_level_ups = maxi(0, if_pending_level_ups - 1)
+	if if_pending_level_ups > 0:
+		_open_next_if_level_up()
+	else:
+		_sync_pause()
+		_refresh_if_hud()
+
+
+func _on_if_cup_cast(res: Dictionary) -> void:
+	_refresh_if_hud(res.get("executed_slots", []))
+
+
+func _tick_infinite_firepower(delta: float) -> void:
+	if _player == null or not is_instance_valid(_player) or not _player.is_alive():
+		return
+	# 吸附与拾取经验宝石
+	var gained := 0
+	for g in xp_gems():
+		var gem := g as XpGem
+		if gem.step_toward_player(_player.global_position, delta):
+			gained += gem.xp_value
+			gem.queue_free()
+	if gained > 0:
+		grant_if_xp(gained)
+	_if_hud_accum += delta
+	if _if_hud_accum >= 0.12:
+		_if_hud_accum = 0.0
+		_refresh_if_hud()
+
+
+func _refresh_if_hud(executed_slots: Array = []) -> void:
+	if if_ui == null or if_catalog == null or _player == null:
+		return
+	var alive_n := if_spawner.alive_count() if if_spawner != null else 0
+	if_ui.refresh_hud(
+		if_level,
+		if_xp,
+		if_catalog.xp_to_next(if_level),
+		_player.hp,
+		_player.max_hp,
+		_kills,
+		alive_n,
+		executed_slots
+	)

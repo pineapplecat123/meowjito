@@ -44,7 +44,8 @@
     "shake_seconds": 0.48,
     "fire_seconds": 0.28,
     "muzzle_spread": 0.22,
-    "fire_interval_jitter": 0.15
+    "fire_interval_jitter": 0.15,
+    "infinite_firepower_load_max": 10
   },
   "starting_ammo": [
     {
@@ -64,5 +65,19 @@
     "base_radius": 96,
     "knob_radius": 42,
     "deadzone": 0.12
-  }
+  },
+  "starter_backpack": [
+    {
+      "id": "car_linear",
+      "count": 3
+    },
+    {
+      "id": "geo_fan",
+      "count": 1
+    },
+    {
+      "id": "elem_fire",
+      "count": 1
+    }
+  ]
 }

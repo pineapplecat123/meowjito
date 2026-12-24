@@ -1,0 +1,198 @@
+extends GutTest
+
+## 无限火力模式全链路验收测试（95 卡、10 槽随机抽取、无上限背包、19 怪精英、升级回满血与三选一）
+
+
+func test_catalog_has_95_cards_exact_rarities_and_zero_old_items() -> void:
+	var cat := InfiniteFirepowerCatalog.new()
+	cat.reload()
+	assert_eq(cat.item_count(), 95, "应加载全部 95 张 v3.5 卡")
+
+	var rarity_counts := {"common": 0, "uncommon": 0, "rare": 0, "epic": 0, "legendary": 0}
+	for id in cat.item_order:
+		var r := cat.item_rarity(id)
+		rarity_counts[r] = int(rarity_counts.get(r, 0)) + 1
+		assert_false(cat.item_name(id).is_empty(), "%s 应有中文名" % id)
+		assert_false(cat.item_grid_tag(id).is_empty(), "%s 应有网格角标" % id)
+		assert_true(cat.item_liquid_fx(id).has("tint_hex"), "%s 应有 liquid_fx.tint_hex" % id)
+
+	assert_eq(rarity_counts["common"], 16)
+	assert_eq(rarity_counts["uncommon"], 28)
+	assert_eq(rarity_counts["rare"], 30)
+	assert_eq(rarity_counts["epic"], 18)
+	assert_eq(rarity_counts["legendary"], 3)
+
+	for old_id in ["base_spirit", "orange_slice", "fang_blade", "rapid_coil", "spark_tip", "wide_lens", "echo_charm"]:
+		assert_false(cat.has_item(old_id), "旧道具 %s 不得出现在 95 卡目录" % old_id)
+
+	var starter := cat.starter_backpack_ids()
+	assert_eq(starter.size(), 5)
+	assert_eq(starter.count("car_linear"), 3)
+	assert_eq(starter.count("geo_fan"), 1)
+	assert_eq(starter.count("elem_fire"), 1)
+
+
+func test_level_up_3_pick_1_no_duplicates_pity_and_carrier_guarantee() -> void:
+	var cat := InfiniteFirepowerCatalog.new()
+	cat.reload()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261225
+
+	for lvl in [1, 3, 6, 12, 20, 35]:
+		var res: Dictionary = cat.roll_level_up_choices(lvl, ["car_linear", "car_linear"], 0, rng)
+		var choices: Array = res.get("choices", [])
+		assert_eq(choices.size(), 3, "Lv.%d 应返回 3 张候选卡" % lvl)
+		assert_ne(choices[0], choices[1])
+		assert_ne(choices[1], choices[2])
+		assert_ne(choices[0], choices[2])
+
+	var pity_res: Dictionary = cat.roll_level_up_choices(2, ["car_linear", "car_linear"], 4, rng)
+	assert_true(bool(pity_res.get("had_rare_plus", false)), "触发 4 级保底后必须至少有 1 张稀有及以上卡")
+
+	var carrier_res: Dictionary = cat.roll_level_up_choices(2, ["geo_fan", "elem_fire"], 0, rng)
+	var has_carrier := false
+	for cid in carrier_res.get("choices", []):
+		if cat.item_category(str(cid)) == "carrier":
+			has_carrier = true
+			break
+	assert_true(has_carrier, "Lv1-3 背包载体不足 2 张时三选一必保底 1 张载体")
+
+
+func test_shaker_10_slot_random_draw_refresh_floor_empty_fallback_and_finisher_charges() -> void:
+	var cat := InfiniteFirepowerCatalog.new()
+	cat.reload()
+	var rt := InfiniteFirepowerShakerRuntime.new()
+	rt.setup(cat, 42)
+
+	# 1. 无上限背包可自由塞入 30 张重复卡，但单杯最多抽 10 张
+	for _i in range(25):
+		rt.add_card_to_backpack("elem_fire")
+	assert_eq(rt.backpack_count(), 30)
+	var cup: Array[Dictionary] = rt.draw_new_cup()
+	assert_eq(cup.size(), 10, "单杯随机抽取上限为 10 张")
+
+	# 2. 整杯无任何载体时自动补发 1 发基础直线弹（不卡死）
+	rt.backpack_entries.clear()
+	rt.deck.clear()
+	rt.discard.clear()
+	rt.add_card_to_backpack("elem_fire")
+	rt.add_card_to_backpack("geo_fan")
+	var fallback_res: Dictionary = rt.cast_once()
+	assert_true(bool(fallback_res.get("fired", false)), "无载体杯应正常开火")
+	var fb_cards: Array = fallback_res.get("effective_cards", [])
+	assert_true(fb_cards.has("car_linear"), "无载体杯应自动补发 car_linear")
+
+	# 3. 截断重置 ptr_refresh 位于第 0 槽时不卡死
+	rt.backpack_entries.clear()
+	rt.deck.clear()
+	rt.discard.clear()
+	rt.add_card_to_backpack("ptr_refresh")
+	rt.add_card_to_backpack("car_linear")
+	var refresh_res: Dictionary = rt.cast_once()
+	assert_true(bool(refresh_res.get("fired", false)), "ptr_refresh 在首槽不得死循环")
+	assert_gte((refresh_res.get("executed_slots", []) as Array).size(), 1, "ptr_refresh 在首槽应有执行槽位")
+
+	# 4. 终结大招次数耗尽后自动跳过（跨多杯连打验证：1 次充能只生效 1 次，后续全跳过）
+	rt.backpack_entries.clear()
+	rt.deck.clear()
+	rt.discard.clear()
+	rt.add_card_to_backpack("fin_super_nuke")
+	rt.add_card_to_backpack("car_linear")
+	var nuke_fired := 0
+	var nuke_skipped := 0
+	for _k in range(6):
+		var c: Dictionary = rt.cast_once()
+		if (c.get("effective_cards", []) as Array).has("fin_super_nuke"):
+			nuke_fired += 1
+		if (c.get("skipped_cards", []) as Array).has("fin_super_nuke"):
+			nuke_skipped += 1
+	assert_eq(nuke_fired, 1, "核弹仅有 1 次充能，跨多杯只能生效 1 次")
+	assert_gte(nuke_skipped, 1, "核弹耗尽后应在后续抽取中记入 skipped_cards")
+
+
+func test_19_enemy_spawner_scaling_elite_and_lv18_boss() -> void:
+	var cat := InfiniteFirepowerCatalog.new()
+	cat.reload()
+	var ecat := EnemyCatalog.new()
+	ecat.reload()
+	assert_eq(ecat.all_ids().size(), 19, "敌怪目录应包含最新 19 种怪物")
+
+	var run := CombatRun.new()
+	add_child_autofree(run)
+	run.enter_infinite_firepower(101)
+	assert_true(run.infinite_firepower_mode)
+	assert_not_null(run.if_spawner)
+
+	# 校验 Lv1..50 每一级刷怪池非空且所有 ID 存在
+	for lvl in range(1, 51):
+		var pool: Array[Dictionary] = run.if_spawner.eligible_roster_for_level(lvl)
+		assert_gt(pool.size(), 0, "Lv.%d 刷怪池不能为空" % lvl)
+		for entry in pool:
+			var eid := str(entry.get("id", ""))
+			assert_true(ecat.has_enemy(eid), "Lv.%d 怪 %s 必须在 enemy_catalog 中存在" % [lvl, eid])
+
+	var lv1_id := str(run.if_spawner.eligible_roster_for_level(1)[0].get("id", ""))
+	var normal_e: Enemy = run.if_spawner.spawn_one_for_level(1, lv1_id, 0)
+	var elite_e: Enemy = run.if_spawner.spawn_one_for_level(1, lv1_id, 1)
+	assert_not_null(normal_e)
+	assert_not_null(elite_e)
+	assert_false(bool(normal_e.get_meta("is_elite", false)))
+	assert_true(bool(elite_e.get_meta("is_elite", false)))
+	assert_eq(str(elite_e.get_meta("elite_aura_hex", "")), "#FFD24A")
+	assert_almost_eq(elite_e.max_hp, normal_e.max_hp * 3.2, 0.5, "精英血量应为普通怪 3.2 倍")
+	assert_gt(int(elite_e.get_meta("xp_value", 0)), int(normal_e.get_meta("xp_value", 0)))
+
+	# 升至 Lv18 触发大恶魔，且 max_concurrent = 1
+	run.if_spawner.set_level(18)
+	var bosses := 0
+	for e in run.if_spawner.get_alive_enemies():
+		if str((e as Enemy).enemy_id) == "boss_day7_archdemon":
+			bosses += 1
+	assert_eq(bosses, 1, "Lv18 应刷出 1 只大恶魔")
+
+
+func test_combat_run_infinite_firepower_xp_levelup_full_heal_and_backpack_ui() -> void:
+	var run := CombatRun.new()
+	add_child_autofree(run)
+	run.enter_infinite_firepower(77)
+
+	# 1. 扣血后拾取足够经验升级 → 回满血 + 打开三选一弹窗 + 游戏暂停
+	run._player.hp = 35.0
+	var need_xp := run.if_catalog.xp_to_next(1)
+	var gem := run.spawn_xp_gem(run._player.global_position, need_xp, false)
+	assert_not_null(gem)
+	run._tick_infinite_firepower(0.05)
+
+	assert_eq(run.if_level, 2, "拾取足够经验宝石后应升至 Lv2")
+	assert_eq(run._player.hp, run._player.max_hp, "升级应立即回满血")
+	assert_true(run.if_ui.level_up_open, "升级后应打开三选一面板")
+	assert_true(get_tree().paused, "三选一面板打开时游戏应暂停")
+
+	# 2. 选定第 1 张候选卡 → 写入背包、关闭弹窗并恢复游戏
+	var before_n := run.if_runtime.backpack_count()
+	var pick_id := run.if_ui.current_choices[0]
+	run.if_ui.close_level_up_choices()
+	run.if_ui.level_up_picked.emit(pick_id)
+	assert_eq(run.if_runtime.backpack_count(), before_n + 1, "选中的道具应进入无上限背包")
+	assert_false(run.if_ui.level_up_open, "选卡后应关闭三选一面板")
+	assert_false(get_tree().paused, "选卡后应自动恢复游戏")
+
+	# 3. 背包 UI 开关 + 暂停同步
+	run.if_ui.toggle_backpack()
+	assert_true(run.if_ui.backpack_open)
+	assert_true(get_tree().paused)
+	run.if_ui.toggle_backpack()
+	assert_false(run.if_ui.backpack_open)
+	assert_false(get_tree().paused)
+
+	# 4. 引擎开火生成带 liquid_fx / card_id 元数据的实弹，供 BulletLiquidField 融合
+	run.if_engine.cast_now()
+	var found_bullet: Bullet = null
+	for c in run._bullets.get_children():
+		if c is Bullet:
+			found_bullet = c as Bullet
+			break
+	assert_not_null(found_bullet, "开火后应在子弹层生成实体子弹")
+	assert_true(found_bullet.has_meta("liquid_fx"), "子弹应携带 liquid_fx 元数据供 3D 水滴融合")
+	assert_true(found_bullet.has_meta("liquid_fx_cards"), "子弹应携带 liquid_fx_cards 元数据供 Cylinder 3D 水滴融合")
+	assert_true(found_bullet.has_meta("card_id"), "子弹应携带 card_id 元数据")

@@ -1,6 +1,8 @@
 extends Node
 
-## 从 data/items/*.json 加载道具定义。权威数据源：仓库内 data/。
+## 从 data/infinite_firepower/items_95_with_rarity.json 加载最新 v3.5 95 张道具定义（零旧道具）。
+
+const CATALOG_PATH := "res://data/infinite_firepower/items_95_with_rarity.json"
 
 var _by_id: Dictionary = {}
 
@@ -11,34 +13,36 @@ func _ready() -> void:
 
 func reload() -> void:
 	_by_id.clear()
-	var dir := DirAccess.open("res://data/items")
-	if dir == null:
-		push_warning("ItemCatalog: 找不到 res://data/items")
+	if not FileAccess.file_exists(CATALOG_PATH):
+		push_warning("ItemCatalog: 找不到 %s" % CATALOG_PATH)
 		return
-	dir.list_dir_begin()
-	var file_name := dir.get_next()
-	while file_name != "":
-		if not dir.current_is_dir() and file_name.ends_with(".json"):
-			_load_file("res://data/items/%s" % file_name)
-		file_name = dir.get_next()
-	dir.list_dir_end()
-
-
-func _load_file(path: String) -> void:
-	var f := FileAccess.open(path, FileAccess.READ)
+	var f := FileAccess.open(CATALOG_PATH, FileAccess.READ)
 	if f == null:
-		push_warning("ItemCatalog: 无法读取 %s" % path)
+		push_warning("ItemCatalog: 无法读取 %s" % CATALOG_PATH)
 		return
-	var text := f.get_as_text()
-	var parsed: Variant = JSON.parse_string(text)
+	var parsed: Variant = JSON.parse_string(f.get_as_text())
 	if typeof(parsed) != TYPE_DICTIONARY:
-		push_warning("ItemCatalog: %s 不是 JSON 对象" % path)
+		push_warning("ItemCatalog: %s 不是 JSON 对象" % CATALOG_PATH)
 		return
-	var item := ItemDefinition.from_dict(parsed)
-	if item.id.is_empty():
-		push_warning("ItemCatalog: %s 缺少 id" % path)
-		return
-	_by_id[item.id] = item
+	var items_arr: Array = (parsed as Dictionary).get("items", [])
+	for raw in items_arr:
+		if typeof(raw) != TYPE_DICTIONARY:
+			continue
+		var d: Dictionary = raw
+		var item := ItemDefinition.from_dict({
+			"id": str(d.get("id", "")),
+			"name": str(d.get("name", "")),
+			"description": str(d.get("short_desc", d.get("full_desc", ""))),
+			"stat_modifiers": [],
+			"hooks": [],
+		})
+		if not item.id.is_empty():
+			_by_id[item.id] = item
+
+
+func register_synthetic_item(item: ItemDefinition) -> void:
+	if item != null and not item.id.is_empty():
+		_by_id[item.id] = item
 
 
 func get_item(item_id: String) -> ItemDefinition:

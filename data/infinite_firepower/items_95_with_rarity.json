@@ -1,0 +1,2482 @@
+{
+  "version": "infinite-firepower-items-95-v1",
+  "source_catalog": "/workspace/noita-demos-v3/items_v3.json (v3.5-ecs-noita-95-no-energy)",
+  "total_cards": 95,
+  "no_mana_bar": true,
+  "smart_default_auto_attachment": {
+    "on_hit": "host_hit_enemy (fallback host_self_proj if hit enemy gone)",
+    "on_kill": "host_corpse",
+    "on_land": "host_ground",
+    "on_expire": "host_ground",
+    "other_hooks": "host_self_proj",
+    "explicit_host_card_overrides": true
+  },
+  "rarity_tiers": [
+    "common",
+    "uncommon",
+    "rare",
+    "epic",
+    "legendary"
+  ],
+  "rarity_colors_hex": {
+    "common": "#B9C0C8",
+    "uncommon": "#4CC46A",
+    "rare": "#3E8BFF",
+    "epic": "#B15CFF",
+    "legendary": "#FFB02E"
+  },
+  "rarity_counts": {
+    "common": 16,
+    "uncommon": 28,
+    "rare": 30,
+    "epic": 18,
+    "legendary": 3
+  },
+  "starter_backpack": [
+    {
+      "id": "car_linear",
+      "count": 3
+    },
+    {
+      "id": "geo_fan",
+      "count": 1
+    },
+    {
+      "id": "elem_fire",
+      "count": 1
+    }
+  ],
+  "starter_note": "5 张全部为 v3.5 卡，无 base_spirit 等旧道具；直线弹 18 伤害，Lv1 基础怪 5–10 HP，1 发即秒；5 发扇形让首杯就有散射爽感，火元素提供灼烧与后续元素反应入口。",
+  "items": [
+    {
+      "id": "car_linear",
+      "name": "直线弹",
+      "category": "carrier",
+      "category_zh": "基础载体",
+      "rarity": "common",
+      "drop_weight": 140,
+      "grid_tag": "载体",
+      "short_desc": "朝瞄准方向射出 1 发直线液体弹",
+      "full_desc": "朝瞄准方向飞出的纯直线子弹，零自带特效；支持全部 14 种统一钩子（含命中、中点、撞墙/最大射程落地）",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "speed": 560,
+        "radius": 14,
+        "lifetime": 2.2,
+        "base_damage": 18
+      },
+      "liquid_fx": {
+        "tint_hex": "#7FD8FF",
+        "surface_style": "glossy",
+        "metaball_scale": 1.0,
+        "splash_style": "droplet_splash",
+        "fusion_note": "载体类：以 glossy 液面叠加 #7FD8FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 droplet_splash"
+      }
+    },
+    {
+      "id": "car_lob",
+      "name": "抛物弹",
+      "category": "carrier",
+      "category_zh": "基础载体",
+      "rarity": "common",
+      "drop_weight": 100,
+      "grid_tag": "载体",
+      "short_desc": "抛出高弧线抛物弹，落地时触发落地效果",
+      "full_desc": "高抛物线投出，可越过障碍；中点/最高点触发中点钩子、落地触发落地钩子、命中敌人触发命中钩子",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "speed": 380,
+        "arc_height": 150,
+        "radius": 18,
+        "lifetime": 1.4,
+        "base_damage": 24
+      },
+      "liquid_fx": {
+        "tint_hex": "#7FD8FF",
+        "surface_style": "glossy",
+        "metaball_scale": 1.0,
+        "splash_style": "droplet_splash",
+        "fusion_note": "载体类：以 glossy 液面叠加 #7FD8FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 droplet_splash"
+      }
+    },
+    {
+      "id": "car_ray",
+      "name": "瞬发射线",
+      "category": "carrier",
+      "category_zh": "基础载体",
+      "rarity": "common",
+      "drop_weight": 100,
+      "grid_tag": "载体",
+      "short_desc": "瞬间射出穿透光束，沿途全部命中",
+      "full_desc": "瞬间穿透整条路径的光束；沿途触发命中钩子、路径中点触发中点钩子、终点触发落地钩子，装弹跳时折线反射",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "range": 640,
+        "width": 16,
+        "lifetime": 0.32,
+        "base_damage": 20,
+        "instant_ray": true
+      },
+      "liquid_fx": {
+        "tint_hex": "#82EBFF",
+        "surface_style": "plasma",
+        "metaball_scale": 0.9,
+        "splash_style": "beam_scorch",
+        "fusion_note": "载体类：以 plasma 液面叠加 #82EBFF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 beam_scorch"
+      }
+    },
+    {
+      "id": "car_ground",
+      "name": "地面法阵",
+      "category": "carrier",
+      "category_zh": "基础载体",
+      "rarity": "uncommon",
+      "drop_weight": 80,
+      "grid_tag": "载体",
+      "short_desc": "在目标地面放置法阵，持续 3.5 秒",
+      "full_desc": "在目标地面展开静止锚点（3.5s）；落位瞬间触发落地钩子、接触敌人触发命中钩子、寿命过半触发中点钩子",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "radius": 42,
+        "lifetime": 3.5,
+        "base_damage": 0,
+        "is_anchor": true
+      },
+      "liquid_fx": {
+        "tint_hex": "#7FD8FF",
+        "surface_style": "glossy",
+        "metaball_scale": 1.0,
+        "splash_style": "droplet_splash",
+        "fusion_note": "载体类：以 glossy 液面叠加 #7FD8FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 droplet_splash"
+      }
+    },
+    {
+      "id": "car_static",
+      "name": "悬停球",
+      "category": "carrier",
+      "category_zh": "基础载体",
+      "rarity": "uncommon",
+      "drop_weight": 80,
+      "grid_tag": "载体",
+      "short_desc": "在前方放出悬停球，原地持续生效 3 秒",
+      "full_desc": "在前方固定位置浮空静止（3s）；落位触发落地钩子、接触敌人触发命中钩子、寿命过半触发中点钩子",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "deploy_dist": 170,
+        "speed": 0,
+        "radius": 20,
+        "lifetime": 3,
+        "base_damage": 14
+      },
+      "liquid_fx": {
+        "tint_hex": "#7FD8FF",
+        "surface_style": "glossy",
+        "metaball_scale": 1.0,
+        "splash_style": "droplet_splash",
+        "fusion_note": "载体类：以 glossy 液面叠加 #7FD8FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 droplet_splash"
+      }
+    },
+    {
+      "id": "car_satellite",
+      "name": "环身卫星",
+      "category": "carrier",
+      "category_zh": "基础载体",
+      "rarity": "uncommon",
+      "drop_weight": 80,
+      "grid_tag": "载体",
+      "short_desc": "放出绕猫猫旋转的卫星弹，持续 4 秒",
+      "full_desc": "绕猫猫公转的护体载体（4s）；入轨落位触发落地钩子、刮擦敌人触发命中钩子、寿命过半触发中点钩子",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "orbit_radius": 95,
+        "angular_speed": 4.8,
+        "radius": 15,
+        "lifetime": 4,
+        "base_damage": 16
+      },
+      "liquid_fx": {
+        "tint_hex": "#7FD8FF",
+        "surface_style": "glossy",
+        "metaball_scale": 1.0,
+        "splash_style": "droplet_splash",
+        "fusion_note": "载体类：以 glossy 液面叠加 #7FD8FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 droplet_splash"
+      }
+    },
+    {
+      "id": "car_sky_drop",
+      "name": "天降砸击",
+      "category": "carrier",
+      "category_zh": "基础载体",
+      "rarity": "uncommon",
+      "drop_weight": 80,
+      "grid_tag": "载体",
+      "short_desc": "从高空砸向敌群，落地产生冲击",
+      "full_desc": "从高空垂直砸向敌群；下落过半触发中点钩子、砸地触发落地与命中钩子并震屏",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "drop_delay": 0.35,
+        "radius": 24,
+        "lifetime": 0.55,
+        "base_damage": 28
+      },
+      "liquid_fx": {
+        "tint_hex": "#7FD8FF",
+        "surface_style": "glossy",
+        "metaball_scale": 1.0,
+        "splash_style": "droplet_splash",
+        "fusion_note": "载体类：以 glossy 液面叠加 #7FD8FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 droplet_splash"
+      }
+    },
+    {
+      "id": "car_clone",
+      "name": "复制分身",
+      "category": "carrier",
+      "category_zh": "基础载体",
+      "rarity": "rare",
+      "drop_weight": 60,
+      "grid_tag": "载体",
+      "short_desc": "召出分身猫，0.25 秒后复刻本杯射击",
+      "full_desc": "在身旁召出分身（3.2s）并在 0.25s 后复刻后段效果；落位触发落地、接触敌人触发命中、寿命过半触发中点钩子",
+      "charges": null,
+      "cast_delay": 0.15,
+      "recharge_time": 0,
+      "params": {
+        "offset_dist": 75,
+        "echo_delay": 0.25,
+        "radius": 22,
+        "lifetime": 3.2,
+        "base_damage": 0
+      },
+      "liquid_fx": {
+        "tint_hex": "#7FD8FF",
+        "surface_style": "glossy",
+        "metaball_scale": 1.0,
+        "splash_style": "droplet_splash",
+        "fusion_note": "载体类：以 glossy 液面叠加 #7FD8FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 droplet_splash"
+      }
+    },
+    {
+      "id": "host_self_proj",
+      "name": "附着当前弹",
+      "category": "host",
+      "category_zh": "附着目标选择器",
+      "rarity": "uncommon",
+      "drop_weight": 80,
+      "grid_tag": "宿主",
+      "short_desc": "让钩子后的效果装在子弹自己身上",
+      "full_desc": "把后续组件装到当前这颗载体自己身上（默认）",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "target_host": "projectile"
+      },
+      "liquid_fx": {
+        "tint_hex": "#9BE7F2",
+        "surface_style": "glossy",
+        "metaball_scale": 1.0,
+        "splash_style": "none",
+        "fusion_note": "宿主类：以 glossy 液面叠加 #9BE7F2 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
+      }
+    },
+    {
+      "id": "host_hit_enemy",
+      "name": "附着命中敌",
+      "category": "host",
+      "category_zh": "附着目标选择器",
+      "rarity": "uncommon",
+      "drop_weight": 80,
+      "grid_tag": "宿主",
+      "short_desc": "让钩子后的效果寄生到被命中的敌人身上",
+      "full_desc": "把后续组件寄生到被命中的敌人身上，让敌人变成效果载体",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "target_host": "enemy",
+        "duration": 3.5
+      },
+      "liquid_fx": {
+        "tint_hex": "#9BE7F2",
+        "surface_style": "glossy",
+        "metaball_scale": 1.0,
+        "splash_style": "none",
+        "fusion_note": "宿主类：以 glossy 液面叠加 #9BE7F2 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
+      }
+    },
+    {
+      "id": "host_ground",
+      "name": "附着落点地",
+      "category": "host",
+      "category_zh": "附着目标选择器",
+      "rarity": "uncommon",
+      "drop_weight": 80,
+      "grid_tag": "宿主",
+      "short_desc": "在触发点钉下地面锚点，承载后续效果",
+      "full_desc": "在触发点钉一个地面锚点（3.5s），把后续组件装在地面上",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "target_host": "ground_anchor",
+        "duration": 3.5
+      },
+      "liquid_fx": {
+        "tint_hex": "#9BE7F2",
+        "surface_style": "glossy",
+        "metaball_scale": 1.0,
+        "splash_style": "none",
+        "fusion_note": "宿主类：以 glossy 液面叠加 #9BE7F2 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
+      }
+    },
+    {
+      "id": "host_cat",
+      "name": "附着自己",
+      "category": "host",
+      "category_zh": "附着目标选择器",
+      "rarity": "rare",
+      "drop_weight": 60,
+      "grid_tag": "宿主",
+      "short_desc": "让钩子后的效果装在猫猫身上（不伤自己）",
+      "full_desc": "把后续组件装到猫猫自己身上（3s，只伤敌人不伤自己）",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "target_host": "cat_self",
+        "duration": 3
+      },
+      "liquid_fx": {
+        "tint_hex": "#9BE7F2",
+        "surface_style": "glossy",
+        "metaball_scale": 1.0,
+        "splash_style": "none",
+        "fusion_note": "宿主类：以 glossy 液面叠加 #9BE7F2 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
+      }
+    },
+    {
+      "id": "host_all_projs",
+      "name": "广播全友弹",
+      "category": "host",
+      "category_zh": "附着目标选择器",
+      "rarity": "epic",
+      "drop_weight": 45,
+      "grid_tag": "宿主",
+      "short_desc": "把后续效果广播给场上所有友方子弹",
+      "full_desc": "把后续组件同时装到场上所有正在飞的友方子弹上（纯属性全屏 180 发，生弹/钩子限 32 发）",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "target_host": "all_friendly_projectiles"
+      },
+      "liquid_fx": {
+        "tint_hex": "#9BE7F2",
+        "surface_style": "glossy",
+        "metaball_scale": 1.0,
+        "splash_style": "none",
+        "fusion_note": "宿主类：以 glossy 液面叠加 #9BE7F2 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
+      }
+    },
+    {
+      "id": "host_nearby_enemies",
+      "name": "附着附近3敌",
+      "category": "host",
+      "category_zh": "附着目标选择器",
+      "rarity": "rare",
+      "drop_weight": 60,
+      "grid_tag": "宿主",
+      "short_desc": "把后续效果同时装到附近最多 3 只敌人身上",
+      "full_desc": "扫描触发点 220px 内最多 3 只敌人，同时把后续组件装到它们身上",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "target_host": "enemy",
+        "max_targets": 3,
+        "radius": 220,
+        "duration": 3.2
+      },
+      "liquid_fx": {
+        "tint_hex": "#9BE7F2",
+        "surface_style": "glossy",
+        "metaball_scale": 1.0,
+        "splash_style": "none",
+        "fusion_note": "宿主类：以 glossy 液面叠加 #9BE7F2 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
+      }
+    },
+    {
+      "id": "host_corpse",
+      "name": "附着尸体",
+      "category": "host",
+      "category_zh": "附着目标选择器",
+      "rarity": "rare",
+      "drop_weight": 60,
+      "grid_tag": "宿主",
+      "short_desc": "在敌人死亡处留下尸体锚点，承载后续效果",
+      "full_desc": "在敌人死亡处留一个尸体锚点（3.5s），把后续组件装在尸体上",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "target_host": "corpse_anchor",
+        "duration": 3.5
+      },
+      "liquid_fx": {
+        "tint_hex": "#9BE7F2",
+        "surface_style": "glossy",
+        "metaball_scale": 1.0,
+        "splash_style": "none",
+        "fusion_note": "宿主类：以 glossy 液面叠加 #9BE7F2 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
+      }
+    },
+    {
+      "id": "host_bounce_target",
+      "name": "转移给弹点",
+      "category": "host",
+      "category_zh": "附着目标选择器",
+      "rarity": "rare",
+      "drop_weight": 60,
+      "grid_tag": "宿主",
+      "short_desc": "弹跳时把后续效果转移给撞到的目标或落点",
+      "full_desc": "每次弹跳撞到敌人或墙面时，把后续组件转移装到撞上的目标/落点",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "target_host": "bounce_target",
+        "duration": 3
+      },
+      "liquid_fx": {
+        "tint_hex": "#9BE7F2",
+        "surface_style": "glossy",
+        "metaball_scale": 1.0,
+        "splash_style": "none",
+        "fusion_note": "宿主类：以 glossy 液面叠加 #9BE7F2 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
+      }
+    },
+    {
+      "id": "hook_spawn",
+      "name": "发射时",
+      "category": "hook",
+      "category_zh": "生命周期钩子",
+      "rarity": "common",
+      "drop_weight": 100,
+      "grid_tag": "触发",
+      "short_desc": "子弹生成瞬间触发后面的效果",
+      "full_desc": "所有 8 种载体生成瞬间立即执行后续组件",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "event": "on_spawn"
+      },
+      "liquid_fx": {
+        "tint_hex": "#F2A6EE",
+        "surface_style": "radiant",
+        "metaball_scale": 1.0,
+        "splash_style": "none",
+        "fusion_note": "触发类：以 radiant 液面叠加 #F2A6EE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
+      }
+    },
+    {
+      "id": "hook_timer",
+      "name": "延迟 0.4s",
+      "category": "hook",
+      "category_zh": "生命周期钩子",
+      "rarity": "uncommon",
+      "drop_weight": 80,
+      "grid_tag": "触发",
+      "short_desc": "子弹存在 0.4 秒后触发后面的效果",
+      "full_desc": "任意载体存活满 0.4s 后触发（用来做「子弹飞一会儿变身」）",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "event": "on_timer",
+        "delay": 0.4
+      },
+      "liquid_fx": {
+        "tint_hex": "#F2A6EE",
+        "surface_style": "radiant",
+        "metaball_scale": 1.0,
+        "splash_style": "none",
+        "fusion_note": "触发类：以 radiant 液面叠加 #F2A6EE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
+      }
+    },
+    {
+      "id": "hook_pulse",
+      "name": "每 0.28s 脉冲",
+      "category": "hook",
+      "category_zh": "生命周期钩子",
+      "rarity": "uncommon",
+      "drop_weight": 80,
+      "grid_tag": "触发",
+      "short_desc": "每隔 0.28 秒重复触发后面的效果",
+      "full_desc": "任意载体存活期间每 0.28s 重复触发一次后续组件",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "event": "on_pulse",
+        "interval": 0.28,
+        "max_ticks": 10
+      },
+      "liquid_fx": {
+        "tint_hex": "#F2A6EE",
+        "surface_style": "radiant",
+        "metaball_scale": 1.0,
+        "splash_style": "none",
+        "fusion_note": "触发类：以 radiant 液面叠加 #F2A6EE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
+      }
+    },
+    {
+      "id": "hook_distance",
+      "name": "每飞 100px",
+      "category": "hook",
+      "category_zh": "生命周期钩子",
+      "rarity": "rare",
+      "drop_weight": 60,
+      "grid_tag": "触发",
+      "short_desc": "每飞行 100 像素触发一次后面的效果",
+      "full_desc": "移动载体每移动 100px 触发；静止载体（地面法阵/悬停球/分身）统一回退为等效 0.35s 节拍触发，绝不空转",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "event": "on_distance",
+        "step_px": 100,
+        "max_triggers": 8,
+        "stationary_fallback_interval": 0.35
+      },
+      "liquid_fx": {
+        "tint_hex": "#F2A6EE",
+        "surface_style": "radiant",
+        "metaball_scale": 1.0,
+        "splash_style": "none",
+        "fusion_note": "触发类：以 radiant 液面叠加 #F2A6EE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
+      }
+    },
+    {
+      "id": "hook_hit",
+      "name": "命中时",
+      "category": "hook",
+      "category_zh": "生命周期钩子",
+      "rarity": "common",
+      "drop_weight": 120,
+      "grid_tag": "触发",
+      "short_desc": "命中敌人时触发后面的效果（默认装到该敌人身上）",
+      "full_desc": "所有 8 种载体命中或接触敌人时统一触发后续组件（零载体特例）",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "event": "on_hit"
+      },
+      "liquid_fx": {
+        "tint_hex": "#F2A6EE",
+        "surface_style": "radiant",
+        "metaball_scale": 1.0,
+        "splash_style": "none",
+        "fusion_note": "触发类：以 radiant 液面叠加 #F2A6EE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
+      }
+    },
+    {
+      "id": "hook_land",
+      "name": "落地/抵达终点时",
+      "category": "hook",
+      "category_zh": "生命周期钩子",
+      "rarity": "uncommon",
+      "drop_weight": 80,
+      "grid_tag": "触发",
+      "short_desc": "落地或抵达终点时触发后面的效果（默认留在地面）",
+      "full_desc": "所有 8 种载体统一触发：直线弹撞墙/达最大射程、抛物弹落地、射线达终点、天降砸地、法阵/悬停球/卫星/分身落位展开瞬间触发",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "event": "on_land"
+      },
+      "liquid_fx": {
+        "tint_hex": "#F2A6EE",
+        "surface_style": "radiant",
+        "metaball_scale": 1.0,
+        "splash_style": "none",
+        "fusion_note": "触发类：以 radiant 液面叠加 #F2A6EE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
+      }
+    },
+    {
+      "id": "hook_bounce",
+      "name": "弹跳时",
+      "category": "hook",
+      "category_zh": "生命周期钩子",
+      "rarity": "uncommon",
+      "drop_weight": 80,
+      "grid_tag": "触发",
+      "short_desc": "每次弹跳时触发后面的效果",
+      "full_desc": "撞墙或弹怪反弹时触发；任意载体若原本 0 弹跳自动补 +2 弹跳，瞬发射线自动发生 2 次全屏折线反射",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "event": "on_bounce",
+        "ensure_bounces": 2
+      },
+      "liquid_fx": {
+        "tint_hex": "#F2A6EE",
+        "surface_style": "radiant",
+        "metaball_scale": 1.0,
+        "splash_style": "none",
+        "fusion_note": "触发类：以 radiant 液面叠加 #F2A6EE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
+      }
+    },
+    {
+      "id": "hook_midpoint",
+      "name": "中点/变向时",
+      "category": "hook",
+      "category_zh": "生命周期钩子",
+      "rarity": "uncommon",
+      "drop_weight": 80,
+      "grid_tag": "触发",
+      "short_desc": "飞到中点或变向时触发后面的效果",
+      "full_desc": "所有 8 种载体在射程/寿命过半（50%）时必定触发一次；若叠加抛物最高点、回旋折返或时停暴射等变向动作，则在变向瞬间触发",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "event": "on_midpoint"
+      },
+      "liquid_fx": {
+        "tint_hex": "#F2A6EE",
+        "surface_style": "radiant",
+        "metaball_scale": 1.0,
+        "splash_style": "none",
+        "fusion_note": "触发类：以 radiant 液面叠加 #F2A6EE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
+      }
+    },
+    {
+      "id": "hook_kill",
+      "name": "击杀时",
+      "category": "hook",
+      "category_zh": "生命周期钩子",
+      "rarity": "uncommon",
+      "drop_weight": 80,
+      "grid_tag": "触发",
+      "short_desc": "击杀敌人时触发后面的效果（默认留在尸体上）",
+      "full_desc": "由该载体或其挂载组件击杀敌人瞬间触发后续组件",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "event": "on_kill"
+      },
+      "liquid_fx": {
+        "tint_hex": "#F2A6EE",
+        "surface_style": "radiant",
+        "metaball_scale": 1.0,
+        "splash_style": "none",
+        "fusion_note": "触发类：以 radiant 液面叠加 #F2A6EE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
+      }
+    },
+    {
+      "id": "hook_expire",
+      "name": "消失时",
+      "category": "hook",
+      "category_zh": "生命周期钩子",
+      "rarity": "uncommon",
+      "drop_weight": 80,
+      "grid_tag": "触发",
+      "short_desc": "子弹消失时触发后面的效果（默认留在地面）",
+      "full_desc": "任意载体寿命耗尽或销毁瞬间触发最终遗言组件",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "event": "on_expire"
+      },
+      "liquid_fx": {
+        "tint_hex": "#F2A6EE",
+        "surface_style": "radiant",
+        "metaball_scale": 1.0,
+        "splash_style": "none",
+        "fusion_note": "触发类：以 radiant 液面叠加 #F2A6EE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
+      }
+    },
+    {
+      "id": "hook_reaction",
+      "name": "元素反应时",
+      "category": "hook",
+      "category_zh": "生命周期钩子",
+      "rarity": "rare",
+      "drop_weight": 60,
+      "grid_tag": "触发",
+      "short_desc": "发生元素反应时触发后面的效果",
+      "full_desc": "场上任意元素反应结算瞬间连锁触发后续组件",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "event": "on_reaction"
+      },
+      "liquid_fx": {
+        "tint_hex": "#F2A6EE",
+        "surface_style": "radiant",
+        "metaball_scale": 1.0,
+        "splash_style": "none",
+        "fusion_note": "触发类：以 radiant 液面叠加 #F2A6EE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
+      }
+    },
+    {
+      "id": "hook_echo",
+      "name": "0.65s 后重演",
+      "category": "hook",
+      "category_zh": "生命周期钩子",
+      "rarity": "rare",
+      "drop_weight": 60,
+      "grid_tag": "触发",
+      "short_desc": "射击 0.65 秒后自动重演后面的效果",
+      "full_desc": "任意载体本拍结束 0.65s 后在原坐标自动重演后续组件",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "event": "on_echo",
+        "delay": 0.65
+      },
+      "liquid_fx": {
+        "tint_hex": "#F2A6EE",
+        "surface_style": "radiant",
+        "metaball_scale": 1.0,
+        "splash_style": "none",
+        "fusion_note": "触发类：以 radiant 液面叠加 #F2A6EE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
+      }
+    },
+    {
+      "id": "hook_proximity",
+      "name": "近敌感应",
+      "category": "hook",
+      "category_zh": "生命周期钩子",
+      "rarity": "rare",
+      "drop_weight": 60,
+      "grid_tag": "触发",
+      "short_desc": "敌人靠近 120 像素内时触发后面的效果",
+      "full_desc": "敌人进入任意载体 120px 警戒圈瞬间触发后续组件",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "event": "on_near_enemy",
+        "sense_radius": 120,
+        "cooldown": 0.45
+      },
+      "liquid_fx": {
+        "tint_hex": "#F2A6EE",
+        "surface_style": "radiant",
+        "metaball_scale": 1.0,
+        "splash_style": "none",
+        "fusion_note": "触发类：以 radiant 液面叠加 #F2A6EE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
+      }
+    },
+    {
+      "id": "hook_relay",
+      "name": "钩子中继",
+      "category": "hook",
+      "category_zh": "生命周期钩子",
+      "rarity": "epic",
+      "drop_weight": 45,
+      "grid_tag": "触发",
+      "short_desc": "同一宿主上其他钩子触发时连带触发后续效果",
+      "full_desc": "同一宿主上任意前序钩子成功触发时同步激发后续组件",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "event": "on_chain_relay"
+      },
+      "liquid_fx": {
+        "tint_hex": "#F2A6EE",
+        "surface_style": "radiant",
+        "metaball_scale": 1.0,
+        "splash_style": "none",
+        "fusion_note": "触发类：以 radiant 液面叠加 #F2A6EE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
+      }
+    },
+    {
+      "id": "force_attract",
+      "name": "向心引力",
+      "category": "force_kinematics",
+      "category_zh": "力场与物理运动",
+      "rarity": "rare",
+      "drop_weight": 60,
+      "grid_tag": "黑洞",
+      "short_desc": "黑洞核心：把周围敌人和子弹吸向中心",
+      "full_desc": "把 210px 内的敌人和弹体强力吸向宿主中心（黑洞核心之一）",
+      "charges": null,
+      "cast_delay": 0.05,
+      "recharge_time": 0,
+      "params": {
+        "radius": 210,
+        "strength": 480,
+        "affects": [
+          "enemy",
+          "projectile"
+        ]
+      },
+      "liquid_fx": {
+        "tint_hex": "#5B2A8C",
+        "surface_style": "void",
+        "metaball_scale": 1.45,
+        "splash_style": "inward_suction",
+        "fusion_note": "黑洞类：以 void 液面叠加 #5B2A8C 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 inward_suction"
+      }
+    },
+    {
+      "id": "force_repel",
+      "name": "向外斥力",
+      "category": "force_kinematics",
+      "category_zh": "力场与物理运动",
+      "rarity": "uncommon",
+      "drop_weight": 80,
+      "grid_tag": "力场",
+      "short_desc": "把周围敌人猛推出去，并弹开敌方弹幕",
+      "full_desc": "把周围敌人高速推飞撞墙并弹开敌弹",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "radius": 190,
+        "strength": 520,
+        "affects": [
+          "enemy"
+        ]
+      },
+      "liquid_fx": {
+        "tint_hex": "#8FC8FF",
+        "surface_style": "glossy",
+        "metaball_scale": 1.05,
+        "splash_style": "droplet_splash",
+        "fusion_note": "力场类：以 glossy 液面叠加 #8FC8FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 droplet_splash"
+      }
+    },
+    {
+      "id": "force_vortex",
+      "name": "漩涡旋转",
+      "category": "force_kinematics",
+      "category_zh": "力场与物理运动",
+      "rarity": "rare",
+      "drop_weight": 60,
+      "grid_tag": "黑洞",
+      "short_desc": "黑洞核心：让周围敌人绕着中心旋转",
+      "full_desc": "对周围单位施加切向旋转力，卷成漩涡（黑洞核心之一）",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "radius": 200,
+        "angular_force": 440,
+        "affects": [
+          "enemy",
+          "projectile"
+        ]
+      },
+      "liquid_fx": {
+        "tint_hex": "#7A3FB5",
+        "surface_style": "void",
+        "metaball_scale": 1.35,
+        "splash_style": "spiral_suction",
+        "fusion_note": "黑洞类：以 void 液面叠加 #7A3FB5 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spiral_suction"
+      }
+    },
+    {
+      "id": "kin_pinball",
+      "name": "6 次加速弹跳",
+      "category": "force_kinematics",
+      "category_zh": "力场与物理运动",
+      "rarity": "uncommon",
+      "drop_weight": 80,
+      "grid_tag": "力场",
+      "short_desc": "子弹可弹跳 6 次，越弹越快",
+      "full_desc": "可弹墙/弹怪 6 次，每次反弹提速 ×1.18 并触发弹跳钩子",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "bounces": 6,
+        "speed_mult_per_bounce": 1.18
+      },
+      "liquid_fx": {
+        "tint_hex": "#8FC8FF",
+        "surface_style": "glossy",
+        "metaball_scale": 1.05,
+        "splash_style": "droplet_splash",
+        "fusion_note": "力场类：以 glossy 液面叠加 #8FC8FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 droplet_splash"
+      }
+    },
+    {
+      "id": "kin_pierce",
+      "name": "无限穿刺",
+      "category": "force_kinematics",
+      "category_zh": "力场与物理运动",
+      "rarity": "common",
+      "drop_weight": 100,
+      "grid_tag": "力场",
+      "short_desc": "子弹穿透敌人不消失，每次穿透都算命中",
+      "full_desc": "命中敌人不消失，一路穿透且每次穿透都算命中",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "pierce_count": 99
+      },
+      "liquid_fx": {
+        "tint_hex": "#8FC8FF",
+        "surface_style": "glossy",
+        "metaball_scale": 1.05,
+        "splash_style": "droplet_splash",
+        "fusion_note": "力场类：以 glossy 液面叠加 #8FC8FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 droplet_splash"
+      }
+    },
+    {
+      "id": "kin_homing",
+      "name": "强力追踪",
+      "category": "force_kinematics",
+      "category_zh": "力场与物理运动",
+      "rarity": "common",
+      "drop_weight": 100,
+      "grid_tag": "力场",
+      "short_desc": "子弹自动拐弯追踪最近的敌人",
+      "full_desc": "高角速度拐弯追踪最近敌人",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "turn_rate": 9.5,
+        "seek_radius": 420
+      },
+      "liquid_fx": {
+        "tint_hex": "#8FC8FF",
+        "surface_style": "glossy",
+        "metaball_scale": 1.05,
+        "splash_style": "droplet_splash",
+        "fusion_note": "力场类：以 glossy 液面叠加 #8FC8FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 droplet_splash"
+      }
+    },
+    {
+      "id": "kin_boomerang",
+      "name": "回旋折返",
+      "category": "force_kinematics",
+      "category_zh": "力场与物理运动",
+      "rarity": "uncommon",
+      "drop_weight": 80,
+      "grid_tag": "力场",
+      "short_desc": "子弹飞出后折返回来再打一遍",
+      "full_desc": "飞出 0.55s 后减速折返回飞向猫猫，折返瞬间触发中点/变向钩子",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "return_time": 0.55,
+        "return_speed_mult": 1.25
+      },
+      "liquid_fx": {
+        "tint_hex": "#8FC8FF",
+        "surface_style": "glossy",
+        "metaball_scale": 1.05,
+        "splash_style": "droplet_splash",
+        "fusion_note": "力场类：以 glossy 液面叠加 #8FC8FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 droplet_splash"
+      }
+    },
+    {
+      "id": "kin_wave",
+      "name": "正弦波浪",
+      "category": "force_kinematics",
+      "category_zh": "力场与物理运动",
+      "rarity": "common",
+      "drop_weight": 100,
+      "grid_tag": "力场",
+      "short_desc": "子弹走大幅波浪路线，扫过更宽的范围",
+      "full_desc": "飞行路径叠加大振幅高频波浪，扫荡更宽",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "amplitude": 75,
+        "frequency": 11
+      },
+      "liquid_fx": {
+        "tint_hex": "#8FC8FF",
+        "surface_style": "glossy",
+        "metaball_scale": 1.05,
+        "splash_style": "droplet_splash",
+        "fusion_note": "力场类：以 glossy 液面叠加 #8FC8FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 droplet_splash"
+      }
+    },
+    {
+      "id": "kin_orbit",
+      "name": "绕目标公转",
+      "category": "force_kinematics",
+      "category_zh": "力场与物理运动",
+      "rarity": "uncommon",
+      "drop_weight": 80,
+      "grid_tag": "力场",
+      "short_desc": "子弹绕着目标高速公转刮削",
+      "full_desc": "围绕锚点或最近敌人高速公转刮削",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "orbit_radius": 105,
+        "angular_speed": 6.2
+      },
+      "liquid_fx": {
+        "tint_hex": "#8FC8FF",
+        "surface_style": "glossy",
+        "metaball_scale": 1.05,
+        "splash_style": "droplet_splash",
+        "fusion_note": "力场类：以 glossy 液面叠加 #8FC8FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 droplet_splash"
+      }
+    },
+    {
+      "id": "kin_blink",
+      "name": "定时闪现",
+      "category": "force_kinematics",
+      "category_zh": "力场与物理运动",
+      "rarity": "rare",
+      "drop_weight": 60,
+      "grid_tag": "力场",
+      "short_desc": "子弹每 0.3 秒闪现到最近敌人身边",
+      "full_desc": "每 0.3s 瞬间传送到最近敌人身旁",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "interval": 0.3,
+        "jump_range": 360
+      },
+      "liquid_fx": {
+        "tint_hex": "#8FC8FF",
+        "surface_style": "glossy",
+        "metaball_scale": 1.05,
+        "splash_style": "droplet_splash",
+        "fusion_note": "力场类：以 glossy 液面叠加 #8FC8FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 droplet_splash"
+      }
+    },
+    {
+      "id": "kin_time_freeze",
+      "name": "悬停蓄力暴射",
+      "category": "force_kinematics",
+      "category_zh": "力场与物理运动",
+      "rarity": "rare",
+      "drop_weight": 60,
+      "grid_tag": "力场",
+      "short_desc": "子弹先悬停 0.5 秒蓄力，再 2.2 倍速暴射",
+      "full_desc": "先悬停定格 0.5s 蓄力，随后以 2.2 倍速锁敌暴射并触发中点/变向钩子",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "freeze_duration": 0.5,
+        "burst_speed_mult": 2.2
+      },
+      "liquid_fx": {
+        "tint_hex": "#8FC8FF",
+        "surface_style": "glossy",
+        "metaball_scale": 1.05,
+        "splash_style": "droplet_splash",
+        "fusion_note": "力场类：以 glossy 液面叠加 #8FC8FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 droplet_splash"
+      }
+    },
+    {
+      "id": "kin_devour",
+      "name": "吞友弹融合",
+      "category": "force_kinematics",
+      "category_zh": "力场与物理运动",
+      "rarity": "epic",
+      "drop_weight": 45,
+      "grid_tag": "力场",
+      "short_desc": "吞掉附近友方子弹，越吞越大、伤害越高",
+      "full_desc": "吸掉靠近 65px 的友方子弹，每吞 1 发体积 +25%、伤害 +35% 并继承其组件",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "eat_radius": 65,
+        "scale_gain": 0.25,
+        "dmg_gain": 0.35,
+        "max_stacks": 6
+      },
+      "liquid_fx": {
+        "tint_hex": "#6E3AA8",
+        "surface_style": "void",
+        "metaball_scale": 1.4,
+        "splash_style": "inward_suction",
+        "fusion_note": "力场类：以 void 液面叠加 #6E3AA8 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 inward_suction"
+      }
+    },
+    {
+      "id": "geo_grow",
+      "name": "持续膨胀",
+      "category": "geometry_expansion",
+      "category_zh": "几何与结构展开",
+      "rarity": "common",
+      "drop_weight": 100,
+      "grid_tag": "形态",
+      "short_desc": "子弹和范围随时间膨胀到 3.2 倍",
+      "full_desc": "宿主与挂载场域半径随时间涨到 3.2 倍（上限 140px）",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "max_scale": 3.2,
+        "growth_rate": 1.45
+      },
+      "liquid_fx": {
+        "tint_hex": "#9BE8AE",
+        "surface_style": "glossy",
+        "metaball_scale": 1.1,
+        "splash_style": "droplet_splash",
+        "fusion_note": "形态类：以 glossy 液面叠加 #9BE8AE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 droplet_splash"
+      }
+    },
+    {
+      "id": "geo_compress",
+      "name": "压缩增伤",
+      "category": "geometry_expansion",
+      "category_zh": "几何与结构展开",
+      "rarity": "uncommon",
+      "drop_weight": 80,
+      "grid_tag": "形态",
+      "short_desc": "子弹缩小，但伤害提升到 2.8 倍",
+      "full_desc": "体积缩到 0.4 倍，但伤害与爆发系数涨到 2.8 倍（可叠至 999×）",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "target_scale": 0.4,
+        "damage_mult": 2.8
+      },
+      "liquid_fx": {
+        "tint_hex": "#9BE8AE",
+        "surface_style": "glossy",
+        "metaball_scale": 1.1,
+        "splash_style": "droplet_splash",
+        "fusion_note": "形态类：以 glossy 液面叠加 #9BE8AE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 droplet_splash"
+      }
+    },
+    {
+      "id": "geo_fan",
+      "name": "5 发扇形",
+      "category": "geometry_expansion",
+      "category_zh": "几何与结构展开",
+      "rarity": "common",
+      "drop_weight": 110,
+      "grid_tag": "形态",
+      "short_desc": "一次射出 5 发扇形子弹",
+      "full_desc": "把载体按 ±36° 扇面一次展开为 5 发",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "count": 5,
+        "spread_deg": 72
+      },
+      "liquid_fx": {
+        "tint_hex": "#9BE8AE",
+        "surface_style": "glossy",
+        "metaball_scale": 1.1,
+        "splash_style": "droplet_splash",
+        "fusion_note": "形态类：以 glossy 液面叠加 #9BE8AE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 droplet_splash"
+      }
+    },
+    {
+      "id": "geo_ring",
+      "name": "12 发环形",
+      "category": "geometry_expansion",
+      "category_zh": "几何与结构展开",
+      "rarity": "epic",
+      "drop_weight": 45,
+      "grid_tag": "形态",
+      "short_desc": "一次向四周射出 12 发环形子弹",
+      "full_desc": "把载体沿 360° 均匀展开为 12 发满屏环形",
+      "charges": null,
+      "cast_delay": 0.18,
+      "recharge_time": 0,
+      "params": {
+        "count": 12,
+        "spread_deg": 360
+      },
+      "liquid_fx": {
+        "tint_hex": "#9BE8AE",
+        "surface_style": "glossy",
+        "metaball_scale": 1.1,
+        "splash_style": "droplet_splash",
+        "fusion_note": "形态类：以 glossy 液面叠加 #9BE8AE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 droplet_splash"
+      }
+    },
+    {
+      "id": "geo_cross8",
+      "name": "8 方向米字",
+      "category": "geometry_expansion",
+      "category_zh": "几何与结构展开",
+      "rarity": "uncommon",
+      "drop_weight": 80,
+      "grid_tag": "形态",
+      "short_desc": "一次向 8 个方向同时射击",
+      "full_desc": "把载体沿正交与斜角 8 方向齐射",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "count": 8,
+        "spread_deg": 360,
+        "pattern": "cross8"
+      },
+      "liquid_fx": {
+        "tint_hex": "#9BE8AE",
+        "surface_style": "glossy",
+        "metaball_scale": 1.1,
+        "splash_style": "droplet_splash",
+        "fusion_note": "形态类：以 glossy 液面叠加 #9BE8AE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 droplet_splash"
+      }
+    },
+    {
+      "id": "geo_spiral",
+      "name": "持续螺旋喷",
+      "category": "geometry_expansion",
+      "category_zh": "几何与结构展开",
+      "rarity": "rare",
+      "drop_weight": 60,
+      "grid_tag": "形态",
+      "short_desc": "0.8 秒内旋转喷出 6 发螺旋子弹",
+      "full_desc": "0.8s 内边旋转边依次喷出 6 发螺旋偏移子体",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "duration": 0.8,
+        "waves": 6,
+        "angle_step_deg": 42
+      },
+      "liquid_fx": {
+        "tint_hex": "#9BE8AE",
+        "surface_style": "glossy",
+        "metaball_scale": 1.1,
+        "splash_style": "droplet_splash",
+        "fusion_note": "形态类：以 glossy 液面叠加 #9BE8AE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 droplet_splash"
+      }
+    },
+    {
+      "id": "geo_split",
+      "name": "7 向分裂",
+      "category": "geometry_expansion",
+      "category_zh": "几何与结构展开",
+      "rarity": "uncommon",
+      "drop_weight": 80,
+      "grid_tag": "形态",
+      "short_desc": "触发时向四周炸出 7 发分裂子弹",
+      "full_desc": "触发时在宿主位置向四周炸出 7 发高速子体并继承元素",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "count": 7,
+        "speed": 460,
+        "damage_ratio": 0.65
+      },
+      "liquid_fx": {
+        "tint_hex": "#9BE8AE",
+        "surface_style": "glossy",
+        "metaball_scale": 1.1,
+        "splash_style": "droplet_splash",
+        "fusion_note": "形态类：以 glossy 液面叠加 #9BE8AE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 droplet_splash"
+      }
+    },
+    {
+      "id": "geo_overload",
+      "name": "下一项翻倍",
+      "category": "geometry_expansion",
+      "category_zh": "几何与结构展开",
+      "rarity": "rare",
+      "drop_weight": 60,
+      "grid_tag": "形态",
+      "short_desc": "让紧跟其后的下一张卡效果翻倍",
+      "full_desc": "把紧跟其后的下一张组件半径、伤害或次数直接 ×2",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "next_component_mult": 2
+      },
+      "liquid_fx": {
+        "tint_hex": "#9BE8AE",
+        "surface_style": "glossy",
+        "metaball_scale": 1.1,
+        "splash_style": "droplet_splash",
+        "fusion_note": "形态类：以 glossy 液面叠加 #9BE8AE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 droplet_splash"
+      }
+    },
+    {
+      "id": "dmg_shockwave",
+      "name": "范围冲击波",
+      "category": "damage_field",
+      "category_zh": "伤害与场域行为",
+      "rarity": "common",
+      "drop_weight": 100,
+      "grid_tag": "伤害",
+      "short_desc": "以宿主为中心炸开冲击波，击飞敌人",
+      "full_desc": "以宿主为中心炸开 150px 冲击波，带震屏与击飞",
+      "charges": null,
+      "cast_delay": 0.08,
+      "recharge_time": 0,
+      "params": {
+        "radius": 150,
+        "damage": 42,
+        "knockback": 360,
+        "shake": 12
+      },
+      "liquid_fx": {
+        "tint_hex": "#FFB199",
+        "surface_style": "boiling",
+        "metaball_scale": 1.1,
+        "splash_style": "burst_splash",
+        "fusion_note": "伤害类：以 boiling 液面叠加 #FFB199 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 burst_splash"
+      }
+    },
+    {
+      "id": "dmg_grind_field",
+      "name": "高频绞杀区",
+      "category": "damage_field",
+      "category_zh": "伤害与场域行为",
+      "rarity": "rare",
+      "drop_weight": 60,
+      "grid_tag": "黑洞",
+      "short_desc": "黑洞核心：持续切割范围内所有敌人",
+      "full_desc": "展开 135px 区域，每 0.16s 对圈内所有敌人切伤（黑洞核心之一）",
+      "charges": null,
+      "cast_delay": 0.1,
+      "recharge_time": 0,
+      "params": {
+        "radius": 135,
+        "tick_interval": 0.16,
+        "tick_damage": 11
+      },
+      "liquid_fx": {
+        "tint_hex": "#C0356B",
+        "surface_style": "void",
+        "metaball_scale": 1.3,
+        "splash_style": "blade_sparks",
+        "fusion_note": "黑洞类：以 void 液面叠加 #C0356B 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 blade_sparks"
+      }
+    },
+    {
+      "id": "dmg_trail_paint",
+      "name": "留元素地面",
+      "category": "damage_field",
+      "category_zh": "伤害与场域行为",
+      "rarity": "uncommon",
+      "drop_weight": 80,
+      "grid_tag": "伤害",
+      "short_desc": "沿途或落点留下元素液体池",
+      "full_desc": "在宿主路径或落点铺 58px 地面池，自动继承宿主元素",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "pool_radius": 58,
+        "pool_duration": 2.8,
+        "tick_damage": 8
+      },
+      "liquid_fx": {
+        "tint_hex": "#FFB199",
+        "surface_style": "boiling",
+        "metaball_scale": 1.1,
+        "splash_style": "burst_splash",
+        "fusion_note": "伤害类：以 boiling 液面叠加 #FFB199 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 burst_splash"
+      }
+    },
+    {
+      "id": "dmg_chain_jump",
+      "name": "5 目标跳链",
+      "category": "damage_field",
+      "category_zh": "伤害与场域行为",
+      "rarity": "rare",
+      "drop_weight": 60,
+      "grid_tag": "伤害",
+      "short_desc": "闪电在最多 5 只敌人之间跳跃",
+      "full_desc": "放出能量弧在最多 5 只不同敌人间连续跳跃并传元素",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "max_jumps": 5,
+        "jump_range": 230,
+        "damage": 26
+      },
+      "liquid_fx": {
+        "tint_hex": "#FFB199",
+        "surface_style": "boiling",
+        "metaball_scale": 1.1,
+        "splash_style": "burst_splash",
+        "fusion_note": "伤害类：以 boiling 液面叠加 #FFB199 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 burst_splash"
+      }
+    },
+    {
+      "id": "dmg_tether_cut",
+      "name": "同类激光连线",
+      "category": "damage_field",
+      "category_zh": "伤害与场域行为",
+      "rarity": "epic",
+      "drop_weight": 45,
+      "grid_tag": "伤害",
+      "short_desc": "同类宿主之间拉出激光线，切割碰到的敌人",
+      "full_desc": "在场上所有挂了此组件的同类宿主间拉激光线，碰到就切伤",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "max_link_dist": 380,
+        "tick_interval": 0.15,
+        "tick_damage": 14
+      },
+      "liquid_fx": {
+        "tint_hex": "#FF3E84",
+        "surface_style": "plasma",
+        "metaball_scale": 1.0,
+        "splash_style": "laser_sparks",
+        "fusion_note": "伤害类：以 plasma 液面叠加 #FF3E84 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 laser_sparks"
+      }
+    },
+    {
+      "id": "dmg_spawner",
+      "name": "定时吐弹巢",
+      "category": "damage_field",
+      "category_zh": "伤害与场域行为",
+      "rarity": "rare",
+      "drop_weight": 60,
+      "grid_tag": "伤害",
+      "short_desc": "每隔 0.35 秒向四周吐出追踪小弹",
+      "full_desc": "每 0.35s 向四周自动吐出 2 发追踪小弹",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "interval": 0.35,
+        "spawn_count": 2,
+        "child_damage": 12,
+        "max_spawns": 12
+      },
+      "liquid_fx": {
+        "tint_hex": "#FFB199",
+        "surface_style": "boiling",
+        "metaball_scale": 1.1,
+        "splash_style": "burst_splash",
+        "fusion_note": "伤害类：以 boiling 液面叠加 #FFB199 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 burst_splash"
+      }
+    },
+    {
+      "id": "dmg_drill",
+      "name": "5 段钻击",
+      "category": "damage_field",
+      "category_zh": "伤害与场域行为",
+      "rarity": "common",
+      "drop_weight": 100,
+      "grid_tag": "伤害",
+      "short_desc": "命中时连续钻击 5 段",
+      "full_desc": "命中或贴身接触时瞬间连续打出 5 段高频伤害",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "hits": 5,
+        "hit_interval": 0.06,
+        "damage_per_hit": 9
+      },
+      "liquid_fx": {
+        "tint_hex": "#FFB199",
+        "surface_style": "boiling",
+        "metaball_scale": 1.1,
+        "splash_style": "burst_splash",
+        "fusion_note": "伤害类：以 boiling 液面叠加 #FFB199 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 burst_splash"
+      }
+    },
+    {
+      "id": "dmg_corpse_spread",
+      "name": "死亡扩散传染",
+      "category": "damage_field",
+      "category_zh": "伤害与场域行为",
+      "rarity": "rare",
+      "drop_weight": 60,
+      "grid_tag": "伤害",
+      "short_desc": "宿主终结时把自身元素扩散给周围敌人",
+      "full_desc": "宿主死亡/终结时炸出范围冲击，把自身元素传给 180px 内所有敌人",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "radius": 180,
+        "damage": 30
+      },
+      "liquid_fx": {
+        "tint_hex": "#FFB199",
+        "surface_style": "boiling",
+        "metaball_scale": 1.1,
+        "splash_style": "burst_splash",
+        "fusion_note": "伤害类：以 boiling 液面叠加 #FFB199 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 burst_splash"
+      }
+    },
+    {
+      "id": "dmg_reflect_shield",
+      "name": "反弹护盾",
+      "category": "damage_field",
+      "category_zh": "伤害与场域行为",
+      "rarity": "rare",
+      "drop_weight": 60,
+      "grid_tag": "伤害",
+      "short_desc": "生成护盾，反弹敌方弹幕并反伤近身敌人",
+      "full_desc": "宿主外围生成护盾，反弹敌弹并反伤贴身敌人",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "radius": 72,
+        "reflect_damage": 28,
+        "speed_mult": 1.5
+      },
+      "liquid_fx": {
+        "tint_hex": "#FFB199",
+        "surface_style": "boiling",
+        "metaball_scale": 1.1,
+        "splash_style": "burst_splash",
+        "fusion_note": "伤害类：以 boiling 液面叠加 #FFB199 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 burst_splash"
+      }
+    },
+    {
+      "id": "dmg_stun_quake",
+      "name": "范围眩晕",
+      "category": "damage_field",
+      "category_zh": "伤害与场域行为",
+      "rarity": "uncommon",
+      "drop_weight": 80,
+      "grid_tag": "伤害",
+      "short_desc": "震荡周围敌人，使其眩晕 1.1 秒",
+      "full_desc": "释放 160px 震荡波，让圈内敌人眩晕 1.1s 并打断动作",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "radius": 160,
+        "stun_duration": 1.1,
+        "damage": 16
+      },
+      "liquid_fx": {
+        "tint_hex": "#FFB199",
+        "surface_style": "boiling",
+        "metaball_scale": 1.1,
+        "splash_style": "burst_splash",
+        "fusion_note": "伤害类：以 boiling 液面叠加 #FFB199 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 burst_splash"
+      }
+    },
+    {
+      "id": "dmg_pull_slam",
+      "name": "抛起砸地",
+      "category": "damage_field",
+      "category_zh": "伤害与场域行为",
+      "rarity": "rare",
+      "drop_weight": 60,
+      "grid_tag": "伤害",
+      "short_desc": "把周围敌人抛起再砸向地面",
+      "full_desc": "把 175px 内敌人抛起再狠砸地面，造成高额摔伤与二次震波",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "radius": 175,
+        "slam_damage": 38,
+        "bonus_if_heavy": 1.8
+      },
+      "liquid_fx": {
+        "tint_hex": "#FFB199",
+        "surface_style": "boiling",
+        "metaball_scale": 1.1,
+        "splash_style": "burst_splash",
+        "fusion_note": "伤害类：以 boiling 液面叠加 #FFB199 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 burst_splash"
+      }
+    },
+    {
+      "id": "dmg_delayed_detonate",
+      "name": "0.8s 定时炸弹",
+      "category": "damage_field",
+      "category_zh": "伤害与场域行为",
+      "rarity": "uncommon",
+      "drop_weight": 80,
+      "grid_tag": "伤害",
+      "short_desc": "挂上 0.8 秒倒计时炸弹，归零时大爆",
+      "full_desc": "在宿主身上挂一个 0.8s 倒计时引信，归零瞬间定点大爆",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "fuse_time": 0.8,
+        "radius": 165,
+        "damage": 64
+      },
+      "liquid_fx": {
+        "tint_hex": "#FFB199",
+        "surface_style": "boiling",
+        "metaball_scale": 1.1,
+        "splash_style": "burst_splash",
+        "fusion_note": "伤害类：以 boiling 液面叠加 #FFB199 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 burst_splash"
+      }
+    },
+    {
+      "id": "elem_fire",
+      "name": "火（灼烧）",
+      "category": "element_status",
+      "category_zh": "元素与状态反应",
+      "rarity": "common",
+      "drop_weight": 100,
+      "grid_tag": "元素",
+      "short_desc": "附加火焰灼烧；遇毒、冰、油会引爆",
+      "full_desc": "持续灼烧；遇毒→毒爆，遇冰→蒸汽大爆，遇油→油火爆燃",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "element": "fire",
+        "dot_damage": 8,
+        "duration": 3
+      },
+      "liquid_fx": {
+        "tint_hex": "#FF6A2A",
+        "surface_style": "boiling",
+        "metaball_scale": 1.05,
+        "splash_style": "ember_splash",
+        "fusion_note": "元素类：以 boiling 液面叠加 #FF6A2A 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 ember_splash"
+      }
+    },
+    {
+      "id": "elem_ice",
+      "name": "冰（霜冻）",
+      "category": "element_status",
+      "category_zh": "元素与状态反应",
+      "rarity": "common",
+      "drop_weight": 100,
+      "grid_tag": "元素",
+      "short_desc": "附加冰霜减速（冰白霜晶）；遇火或雷会爆",
+      "full_desc": "冰白霜晶+大幅减速（不染蓝）；遇火→蒸汽大爆，遇雷→超导冰爆",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "element": "ice",
+        "slow_ratio": 0.45,
+        "duration": 3,
+        "visual_tint": "frost_white"
+      },
+      "liquid_fx": {
+        "tint_hex": "#EAF8FF",
+        "surface_style": "frosted",
+        "metaball_scale": 1.05,
+        "splash_style": "crystal_shards",
+        "fusion_note": "元素类：以 frosted 液面叠加 #EAF8FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 crystal_shards"
+      }
+    },
+    {
+      "id": "elem_poison",
+      "name": "毒（叠层）",
+      "category": "element_status",
+      "category_zh": "元素与状态反应",
+      "rarity": "common",
+      "drop_weight": 100,
+      "grid_tag": "元素",
+      "short_desc": "附加可叠加的中毒；遇火引发毒爆",
+      "full_desc": "可叠层持续掉血；遇火直接引爆全场毒爆",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "element": "poison",
+        "dot_damage": 7,
+        "max_stacks": 5,
+        "duration": 4
+      },
+      "liquid_fx": {
+        "tint_hex": "#78E84A",
+        "surface_style": "toxic",
+        "metaball_scale": 1.0,
+        "splash_style": "bubble_splash",
+        "fusion_note": "元素类：以 toxic 液面叠加 #78E84A 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 bubble_splash"
+      }
+    },
+    {
+      "id": "elem_volt",
+      "name": "雷（感电）",
+      "category": "element_status",
+      "category_zh": "元素与状态反应",
+      "rarity": "common",
+      "drop_weight": 100,
+      "grid_tag": "元素",
+      "short_desc": "附加感电麻痹；遇冰引发超导冰爆",
+      "full_desc": "间歇麻痹打断；遇冰触发超导冰爆并连锁放电",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "element": "volt",
+        "shock_damage": 14,
+        "duration": 3
+      },
+      "liquid_fx": {
+        "tint_hex": "#FFEE48",
+        "surface_style": "plasma",
+        "metaball_scale": 1.0,
+        "splash_style": "arc_sparks",
+        "fusion_note": "元素类：以 plasma 液面叠加 #FFEE48 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 arc_sparks"
+      }
+    },
+    {
+      "id": "elem_oil",
+      "name": "油（浸湿）",
+      "category": "element_status",
+      "category_zh": "元素与状态反应",
+      "rarity": "uncommon",
+      "drop_weight": 80,
+      "grid_tag": "元素",
+      "short_desc": "附加油污，敌人打滑；遇火大范围爆燃",
+      "full_desc": "目标打滑；一碰火立刻触发超大范围油火爆燃",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "element": "oil",
+        "duration": 4.5,
+        "ignite_mult": 2.2
+      },
+      "liquid_fx": {
+        "tint_hex": "#4A3E33",
+        "surface_style": "oil",
+        "metaball_scale": 1.1,
+        "splash_style": "slick_pool",
+        "fusion_note": "元素类：以 oil 液面叠加 #4A3E33 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 slick_pool"
+      }
+    },
+    {
+      "id": "elem_acid",
+      "name": "酸（破甲）",
+      "category": "element_status",
+      "category_zh": "元素与状态反应",
+      "rarity": "uncommon",
+      "drop_weight": 80,
+      "grid_tag": "元素",
+      "short_desc": "酸液融化护盾和骨甲，之后受伤 +45%",
+      "full_desc": "瞬间融化敌人护盾与骨甲，后续受伤 +45%",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "element": "acid",
+        "shield_shred": 1,
+        "vuln_mult": 1.45,
+        "duration": 4
+      },
+      "liquid_fx": {
+        "tint_hex": "#B0FF44",
+        "surface_style": "acid",
+        "metaball_scale": 1.0,
+        "splash_style": "fizz_splash",
+        "fusion_note": "元素类：以 acid 液面叠加 #B0FF44 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 fizz_splash"
+      }
+    },
+    {
+      "id": "elem_heavy",
+      "name": "超重",
+      "category": "element_status",
+      "category_zh": "元素与状态反应",
+      "rarity": "uncommon",
+      "drop_weight": 80,
+      "grid_tag": "元素",
+      "short_desc": "敌人变重减速，受到砸地和冲击伤害 ×1.8",
+      "full_desc": "移速暴跌 60%，且吃砸地/冲击波伤害额外 ×1.8",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "element": "heavy",
+        "slow_ratio": 0.6,
+        "slam_vuln": 1.8,
+        "duration": 3.5
+      },
+      "liquid_fx": {
+        "tint_hex": "#9C70E0",
+        "surface_style": "glossy",
+        "metaball_scale": 1.2,
+        "splash_style": "heavy_thud",
+        "fusion_note": "元素类：以 glossy 液面叠加 #9C70E0 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 heavy_thud"
+      }
+    },
+    {
+      "id": "elem_charm",
+      "name": "魅惑（敌友反转）",
+      "category": "element_status",
+      "category_zh": "元素与状态反应",
+      "rarity": "rare",
+      "drop_weight": 60,
+      "grid_tag": "元素",
+      "short_desc": "魅惑敌人 2.5 秒，让它攻击自己的同伴",
+      "full_desc": "2.5s 内敌人调头攻击身边的怪物队友",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "element": "charm",
+        "duration": 2.5
+      },
+      "liquid_fx": {
+        "tint_hex": "#FF76CC",
+        "surface_style": "radiant",
+        "metaball_scale": 1.0,
+        "splash_style": "heart_puff",
+        "fusion_note": "元素类：以 radiant 液面叠加 #FF76CC 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 heart_puff"
+      }
+    },
+    {
+      "id": "elem_fragile",
+      "name": "脆弱标记",
+      "category": "element_status",
+      "category_zh": "元素与状态反应",
+      "rarity": "rare",
+      "drop_weight": 60,
+      "grid_tag": "元素",
+      "short_desc": "标记脆弱，下一次受伤 ×2.5",
+      "full_desc": "下次受到任意伤害直接 ×2.5 暴爆碎裂",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "element": "fragile",
+        "next_hit_mult": 2.5,
+        "duration": 4
+      },
+      "liquid_fx": {
+        "tint_hex": "#FFC470",
+        "surface_style": "glossy",
+        "metaball_scale": 1.0,
+        "splash_style": "crack_shards",
+        "fusion_note": "元素类：以 glossy 液面叠加 #FFC470 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 crack_shards"
+      }
+    },
+    {
+      "id": "elem_catalyze",
+      "name": "状态引爆",
+      "category": "element_status",
+      "category_zh": "元素与状态反应",
+      "rarity": "rare",
+      "drop_weight": 60,
+      "grid_tag": "元素",
+      "short_desc": "立刻引爆目标身上所有异常状态",
+      "full_desc": "立刻强制结算宿主身上所有剩余异常状态，一次性打出 160% 剩余总伤并触发反应钩子",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "burst_mult": 1.6
+      },
+      "liquid_fx": {
+        "tint_hex": "#FFB347",
+        "surface_style": "boiling",
+        "metaball_scale": 1.1,
+        "splash_style": "burst_splash",
+        "fusion_note": "元素类：以 boiling 液面叠加 #FFB347 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 burst_splash"
+      }
+    },
+    {
+      "id": "meta_chaos_dice",
+      "name": "随机加 1–2 卡",
+      "category": "meta_chaos",
+      "category_zh": "元编程与混沌控制流",
+      "rarity": "epic",
+      "drop_weight": 45,
+      "grid_tag": "黑科技",
+      "short_desc": "随机塞入 1–2 张额外道具，效果不可预测",
+      "full_desc": "每次执行或钩子触发时，从全池 80 张里随机塞 1–2 张额外组件进当前管线",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "min_inject": 1,
+        "max_inject": 2
+      },
+      "liquid_fx": {
+        "tint_hex": "#CDB6FF",
+        "surface_style": "plasma",
+        "metaball_scale": 1.0,
+        "splash_style": "spark_splash",
+        "fusion_note": "黑科技类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
+      }
+    },
+    {
+      "id": "meta_mutate",
+      "name": "中途随机变异",
+      "category": "meta_chaos",
+      "category_zh": "元编程与混沌控制流",
+      "rarity": "epic",
+      "drop_weight": 45,
+      "grid_tag": "黑科技",
+      "short_desc": "0.35 秒后把自身一个效果随机变异",
+      "full_desc": "宿主活满 0.35s 后，把自身一个物理/场域组件随机换成全池另一张",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "mutate_delay": 0.35
+      },
+      "liquid_fx": {
+        "tint_hex": "#CDB6FF",
+        "surface_style": "plasma",
+        "metaball_scale": 1.0,
+        "splash_style": "spark_splash",
+        "fusion_note": "黑科技类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
+      }
+    },
+    {
+      "id": "meta_copy_prev",
+      "name": "复制上一段",
+      "category": "meta_chaos",
+      "category_zh": "元编程与混沌控制流",
+      "rarity": "rare",
+      "drop_weight": 60,
+      "grid_tag": "黑科技",
+      "short_desc": "复制并再执行前一张道具",
+      "full_desc": "复制并立刻再执行摇酒器里前一个组件或子管线",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "copies": 1
+      },
+      "liquid_fx": {
+        "tint_hex": "#CDB6FF",
+        "surface_style": "plasma",
+        "metaball_scale": 1.0,
+        "splash_style": "spark_splash",
+        "fusion_note": "黑科技类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
+      }
+    },
+    {
+      "id": "meta_reverse",
+      "name": "倒序镜像",
+      "category": "meta_chaos",
+      "category_zh": "元编程与混沌控制流",
+      "rarity": "rare",
+      "drop_weight": 60,
+      "grid_tag": "黑科技",
+      "short_desc": "倒序执行剩余道具，并反向射出镜像弹",
+      "full_desc": "把本拍剩余组件倒序执行，并额外反向射出一组镜像弹道",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "mirror_angle_deg": 180
+      },
+      "liquid_fx": {
+        "tint_hex": "#CDB6FF",
+        "surface_style": "plasma",
+        "metaball_scale": 1.0,
+        "splash_style": "spark_splash",
+        "fusion_note": "黑科技类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
+      }
+    },
+    {
+      "id": "meta_if_hit_or_kill",
+      "name": "命中/击杀连发",
+      "category": "meta_chaos",
+      "category_zh": "元编程与混沌控制流",
+      "rarity": "epic",
+      "drop_weight": 45,
+      "grid_tag": "黑科技",
+      "short_desc": "本杯命中或击杀后立刻再执行一遍",
+      "full_desc": "只要本拍命中或击杀，立刻 0 冷却重跑一遍本段子管线",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "trigger_on": [
+          "hit",
+          "kill"
+        ],
+        "max_extra_runs": 2
+      },
+      "liquid_fx": {
+        "tint_hex": "#CDB6FF",
+        "surface_style": "plasma",
+        "metaball_scale": 1.0,
+        "splash_style": "spark_splash",
+        "fusion_note": "黑科技类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
+      }
+    },
+    {
+      "id": "meta_loop_2x",
+      "name": "循环跑 2 次",
+      "category": "meta_chaos",
+      "category_zh": "元编程与混沌控制流",
+      "rarity": "epic",
+      "drop_weight": 45,
+      "grid_tag": "黑科技",
+      "short_desc": "把后面的道具连续执行 2 次",
+      "full_desc": "把后面的整个组件子块连续执行 2 次（间隔 0.14s）",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "loops": 2,
+        "gap": 0.14
+      },
+      "liquid_fx": {
+        "tint_hex": "#CDB6FF",
+        "surface_style": "plasma",
+        "metaball_scale": 1.0,
+        "splash_style": "spark_splash",
+        "fusion_note": "黑科技类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
+      }
+    },
+    {
+      "id": "meta_random_host",
+      "name": "随机选宿主",
+      "category": "meta_chaos",
+      "category_zh": "元编程与混沌控制流",
+      "rarity": "epic",
+      "drop_weight": 45,
+      "grid_tag": "黑科技",
+      "short_desc": "把后续效果随机装到场上某个单位身上",
+      "full_desc": "无视常规归属，把后续组件随机塞给场上某个活体单位（敌/弹/锚点/分身）",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "allow_any_entity": true
+      },
+      "liquid_fx": {
+        "tint_hex": "#CDB6FF",
+        "surface_style": "plasma",
+        "metaball_scale": 1.0,
+        "splash_style": "spark_splash",
+        "fusion_note": "黑科技类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
+      }
+    },
+    {
+      "id": "meta_contagion",
+      "name": "触碰传染组件",
+      "category": "meta_chaos",
+      "category_zh": "元编程与混沌控制流",
+      "rarity": "epic",
+      "drop_weight": 45,
+      "grid_tag": "黑科技",
+      "short_desc": "宿主碰到其他单位时把自身效果传染过去",
+      "full_desc": "宿主在 95px 内碰到其他单位时，把自己身上的可附着组件完整复制传染给对方",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "spread_radius": 95,
+        "max_generations": 3
+      },
+      "liquid_fx": {
+        "tint_hex": "#CDB6FF",
+        "surface_style": "plasma",
+        "metaball_scale": 1.0,
+        "splash_style": "spark_splash",
+        "fusion_note": "黑科技类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
+      }
+    },
+    {
+      "id": "fin_meteor_storm",
+      "name": "全屏陨石雨",
+      "category": "damage_field",
+      "category_zh": "伤害与场域行为",
+      "rarity": "epic",
+      "drop_weight": 45,
+      "grid_tag": "终结",
+      "short_desc": "终结大招：召唤 8 颗巨型陨石轰炸全屏（限 3 次）",
+      "full_desc": "【终结大招 · 次数限制】召唤 8 颗高空巨型陨石连环轰炸全屏，落地引爆大范围冲击波（限 3 次，+0.45s 延迟，可被指针卡无视次数白嫖）",
+      "charges": 3,
+      "cast_delay": 0.45,
+      "recharge_time": 0.2,
+      "params": {
+        "count": 8,
+        "radius": 34,
+        "damage": 46,
+        "shockwave_radius": 115
+      },
+      "liquid_fx": {
+        "tint_hex": "#FF7630",
+        "surface_style": "boiling",
+        "metaball_scale": 1.8,
+        "splash_style": "meteor_crater",
+        "fusion_note": "终结类：以 boiling 液面叠加 #FF7630 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 meteor_crater"
+      }
+    },
+    {
+      "id": "fin_omega_beam",
+      "name": "终极死光",
+      "category": "damage_field",
+      "category_zh": "伤害与场域行为",
+      "rarity": "epic",
+      "drop_weight": 45,
+      "grid_tag": "终结",
+      "short_desc": "终结大招：扫射超粗穿透死光（限 2 次）",
+      "full_desc": "【终结大招 · 次数限制】扫射一道超粗穿透死光，瞬间造成巨额连段穿透伤害并震屏（限 2 次，+0.55s 延迟，放进触发器内可隔离该延迟）",
+      "charges": 2,
+      "cast_delay": 0.55,
+      "recharge_time": 0.25,
+      "params": {
+        "width": 48,
+        "range": 820,
+        "damage": 115,
+        "hits": 3
+      },
+      "liquid_fx": {
+        "tint_hex": "#FF5CE0",
+        "surface_style": "plasma",
+        "metaball_scale": 1.5,
+        "splash_style": "beam_scorch",
+        "fusion_note": "终结类：以 plasma 液面叠加 #FF5CE0 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 beam_scorch"
+      }
+    },
+    {
+      "id": "fin_super_nuke",
+      "name": "超级核弹",
+      "category": "damage_field",
+      "category_zh": "伤害与场域行为",
+      "rarity": "legendary",
+      "drop_weight": 25,
+      "grid_tag": "终结",
+      "short_desc": "终结大招：半径 280 的灭世核爆（限 1 次）",
+      "full_desc": "【终结大招 · 次数限制】半径 280px 灭世级核爆，全屏清场级伤害（限 1 次，+0.65s 延迟；配合「截断重置 + 复制尾张」可无限白嫖！）",
+      "charges": 1,
+      "cast_delay": 0.65,
+      "recharge_time": 0.35,
+      "params": {
+        "radius": 280,
+        "damage": 180,
+        "knockback": 360
+      },
+      "liquid_fx": {
+        "tint_hex": "#FFE060",
+        "surface_style": "radiant",
+        "metaball_scale": 2.2,
+        "splash_style": "mushroom_ring",
+        "fusion_note": "终结类：以 radiant 液面叠加 #FFE060 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 mushroom_ring"
+      }
+    },
+    {
+      "id": "res_fast_shake",
+      "name": "快摇减冷",
+      "category": "meta_chaos",
+      "category_zh": "控制流与随机混沌",
+      "rarity": "uncommon",
+      "drop_weight": 80,
+      "grid_tag": "黑科技",
+      "short_desc": "本杯射击延迟 -0.22 秒、装填 -0.25 秒",
+      "full_desc": "【破局减冷】削减本拍延迟 -0.22s 与整轮装填 -0.25s（外层配触发器隔离可把拍间延迟压到 0.0s 变机关枪！）",
+      "charges": null,
+      "cast_delay": -0.22,
+      "recharge_time": -0.25,
+      "params": {
+        "cast_delay_delta": -0.22,
+        "recharge_delta": -0.25
+      },
+      "liquid_fx": {
+        "tint_hex": "#CDB6FF",
+        "surface_style": "plasma",
+        "metaball_scale": 1.0,
+        "splash_style": "spark_splash",
+        "fusion_note": "黑科技类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
+      }
+    },
+    {
+      "id": "ptr_alpha",
+      "name": "复制首张",
+      "category": "meta_chaos",
+      "category_zh": "控制流与随机混沌",
+      "rarity": "rare",
+      "drop_weight": 60,
+      "grid_tag": "指针",
+      "short_desc": "复制并执行调酒器第 1 张卡，无视次数限制",
+      "full_desc": "【指针反射 · Alpha】复制并执行摇酒器第 1 张卡，无视使用次数限制！",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "pointer": "first",
+        "ignore_charges": true
+      },
+      "liquid_fx": {
+        "tint_hex": "#CDB6FF",
+        "surface_style": "plasma",
+        "metaball_scale": 1.0,
+        "splash_style": "spark_splash",
+        "fusion_note": "指针类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
+      }
+    },
+    {
+      "id": "ptr_gamma",
+      "name": "复制尾张",
+      "category": "meta_chaos",
+      "category_zh": "控制流与随机混沌",
+      "rarity": "rare",
+      "drop_weight": 60,
+      "grid_tag": "指针",
+      "short_desc": "复制并执行调酒器最后 1 张卡，无视次数限制",
+      "full_desc": "【指针反射 · Gamma】复制并执行摇酒器最后 1 张卡，无视使用次数限制（配合「截断重置」无限白嫖隐藏弹药库！）",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "pointer": "last",
+        "ignore_charges": true
+      },
+      "liquid_fx": {
+        "tint_hex": "#CDB6FF",
+        "surface_style": "plasma",
+        "metaball_scale": 1.0,
+        "splash_style": "spark_splash",
+        "fusion_note": "指针类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
+      }
+    },
+    {
+      "id": "ptr_mu",
+      "name": "复制全部修饰",
+      "category": "meta_chaos",
+      "category_zh": "控制流与随机混沌",
+      "rarity": "epic",
+      "drop_weight": 45,
+      "grid_tag": "指针",
+      "short_desc": "把调酒器里所有修饰卡一次全套上",
+      "full_desc": "【指针反射 · Mu】把整个摇酒器中所有力场/几何/伤害/元素修饰卡一口气全套到当前载体上（无视次数）！",
+      "charges": null,
+      "cast_delay": 0.08,
+      "recharge_time": 0,
+      "params": {
+        "pointer": "all_modifiers",
+        "ignore_charges": true
+      },
+      "liquid_fx": {
+        "tint_hex": "#CDB6FF",
+        "surface_style": "plasma",
+        "metaball_scale": 1.0,
+        "splash_style": "spark_splash",
+        "fusion_note": "指针类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
+      }
+    },
+    {
+      "id": "ptr_phi",
+      "name": "复制全部载体",
+      "category": "meta_chaos",
+      "category_zh": "控制流与随机混沌",
+      "rarity": "epic",
+      "drop_weight": 45,
+      "grid_tag": "指针",
+      "short_desc": "把调酒器里所有载体卡各释放一遍",
+      "full_desc": "【指针反射 · Phi】一次性把整个摇酒器里所有基础载体各释放一遍（无视次数）！",
+      "charges": null,
+      "cast_delay": 0.12,
+      "recharge_time": 0,
+      "params": {
+        "pointer": "all_carriers",
+        "ignore_charges": true
+      },
+      "liquid_fx": {
+        "tint_hex": "#CDB6FF",
+        "surface_style": "plasma",
+        "metaball_scale": 1.0,
+        "splash_style": "spark_splash",
+        "fusion_note": "指针类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
+      }
+    },
+    {
+      "id": "ptr_omega",
+      "name": "复制整杯全部",
+      "category": "meta_chaos",
+      "category_zh": "控制流与随机混沌",
+      "rarity": "legendary",
+      "drop_weight": 25,
+      "grid_tag": "指针",
+      "short_desc": "把调酒器里除自己外所有卡各执行一遍",
+      "full_desc": "【指针反射 · Omega】把整个摇酒器里除自身外所有卡各执行一遍（无视次数，受安全阀保护）！",
+      "charges": null,
+      "cast_delay": 0.3,
+      "recharge_time": 0,
+      "params": {
+        "pointer": "all_cards",
+        "ignore_charges": true
+      },
+      "liquid_fx": {
+        "tint_hex": "#CDB6FF",
+        "surface_style": "plasma",
+        "metaball_scale": 1.0,
+        "splash_style": "spark_splash",
+        "fusion_note": "指针类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
+      }
+    },
+    {
+      "id": "ptr_divide_3",
+      "name": "连复制 3 份",
+      "category": "meta_chaos",
+      "category_zh": "控制流与随机混沌",
+      "rarity": "epic",
+      "drop_weight": 45,
+      "grid_tag": "指针",
+      "short_desc": "把下一张卡连续复制执行 3 份",
+      "full_desc": "【指针反射 · Divide By 3】将紧随其后的下一张卡连续复制执行 3 份（受递归与生成安全阀保护）！",
+      "charges": null,
+      "cast_delay": 0.05,
+      "recharge_time": 0,
+      "params": {
+        "copies": 3
+      },
+      "liquid_fx": {
+        "tint_hex": "#CDB6FF",
+        "surface_style": "plasma",
+        "metaball_scale": 1.0,
+        "splash_style": "spark_splash",
+        "fusion_note": "指针类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
+      }
+    },
+    {
+      "id": "ptr_refresh",
+      "name": "截断重置",
+      "category": "meta_chaos",
+      "category_zh": "控制流与随机混沌",
+      "rarity": "legendary",
+      "drop_weight": 30,
+      "grid_tag": "指针",
+      "short_desc": "立即重置回第 1 张并跳过装填；后面的卡成为隐藏弹药库",
+      "full_desc": "【指针反射 · Wand Refresh】立刻把牌库与手牌重置回第 1 张、跳过本轮装填冷却；放在它后面的槽位成为「复制尾张」的隐藏免费弹药库！（每拍限 1 次）",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": -0.4,
+      "params": {
+        "skip_recharge": true
+      },
+      "liquid_fx": {
+        "tint_hex": "#CDB6FF",
+        "surface_style": "plasma",
+        "metaball_scale": 1.0,
+        "splash_style": "spark_splash",
+        "fusion_note": "指针类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
+      }
+    },
+    {
+      "id": "cond_near_enemy",
+      "name": "近敌才放下一张",
+      "category": "meta_chaos",
+      "category_zh": "控制流与随机混沌",
+      "rarity": "rare",
+      "drop_weight": 60,
+      "grid_tag": "黑科技",
+      "short_desc": "160 像素内有敌人时才执行下一张卡",
+      "full_desc": "【简化单卡条件】160px 内有敌人时正常执行下一张卡，否则跳过（不加延迟；乱放也不卡死）",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "range": 160
+      },
+      "liquid_fx": {
+        "tint_hex": "#CDB6FF",
+        "surface_style": "plasma",
+        "metaball_scale": 1.0,
+        "splash_style": "spark_splash",
+        "fusion_note": "黑科技类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
+      }
+    },
+    {
+      "id": "cond_low_hp_boost",
+      "name": "半血以下翻倍",
+      "category": "meta_chaos",
+      "category_zh": "控制流与随机混沌",
+      "rarity": "rare",
+      "drop_weight": 60,
+      "grid_tag": "黑科技",
+      "short_desc": "半血以下时下一张卡威力翻倍",
+      "full_desc": "【简化单卡条件】猫猫或敌人血量低于 50% 时，下一张卡效果威力 ×2，且若是次数限制大招则不扣次数（否则正常执行）",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "hp_ratio": 0.5,
+        "power_mult": 2
+      },
+      "liquid_fx": {
+        "tint_hex": "#CDB6FF",
+        "surface_style": "plasma",
+        "metaball_scale": 1.0,
+        "splash_style": "spark_splash",
+        "fusion_note": "黑科技类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
+      }
+    },
+    {
+      "id": "life_nolla",
+      "name": "1 帧瞬爆",
+      "category": "force_kinematics",
+      "category_zh": "力场与物理运动",
+      "rarity": "epic",
+      "drop_weight": 45,
+      "grid_tag": "寿命",
+      "short_desc": "把寿命压到 1 帧，落地和爆炸效果立即触发",
+      "full_desc": "【简化 Nolla】将宿主寿命强行压至 1 帧，立刻触发落地/遗言与定时炸弹瞬爆（贴脸 1 帧引爆延时炸弹或黑洞遗言！）",
+      "charges": null,
+      "cast_delay": 0,
+      "recharge_time": 0,
+      "params": {
+        "target_lifetime": 0.05
+      },
+      "liquid_fx": {
+        "tint_hex": "#FFFFDC",
+        "surface_style": "radiant",
+        "metaball_scale": 0.8,
+        "splash_style": "instant_flash",
+        "fusion_note": "寿命类：以 radiant 液面叠加 #FFFFDC 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 instant_flash"
+      }
+    },
+    {
+      "id": "life_larpa",
+      "name": "本体复制尾迹",
+      "category": "force_kinematics",
+      "category_zh": "力场与物理运动",
+      "rarity": "epic",
+      "drop_weight": 45,
+      "grid_tag": "寿命",
+      "short_desc": "飞行中每 0.22 秒在身后复制一个相同的本体",
+      "full_desc": "【简化 Larpa】载体飞行时每 0.22s 在身后复制一个一模一样的移动本体（复制体自动剥离本卡，防指数爆炸）",
+      "charges": null,
+      "cast_delay": 0.08,
+      "recharge_time": 0,
+      "params": {
+        "interval": 0.22,
+        "max_copies": 6
+      },
+      "liquid_fx": {
+        "tint_hex": "#92FFDA",
+        "surface_style": "glossy",
+        "metaball_scale": 0.95,
+        "splash_style": "ghost_trail",
+        "fusion_note": "寿命类：以 glossy 液面叠加 #92FFDA 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 ghost_trail"
+      }
+    }
+  ]
+}

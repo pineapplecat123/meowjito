@@ -1,0 +1,1385 @@
+extends Node2D
+class_name InfiniteFirepowerCombatEngine
+
+## 无限火力 95 卡 ECS 战斗执行引擎：
+## - 对接 InfiniteFirepowerShakerRuntime（10 槽随机抽杯 + v3.5 Deck/Hand/Discard/TriggerShotState）
+## - 全部 8 载体 / 8 宿主 / 14 钩子 / 14 力场运动寿命 / 8 几何 / 15 伤害与终结 / 10 元素与反应 / 18 黑科技指针
+## - 真实生成 Bullet 节点并挂 liquid_fx 元数据，与 Cylinder 的 BulletLiquidField 水滴渲染无缝融合
+## - 严格执行 9 项安全阀（max_active_entities=180 等）
+
+signal cup_cast_completed(cast_result: Dictionary)
+
+var catalog: InfiniteFirepowerCatalog
+var runtime: InfiniteFirepowerShakerRuntime
+var player: Player
+var bullet_container: Node
+var enemies_provider: Callable = Callable()
+var enabled: bool = false
+
+## 安全阀（从 config.guardrails 载入）
+var max_active_entities: int = 180
+var max_damage_mult: float = 999.0
+var max_broadcast_stat_targets: int = 180
+var max_broadcast_spawn_targets: int = 32
+var max_recursion_depth: int = 3
+var max_events_per_sec: int = 80
+var max_attached_components_per_host: int = 8
+var max_hooks_per_host: int = 6
+var max_spawns_per_cast: int = 48
+
+var _rng := RandomNumberGenerator.new()
+var _cast_timer: float = 0.0
+var _sim_time: float = 0.0
+var _events_this_sec: int = 0
+var _event_sec_bucket: int = 0
+var _spawns_this_cast: int = 0
+var _last_cast_result: Dictionary = {}
+
+## 活跃投射物/实体状态：Array[Dictionary]
+## {kind, node(Bullet or null), pos, vel, radius, base_radius, damage, damage_mult, lifetime, age,
+##  carrier_id, elements, components, hooks, pierce_left, bounces_left, traveled, next_dist_mark,
+##  midpoint_fired, frozen_timer, orbit_angle, orbit_radius, liquid_fx, alive, hit_ids, depth,
+##  source_slots, color, scale, is_larpa_copy, boomerang_reversed, wave_phase, blink_timer,
+##  pulse_timer, timer_fired, spiral_timer, spawner_timer, grind_timer, trail_timer, bomb_timer,
+##  bomb_exploded, proximity_fired, clone_fire_timer}
+var _entities: Array[Dictionary] = []
+
+## 定时调度队列（hook_echo / meta_loop_2x / fin_meteor_storm 等）
+var _scheduled: Array[Dictionary] = []
+
+## 敌方元素与附着状态：enemy_instance_id -> {elements: Dictionary, components: Array, hooks: Array, stun_timer: float, armor_shred: float, fragile_mult: float, heavy_timer: float}
+var _enemy_states: Dictionary = {}
+
+## 轻量 2D 视觉特效（射线、冲击波、链雷、地面法阵等）：{kind, pos, pos2, radius, color, life, age, width}
+var _fx_list: Array[Dictionary] = []
+
+
+func setup(
+	p_catalog: InfiniteFirepowerCatalog,
+	p_runtime: InfiniteFirepowerShakerRuntime,
+	p_player: Player,
+	p_bullet_container: Node,
+	p_enemies_provider: Callable,
+	seed_value: int = -1
+) -> void:
+	catalog = p_catalog
+	runtime = p_runtime
+	player = p_player
+	bullet_container = p_bullet_container
+	enemies_provider = p_enemies_provider
+	if seed_value >= 0:
+		_rng.seed = seed_value
+	else:
+		_rng.randomize()
+	var g := catalog.guardrails_cfg
+	max_active_entities = int(g.get("max_active_entities", 180))
+	max_damage_mult = float(g.get("max_damage_mult", 999.0))
+	max_broadcast_stat_targets = int(g.get("max_broadcast_stat_targets", 180))
+	max_broadcast_spawn_targets = int(g.get("max_broadcast_spawn_targets", 32))
+	max_recursion_depth = int(g.get("max_recursion_depth", 3))
+	max_events_per_sec = int(g.get("max_events_per_sec", 80))
+	max_attached_components_per_host = int(g.get("max_attached_components_per_host", 8))
+	max_hooks_per_host = int(g.get("max_hooks_per_host", 6))
+	max_spawns_per_cast = int(g.get("max_spawns_per_cast", 48))
+	_cast_timer = 0.05
+	_sim_time = 0.0
+	_entities.clear()
+	_scheduled.clear()
+	_enemy_states.clear()
+	_fx_list.clear()
+	z_index = 9
+
+
+func cast_now() -> void:
+	_perform_shaker_cast(_get_alive_enemies())
+
+
+func last_cast_result() -> Dictionary:
+	return _last_cast_result
+
+
+func active_entity_count() -> int:
+	return _entities.size()
+
+
+func clear_all() -> void:
+	for ent in _entities:
+		var node: Variant = ent.get("node", null)
+		if node != null and is_instance_valid(node):
+			(node as Node).queue_free()
+	_entities.clear()
+	_scheduled.clear()
+	_enemy_states.clear()
+	_fx_list.clear()
+	queue_redraw()
+
+
+func _physics_process(delta: float) -> void:
+	if not enabled or catalog == null or runtime == null:
+		return
+	if player == null or not is_instance_valid(player) or not player.is_alive():
+		return
+
+	_sim_time += delta
+	var bucket := int(floor(_sim_time))
+	if bucket != _event_sec_bucket:
+		_event_sec_bucket = bucket
+		_events_this_sec = 0
+
+	var enemies := _get_alive_enemies()
+
+	# 1. 自动射击计时器
+	_cast_timer -= delta
+	if _cast_timer <= 0.0:
+		_perform_shaker_cast(enemies)
+
+	# 2. 执行延迟调度任务
+	_step_scheduled(enemies)
+
+	# 3. 更新所有活跃实体（运动、力场、命中、钩子）
+	_step_entities(delta, enemies)
+
+	# 4. 更新敌人状态与附着组件
+	_step_enemy_states(delta, enemies)
+
+	# 5. 更新轻量特效
+	_step_fx(delta)
+
+
+func _perform_shaker_cast(enemies: Array) -> void:
+	var nearest := _find_nearest_enemy(player.global_position, enemies)
+	var aim_dir := Vector2.RIGHT
+	if nearest != null:
+		var d := nearest.global_position - player.global_position
+		if d.length_squared() > 1.0:
+			aim_dir = d.normalized()
+	elif player.move_intent.length_squared() > 0.01:
+		aim_dir = player.move_intent.normalized()
+
+	var has_near := nearest != null and nearest.global_position.distance_to(player.global_position) <= 160.0
+	var is_low_hp := player.hp < player.max_hp * 0.5
+	if not is_low_hp:
+		for e in enemies:
+			if e.hp < e.max_hp * 0.5:
+				is_low_hp = true
+				break
+
+	var res := runtime.cast_once(has_near, is_low_hp)
+	_last_cast_result = res
+	_cast_timer = float(res.get("wait_time", 0.22))
+	_spawns_this_cast = 0
+
+	if bool(res.get("fired", false)):
+		var eff: Array = res.get("effective_cards", [])
+		var slots: Array = res.get("source_slots", [])
+		fire_combo(eff, player.global_position, aim_dir.angle(), 0, slots, enemies)
+		cup_cast_completed.emit(res)
+
+	if bool(res.get("cup_finished", false)) and runtime.reshuffle_after_cast:
+		runtime.draw_new_cup()
+
+
+func fire_combo(
+	card_ids: Array,
+	origin: Vector2,
+	aim_angle: float,
+	depth: int,
+	source_slots: Array,
+	enemies: Array
+) -> Array[Dictionary]:
+	if depth > max_recursion_depth or card_ids.is_empty():
+		return []
+
+	var slot_pool: Array = source_slots if not source_slots.is_empty() else card_ids
+	var mod_cats := ["force_kinematics", "geometry_expansion", "damage_field", "element_status"]
+
+	# 预处理元控制卡（指针、条件、随机骰子、复制、倒序、循环）
+	var expanded: Array[String] = []
+	var reverse_mirror := false
+	var loop_2x := false
+	var divide_pending := 1
+	var i := 0
+	while i < card_ids.size():
+		var cid := str(card_ids[i])
+		if not catalog.has_item(cid):
+			i += 1
+			continue
+		if cid == "res_fast_shake" or cid == "ptr_refresh":
+			i += 1
+			continue
+		if cid == "cond_near_enemy":
+			var rng_px := float(catalog.get_item(cid).get("params", {}).get("range", 160.0))
+			var has_near := _find_nearest_enemy(origin, enemies, rng_px) != null
+			i += 2 if not has_near else 1
+			continue
+		if cid == "cond_low_hp_boost":
+			var ratio := float(catalog.get_item(cid).get("params", {}).get("hp_ratio", 0.5))
+			var low := player != null and player.hp < player.max_hp * ratio
+			if not low:
+				for e in enemies:
+					if e.hp < e.max_hp * ratio:
+						low = true
+						break
+			if low:
+				expanded.append("geo_overload")
+			i += 1
+			continue
+		if cid == "ptr_divide_3":
+			divide_pending = mini(9, divide_pending * 3)
+			i += 1
+			continue
+		if cid == "ptr_alpha":
+			if not slot_pool.is_empty() and str(slot_pool[0]) != "ptr_alpha":
+				for _k in range(divide_pending):
+					expanded.append(str(slot_pool[0]))
+			divide_pending = 1
+			i += 1
+			continue
+		if cid == "ptr_gamma":
+			if not slot_pool.is_empty() and str(slot_pool[slot_pool.size() - 1]) != "ptr_gamma":
+				for _k in range(divide_pending):
+					expanded.append(str(slot_pool[slot_pool.size() - 1]))
+			divide_pending = 1
+			i += 1
+			continue
+		if cid == "ptr_mu":
+			var mods: Array[String] = []
+			for s in slot_pool:
+				var sc := str(s)
+				if catalog.has_item(sc) and mod_cats.has(catalog.item_category(sc)):
+					mods.append(sc)
+					if mods.size() >= 12:
+						break
+			for _k in range(divide_pending):
+				expanded.append_array(mods)
+			divide_pending = 1
+			i += 1
+			continue
+		if cid == "ptr_phi":
+			var cars: Array[String] = []
+			for s in slot_pool:
+				var sc := str(s)
+				if catalog.has_item(sc) and catalog.item_category(sc) == "carrier":
+					cars.append(sc)
+					if cars.size() >= 8:
+						break
+			for _k in range(divide_pending):
+				expanded.append_array(cars)
+			divide_pending = 1
+			i += 1
+			continue
+		if cid == "ptr_omega":
+			if depth < max_recursion_depth:
+				var cnt := 0
+				for s in slot_pool:
+					var sc := str(s)
+					if catalog.has_item(sc) and sc != "ptr_omega" and sc != "ptr_refresh":
+						expanded.append(sc)
+						cnt += 1
+						if cnt >= 16:
+							break
+			divide_pending = 1
+			i += 1
+			continue
+		if cid == "meta_chaos_dice":
+			var inject_n := _rng.randi_range(1, 2)
+			for _k in range(inject_n):
+				var pick := catalog.item_order[_rng.randi_range(0, catalog.item_order.size() - 1)]
+				if pick != "meta_chaos_dice" and pick != "ptr_omega" and pick != "ptr_refresh":
+					expanded.append(pick)
+			divide_pending = 1
+			i += 1
+			continue
+		if cid == "meta_copy_prev":
+			if not expanded.is_empty():
+				var prev := expanded[expanded.size() - 1]
+				for _k in range(divide_pending):
+					expanded.append(prev)
+			divide_pending = 1
+			i += 1
+			continue
+		if cid == "meta_reverse":
+			reverse_mirror = true
+			divide_pending = 1
+			i += 1
+			continue
+		if cid == "meta_loop_2x":
+			loop_2x = true
+			divide_pending = 1
+			i += 1
+			continue
+		for _k in range(divide_pending):
+			expanded.append(cid)
+		divide_pending = 1
+		i += 1
+
+	if reverse_mirror:
+		expanded.reverse()
+
+	if loop_2x and depth < max_recursion_depth and _scheduled.size() < 64:
+		_scheduled.append({
+			"time": _sim_time + 0.14,
+			"kind": "fire_combo",
+			"cards": expanded.duplicate(),
+			"origin": origin,
+			"angle": aim_angle,
+			"depth": depth + 1,
+			"source_slots": slot_pool.duplicate(),
+		})
+
+	# 解析载体、阵列几何、直接修饰、直接宿主、钩子绑定
+	var carriers: Array[String] = []
+	var array_patterns: Array[String] = []
+	var immediate_cards: Array[String] = []
+	var immediate_host: String = ""
+	var immediate_random_host := false
+	var hook_bindings: Array[Dictionary] = []
+
+	var idx := 0
+	while idx < expanded.size():
+		var cid := expanded[idx]
+		var cat := catalog.item_category(cid)
+		if cat == "carrier":
+			carriers.append(cid)
+			idx += 1
+		elif cid == "geo_fan" or cid == "geo_ring" or cid == "geo_cross8":
+			array_patterns.append(cid)
+			idx += 1
+		elif cat == "hook":
+			var hcard := catalog.get_item(cid)
+			var event := str(hcard.get("params", {}).get("event", "on_hit"))
+			var rest: Array[String] = []
+			for r in range(idx + 1, expanded.size()):
+				rest.append(expanded[r])
+			var sub_host := ""
+			var payload: Array[String] = []
+			if not rest.is_empty() and catalog.item_category(rest[0]) == "host":
+				sub_host = rest[0]
+				for r in range(1, rest.size()):
+					payload.append(rest[r])
+			else:
+				payload = rest
+			if payload.is_empty():
+				for ic in immediate_cards:
+					var icat := catalog.item_category(ic)
+					if icat != "carrier" and icat != "hook":
+						payload.append(ic)
+				if payload.is_empty():
+					payload.append("dmg_shockwave")
+			hook_bindings.append({
+				"hook_id": cid,
+				"event": event,
+				"host_selector": sub_host,
+				"payload": payload,
+				"depth": depth,
+			})
+			break
+		elif cat == "host":
+			immediate_host = cid
+			idx += 1
+		elif cid == "meta_random_host":
+			immediate_random_host = true
+			idx += 1
+		else:
+			immediate_cards.append(cid)
+			idx += 1
+
+	if carriers.is_empty():
+		carriers.append("car_linear")
+
+	# 计算阵列发射角度
+	var angles: Array[float] = [aim_angle]
+	for pat in array_patterns:
+		var p: Dictionary = catalog.get_item(pat).get("params", {})
+		var cnt := maxi(1, int(p.get("count", 3)))
+		var spread := deg_to_rad(float(p.get("spread_deg", 60.0)))
+		var next_angles: Array[float] = []
+		for base_a in angles:
+			if spread >= TAU - 0.05:
+				for k in range(cnt):
+					next_angles.append(base_a + TAU * float(k) / float(cnt))
+			else:
+				var half := spread * 0.5
+				for k in range(cnt):
+					var t := 0.5 if cnt == 1 else float(k) / float(cnt - 1)
+					next_angles.append(base_a - half + spread * t)
+		angles = next_angles
+		if angles.size() > max_spawns_per_cast:
+			angles.resize(max_spawns_per_cast)
+
+	var spawned: Array[Dictionary] = []
+	for car_id in carriers:
+		for a in angles:
+			if _spawns_this_cast >= max_spawns_per_cast or _entities.size() >= max_active_entities:
+				break
+			var ent := _spawn_carrier(car_id, origin, a, depth, slot_pool, immediate_cards, enemies)
+			if ent.is_empty():
+				continue
+			spawned.append(ent)
+			# 绑定钩子
+			for hb in hook_bindings:
+				var hooks: Array = ent["hooks"]
+				if hooks.size() >= max_hooks_per_host:
+					hooks.pop_front()
+				hooks.append(hb.duplicate(true))
+			# 立即应用直接修饰卡
+			var targets := _resolve_hosts(immediate_host, ent, null, null, immediate_random_host, enemies)
+			_apply_cards_to_hosts(immediate_cards, targets, ent, enemies, depth)
+			# 触发 on_spawn 钩子
+			_fire_entity_hooks(ent, "on_spawn", null, null, enemies)
+	return spawned
+
+
+func _spawn_carrier(
+	car_id: String,
+	origin: Vector2,
+	angle: float,
+	depth: int,
+	source_slots: Array,
+	immediate_cards: Array[String],
+	enemies: Array
+) -> Dictionary:
+	if _entities.size() >= max_active_entities or _spawns_this_cast >= max_spawns_per_cast:
+		return {}
+	_spawns_this_cast += 1
+
+	var item := catalog.get_item(car_id)
+	var p: Dictionary = item.get("params", {})
+	var speed := float(p.get("speed", 560.0))
+	var radius := float(p.get("radius", 14.0))
+	var lifetime := float(p.get("lifetime", 2.0))
+	var base_dmg := float(p.get("base_damage", 18.0))
+	var dir := Vector2.from_angle(angle)
+
+	# 决定融合后的液滴外观（元素 > 伤害/终结 > 载体）
+	var fx := _compute_merged_liquid_fx(car_id, immediate_cards)
+	var tint := Color.html(str(fx.get("tint_hex", "#7FD8FF")))
+	var mb_scale := float(fx.get("metaball_scale", 1.0))
+
+	var pos := origin + dir * 24.0
+	var vel := dir * speed
+	var kind := "projectile"
+
+	if car_id == "car_ray":
+		# 瞬发射线：立刻沿直线穿透命中的所有敌人，并在终点留下一颗极短液滴用于触发 on_land/on_hit
+		var ray_len := float(p.get("range", 520.0))
+		var end_pos := origin + dir * ray_len
+		_add_fx("beam", origin, end_pos, radius * 0.7, tint, 0.22, 7.0)
+		var ent := _make_entity_dict("ray", null, end_pos, Vector2.ZERO, radius, base_dmg, 0.12, car_id, fx, tint, depth, source_slots)
+		_entities.append(ent)
+		var hit_any := false
+		for e in enemies:
+			if _point_to_segment_dist(e.global_position, origin, end_pos) <= e.radius + radius:
+				hit_any = true
+				_deal_damage_to_enemy(e, base_dmg * float(ent["damage_mult"]), ent, enemies)
+		if hit_any:
+			_fire_entity_hooks(ent, "on_land", null, null, enemies)
+		return ent
+
+	if car_id == "car_sky_drop":
+		var target := _find_nearest_enemy(origin, enemies, 560.0)
+		pos = target.global_position if target != null else origin + dir * 220.0
+		vel = Vector2.ZERO
+		lifetime = maxf(0.35, float(p.get("delay", 0.35)))
+		_add_fx("ring", pos, pos, maxf(radius, 46.0), tint, 0.35, 3.0)
+	elif car_id == "car_ground":
+		kind = "ground"
+		var target := _find_nearest_enemy(origin, enemies, 420.0)
+		pos = target.global_position if target != null else origin + dir * 180.0
+		vel = Vector2.ZERO
+		radius = maxf(radius, float(p.get("radius", 64.0)))
+		lifetime = float(p.get("lifetime", 3.2))
+	elif car_id == "car_static":
+		pos = origin + dir * 120.0
+		vel = Vector2.ZERO
+		lifetime = float(p.get("lifetime", 2.8))
+	elif car_id == "car_satellite":
+		var orb_r := float(p.get("orbit_radius", 88.0))
+		pos = player.global_position + dir * orb_r
+		vel = Vector2.ZERO
+		lifetime = float(p.get("lifetime", 3.6))
+	elif car_id == "car_clone":
+		pos = origin + dir * 70.0
+		vel = Vector2.ZERO
+		lifetime = float(p.get("lifetime", 3.4))
+
+	# 生成真实 Bullet 节点，让 BulletLiquidField 自动渲染软体水滴！
+	var b_node: Bullet = null
+	if bullet_container != null:
+		b_node = Bullet.new()
+		b_node.muzzle_speed_mul = 1.0
+		b_node.end_speed_mul = 1.0
+		b_node.landing_seconds = 0.25
+		b_node.setup(pos, dir, maxf(1.0, vel.length()), 0.0, lifetime + 1.0, radius * mb_scale, tint, "liquid", car_id)
+		# 关闭 Bullet 自身的碰撞伤害（由本 ECS 引擎统一结算伤害、元素与钩子）
+		b_node.set_physics_process(false)
+		b_node.monitoring = false
+		b_node.monitorable = false
+		var fx_cards: Array[String] = [car_id]
+		for ic in immediate_cards:
+			if not fx_cards.has(ic):
+				fx_cards.append(ic)
+		b_node.set_meta("liquid_fx", fx)
+		b_node.set_meta("liquid_fx_cards", fx_cards)
+		b_node.set_meta("card_id", car_id)
+		bullet_container.add_child(b_node)
+
+	var ent := _make_entity_dict(kind, b_node, pos, vel, radius * mb_scale, base_dmg, lifetime, car_id, fx, tint, depth, source_slots)
+	if car_id == "car_satellite":
+		ent["orbit_angle"] = angle
+		ent["orbit_radius"] = float(p.get("orbit_radius", 88.0))
+	elif car_id == "car_lob":
+		ent["is_lob"] = true
+	elif car_id == "car_clone":
+		ent["clone_fire_timer"] = 0.35
+	_entities.append(ent)
+	return ent
+
+
+func _make_entity_dict(
+	kind: String,
+	node: Bullet,
+	pos: Vector2,
+	vel: Vector2,
+	radius: float,
+	base_dmg: float,
+	lifetime: float,
+	car_id: String,
+	fx: Dictionary,
+	tint: Color,
+	depth: int,
+	source_slots: Array
+) -> Dictionary:
+	return {
+		"kind": kind,
+		"node": node,
+		"pos": pos,
+		"origin": pos,
+		"vel": vel,
+		"radius": radius,
+		"base_radius": radius,
+		"scale": 1.0,
+		"damage": base_dmg,
+		"damage_mult": 1.0,
+		"lifetime": lifetime,
+		"age": 0.0,
+		"carrier_id": car_id,
+		"liquid_fx": fx,
+		"color": tint,
+		"depth": depth,
+		"source_slots": source_slots.duplicate(),
+		"components": [],
+		"hooks": [],
+		"elements": [],
+		"pierce_left": 0,
+		"bounces_left": 0,
+		"traveled": 0.0,
+		"next_dist_mark": 100.0,
+		"midpoint_fired": false,
+		"frozen_timer": 0.0,
+		"orbit_angle": 0.0,
+		"orbit_radius": 0.0,
+		"is_lob": false,
+		"boomerang_reversed": false,
+		"wave_phase": _rng.randf() * TAU,
+		"blink_timer": 0.35,
+		"pulse_timer": 0.28,
+		"timer_fired": false,
+		"spiral_timer": 0.16,
+		"spawner_timer": 0.45,
+		"grind_timer": 0.12,
+		"trail_timer": 0.22,
+		"bomb_timer": 0.8,
+		"bomb_exploded": false,
+		"proximity_fired": false,
+		"clone_fire_timer": 0.0,
+		"hit_ids": {},
+		"alive": true,
+	}
+
+
+func _compute_merged_liquid_fx(car_id: String, immediate_cards: Array[String]) -> Dictionary:
+	var fx := catalog.item_liquid_fx(car_id).duplicate(true)
+	if fx.is_empty():
+		fx = {"tint_hex": "#7FD8FF", "surface_style": "glossy", "metaball_scale": 1.0, "splash_style": "droplet_splash"}
+	var scale_mul := float(fx.get("metaball_scale", 1.0))
+	var has_elem := false
+	for cid in immediate_cards:
+		var cfx := catalog.item_liquid_fx(cid)
+		if cfx.is_empty():
+			continue
+		var cat := catalog.item_category(cid)
+		scale_mul *= clampf(float(cfx.get("metaball_scale", 1.0)), 0.65, 2.2)
+		if cat == "element_status":
+			fx["tint_hex"] = str(cfx.get("tint_hex", fx["tint_hex"]))
+			fx["surface_style"] = str(cfx.get("surface_style", fx["surface_style"]))
+			fx["splash_style"] = str(cfx.get("splash_style", fx["splash_style"]))
+			has_elem = true
+		elif cid in ["fin_meteor_storm", "fin_omega_beam", "fin_super_nuke", "force_attract", "force_vortex", "kin_devour"] and not has_elem:
+			fx["tint_hex"] = str(cfx.get("tint_hex", fx["tint_hex"]))
+			fx["surface_style"] = str(cfx.get("surface_style", fx["surface_style"]))
+			fx["splash_style"] = str(cfx.get("splash_style", fx["splash_style"]))
+	fx["metaball_scale"] = clampf(scale_mul, 0.6, 2.4)
+	return fx
+
+
+func _resolve_hosts(
+	selector: String,
+	source: Dictionary,
+	hit_enemy: Enemy,
+	killed_enemy: Enemy,
+	is_random: bool,
+	enemies: Array
+) -> Array:
+	if is_random:
+		var pool: Array = []
+		if bool(source.get("alive", false)):
+			pool.append({"type": "entity", "ref": source})
+		for e in enemies:
+			pool.append({"type": "enemy", "ref": e})
+		if pool.is_empty():
+			return []
+		return [pool[_rng.randi_range(0, pool.size() - 1)]]
+
+	var sel := selector if not selector.is_empty() else "host_self_proj"
+	if sel == "host_self_proj":
+		return [{"type": "entity", "ref": source}] if bool(source.get("alive", false)) else []
+	if sel == "host_hit_enemy":
+		if hit_enemy != null and is_instance_valid(hit_enemy) and hit_enemy.is_alive():
+			return [{"type": "enemy", "ref": hit_enemy}]
+		var near := _find_nearest_enemy(source["pos"], enemies, 260.0)
+		return [{"type": "enemy", "ref": near}] if near != null else []
+	if sel == "host_ground":
+		var anchor := _make_entity_dict("ground", null, source["pos"], Vector2.ZERO, 40.0, 0.0, 3.0, "car_ground", source["liquid_fx"], source["color"], int(source["depth"]), source["source_slots"])
+		if _entities.size() < max_active_entities:
+			_entities.append(anchor)
+			return [{"type": "entity", "ref": anchor}]
+		return []
+	if sel == "host_cat":
+		return [{"type": "cat", "ref": player}]
+	if sel == "host_all_projs":
+		var out: Array = []
+		for ent in _entities:
+			if bool(ent["alive"]) and str(ent["kind"]) == "projectile":
+				out.append({"type": "entity", "ref": ent})
+				if out.size() >= max_broadcast_stat_targets:
+					break
+		return out
+	if sel == "host_nearby_enemies":
+		var near_list: Array = []
+		var spos: Vector2 = source["pos"]
+		for e in enemies:
+			if e.global_position.distance_to(spos) <= 260.0:
+				near_list.append(e)
+		near_list.sort_custom(func(a: Enemy, b: Enemy) -> bool: return a.global_position.distance_squared_to(spos) < b.global_position.distance_squared_to(spos))
+		var out: Array = []
+		for k in range(mini(3, near_list.size())):
+			out.append({"type": "enemy", "ref": near_list[k]})
+		return out
+	if sel == "host_corpse":
+		var cpos: Vector2 = killed_enemy.global_position if (killed_enemy != null and is_instance_valid(killed_enemy)) else source["pos"]
+		var anchor := _make_entity_dict("corpse", null, cpos, Vector2.ZERO, 36.0, 0.0, 3.0, "car_ground", source["liquid_fx"], source["color"], int(source["depth"]), source["source_slots"])
+		if _entities.size() < max_active_entities:
+			_entities.append(anchor)
+			return [{"type": "entity", "ref": anchor}]
+		return []
+	if sel == "host_bounce_target":
+		if hit_enemy != null and is_instance_valid(hit_enemy) and hit_enemy.is_alive():
+			return [{"type": "enemy", "ref": hit_enemy}]
+		return [{"type": "entity", "ref": source}] if bool(source.get("alive", false)) else []
+	return [{"type": "entity", "ref": source}] if bool(source.get("alive", false)) else []
+
+
+func _apply_cards_to_hosts(cards: Array, targets: Array, source: Dictionary, enemies: Array, depth: int) -> void:
+	if cards.is_empty() or targets.is_empty():
+		return
+	var power_mult := 1.0
+	for raw_cid in cards:
+		var cid := str(raw_cid)
+		if not catalog.has_item(cid):
+			continue
+		if cid == "geo_overload":
+			power_mult = minf(8.0, power_mult * 2.0)
+			continue
+		var cat := catalog.item_category(cid)
+		if cat == "carrier":
+			# 钩子负载里直接带载体：在宿主位置发射子载体
+			var spawn_cap := mini(targets.size(), max_broadcast_spawn_targets)
+			for t_i in range(spawn_cap):
+				var tpos := _target_pos(targets[t_i])
+				var near := _find_nearest_enemy(tpos, enemies, 600.0)
+				var ang := (near.global_position - tpos).angle() if near != null else _rng.randf() * TAU
+				_spawn_carrier(cid, tpos, ang, depth + 1, source["source_slots"], [], enemies)
+			power_mult = 1.0
+			continue
+		if cat == "hook" or cat == "host":
+			continue
+
+		var is_spawn_like := cid in ["geo_split", "dmg_spawner", "life_larpa", "fin_meteor_storm"]
+		var cap := mini(targets.size(), max_broadcast_spawn_targets if is_spawn_like else max_broadcast_stat_targets)
+		for t_i in range(cap):
+			_attach_card_to_target(targets[t_i], cid, power_mult, source, enemies, depth)
+		power_mult = 1.0
+
+
+func _attach_card_to_target(target: Dictionary, cid: String, power_mult: float, source: Dictionary, enemies: Array, depth: int) -> void:
+	var ttype := str(target["type"])
+	var tpos := _target_pos(target)
+	var item := catalog.get_item(cid)
+	var p: Dictionary = item.get("params", {})
+	var cat := catalog.item_category(cid)
+
+	if ttype == "entity":
+		var ent: Dictionary = target["ref"]
+		var comps: Array = ent["components"]
+		if comps.size() >= max_attached_components_per_host:
+			comps.pop_front()
+		comps.append({"id": cid, "params": p, "power_mult": power_mult})
+		if cid == "kin_pinball":
+			ent["bounces_left"] = maxi(int(ent["bounces_left"]), int(round(float(p.get("bounces", 6)) * power_mult)))
+		elif cid == "kin_pierce":
+			ent["pierce_left"] = maxi(int(ent["pierce_left"]), int(p.get("pierce_count", 99)))
+		elif cid == "kin_time_freeze":
+			ent["frozen_timer"] = float(p.get("freeze_duration", 0.45))
+		elif cid == "geo_compress":
+			ent["scale"] = clampf(float(p.get("target_scale", 0.55)), 0.35, 3.0)
+			ent["radius"] = maxf(6.0, float(ent["base_radius"]) * float(ent["scale"]))
+			ent["damage_mult"] = minf(max_damage_mult, float(ent["damage_mult"]) * float(p.get("damage_mult", 2.4)) * (1.0 + 0.5 * (power_mult - 1.0)))
+		elif cid == "life_nolla":
+			ent["lifetime"] = minf(float(ent["lifetime"]), float(ent["age"]) + float(p.get("target_lifetime", 0.05)))
+			if _entity_has_comp(ent, "dmg_delayed_detonate") and not bool(ent["bomb_exploded"]):
+				ent["bomb_exploded"] = true
+				_trigger_aoe_damage(ent["pos"], 140.0, 56.0 * power_mult, 260.0, Color.html("#FFB199"), ent, enemies)
+		elif cat == "element_status":
+			var elem := str(p.get("element", ""))
+			if not elem.is_empty() and not (ent["elements"] as Array).has(elem):
+				(ent["elements"] as Array).append(elem)
+
+	elif ttype == "enemy":
+		var e: Enemy = target["ref"]
+		if e == null or not is_instance_valid(e) or not e.is_alive():
+			return
+		var st := _get_enemy_state(e)
+		var comps: Array = st["components"]
+		if comps.size() >= max_attached_components_per_host:
+			comps.pop_front()
+		comps.append({"id": cid, "params": p, "power_mult": power_mult, "timer": 0.25, "life": 3.0})
+		if cat == "element_status":
+			_apply_element_to_enemy(e, str(p.get("element", "")), source, enemies)
+
+	# 立即触发的一次性效果（无论宿主是子弹、敌人、地面、尸体还是猫猫）
+	match cid:
+		"dmg_shockwave":
+			_trigger_aoe_damage(tpos, float(p.get("radius", 150.0)), float(p.get("damage", 42.0)) * power_mult, float(p.get("knockback", 360.0)), Color.html("#FFB199"), source, enemies)
+		"dmg_chain_jump":
+			_trigger_chain_jump(tpos, int(round(float(p.get("jumps", 5)) * power_mult)), float(p.get("range", 240.0)), float(p.get("damage", 26.0)) * power_mult, source, enemies)
+		"dmg_stun_quake":
+			var r := float(p.get("radius", 160.0))
+			var dur := float(p.get("stun_duration", 1.1)) * power_mult
+			_add_fx("ring", tpos, tpos, r, Color.html("#FFD24A"), 0.32, 4.0)
+			for e in enemies:
+				if e.global_position.distance_to(tpos) <= r + e.radius:
+					var st := _get_enemy_state(e)
+					st["stun_timer"] = maxf(float(st["stun_timer"]), dur)
+					_deal_damage_to_enemy(e, float(p.get("damage", 20.0)) * power_mult, source, enemies)
+		"dmg_pull_slam":
+			var r := float(p.get("radius", 170.0))
+			_add_fx("ring", tpos, tpos, r, Color.html("#B15CFF"), 0.3, 4.0)
+			for e in enemies:
+				if e.global_position.distance_to(tpos) <= r + e.radius:
+					e.global_position = e.global_position.lerp(tpos, 0.55)
+					_deal_damage_to_enemy(e, float(p.get("damage", 38.0)) * power_mult, source, enemies)
+		"geo_split":
+			if depth < max_recursion_depth:
+				var cnt := mini(12, int(round(float(p.get("count", 7)) * power_mult)))
+				for k in range(cnt):
+					var a := TAU * float(k) / float(cnt)
+					_spawn_carrier("car_linear", tpos, a, depth + 1, source["source_slots"], [], enemies)
+		"elem_catalyze":
+			var r := float(p.get("radius", 150.0))
+			_add_fx("ring", tpos, tpos, r, Color.html("#FF6B9D"), 0.3, 5.0)
+			for e in enemies:
+				if e.global_position.distance_to(tpos) <= r + e.radius:
+					var st := _get_enemy_state(e)
+					var elems: Dictionary = st["elements"]
+					if not elems.is_empty():
+						var bonus := float(elems.size()) * float(p.get("damage_per_status", 34.0)) * power_mult
+						elems.clear()
+						_deal_damage_to_enemy(e, bonus, source, enemies)
+		"fin_meteor_storm":
+			var cnt := mini(8, int(round(float(p.get("count", 6)) * power_mult)))
+			for k in range(cnt):
+				var off := Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(40.0, 260.0)
+				_scheduled.append({
+					"time": _sim_time + 0.08 * float(k),
+					"kind": "meteor",
+					"pos": tpos + off,
+					"radius": float(p.get("radius", 120.0)),
+					"damage": float(p.get("damage", 75.0)) * power_mult,
+					"source": source,
+				})
+		"fin_omega_beam":
+			var near := _find_nearest_enemy(tpos, enemies, 800.0)
+			var dir := (near.global_position - tpos).normalized() if near != null else Vector2.RIGHT
+			var end_p := tpos + dir * float(p.get("range", 680.0))
+			var width := float(p.get("width", 44.0))
+			_add_fx("beam", tpos, end_p, width * 0.5, Color.html("#9B5CFF"), 0.42, 18.0)
+			for e in enemies:
+				if _point_to_segment_dist(e.global_position, tpos, end_p) <= e.radius + width * 0.6:
+					_deal_damage_to_enemy(e, float(p.get("damage", 115.0)) * power_mult, source, enemies)
+		"fin_super_nuke":
+			_trigger_aoe_damage(tpos, float(p.get("radius", 320.0)), float(p.get("damage", 180.0)) * power_mult, 520.0, Color.html("#FFB02E"), source, enemies)
+
+
+func _step_scheduled(enemies: Array) -> void:
+	if _scheduled.is_empty():
+		return
+	var kept: Array[Dictionary] = []
+	for act in _scheduled:
+		if float(act["time"]) > _sim_time:
+			kept.append(act)
+			continue
+		var kind := str(act["kind"])
+		if kind == "fire_combo":
+			fire_combo(act["cards"], act["origin"], float(act["angle"]), int(act["depth"]), act["source_slots"], enemies)
+		elif kind == "meteor":
+			_trigger_aoe_damage(act["pos"], float(act["radius"]), float(act["damage"]), 320.0, Color.html("#FF6A3D"), act["source"], enemies)
+		elif kind == "echo_hook":
+			var src: Dictionary = act["source"]
+			_execute_hook_binding(act["hb"], src, null, null, enemies)
+	_scheduled = kept
+
+
+func _step_entities(delta: float, enemies: Array) -> void:
+	var kept: Array[Dictionary] = []
+	for ent in _entities:
+		if not bool(ent["alive"]):
+			_free_entity_node(ent)
+			continue
+		ent["age"] = float(ent["age"]) + delta
+		var age: float = float(ent["age"])
+		var lt: float = float(ent["lifetime"])
+
+		# 寿命到期
+		if age >= lt:
+			if str(ent["carrier_id"]) == "car_sky_drop" or bool(ent["is_lob"]):
+				_trigger_aoe_damage(ent["pos"], maxf(70.0, float(ent["radius"]) * 2.6), float(ent["damage"]) * float(ent["damage_mult"]), 220.0, ent["color"], ent, enemies)
+			_fire_entity_hooks(ent, "on_land", null, null, enemies)
+			_fire_entity_hooks(ent, "on_expire", null, null, enemies)
+			ent["alive"] = false
+			_free_entity_node(ent)
+			continue
+
+		# 中点钩子
+		if not bool(ent["midpoint_fired"]) and age >= lt * 0.5:
+			ent["midpoint_fired"] = true
+			_fire_entity_hooks(ent, "on_midpoint", null, null, enemies)
+
+		# 定时/脉冲/距离/近敌钩子
+		if not bool(ent["timer_fired"]) and age >= 0.4:
+			ent["timer_fired"] = true
+			_fire_entity_hooks(ent, "on_timer", null, null, enemies)
+
+		ent["pulse_timer"] = float(ent["pulse_timer"]) - delta
+		if float(ent["pulse_timer"]) <= 0.0:
+			ent["pulse_timer"] = 0.28
+			_fire_entity_hooks(ent, "on_pulse", null, null, enemies)
+
+		# 悬停蓄力暴射
+		if float(ent["frozen_timer"]) > 0.0:
+			ent["frozen_timer"] = float(ent["frozen_timer"]) - delta
+			if float(ent["frozen_timer"]) <= 0.0:
+				ent["vel"] = (ent["vel"] as Vector2) * 1.9
+				ent["damage_mult"] = minf(max_damage_mult, float(ent["damage_mult"]) * 1.8)
+		else:
+			_step_entity_motion(ent, delta, enemies)
+
+		# 持续组件效果（力场、膨胀、螺旋、绞杀、吐弹巢、定时炸弹、Larpa）
+		_step_entity_components(ent, delta, enemies)
+
+		# 复制分身定期射击
+		if str(ent["carrier_id"]) == "car_clone":
+			ent["clone_fire_timer"] = float(ent["clone_fire_timer"]) - delta
+			if float(ent["clone_fire_timer"]) <= 0.0:
+				ent["clone_fire_timer"] = 0.45
+				var near := _find_nearest_enemy(ent["pos"], enemies, 500.0)
+				if near != null:
+					var ang := (near.global_position - (ent["pos"] as Vector2)).angle()
+					_spawn_carrier("car_linear", ent["pos"], ang, int(ent["depth"]) + 1, ent["source_slots"], [], enemies)
+
+		# 地面法阵周期伤害
+		if str(ent["carrier_id"]) == "car_ground":
+			ent["grind_timer"] = float(ent["grind_timer"]) - delta
+			if float(ent["grind_timer"]) <= 0.0:
+				ent["grind_timer"] = 0.25
+				_add_fx("ring", ent["pos"], ent["pos"], float(ent["radius"]), ent["color"], 0.22, 2.5)
+				for e in enemies:
+					if e.global_position.distance_to(ent["pos"]) <= float(ent["radius"]) + e.radius:
+						_deal_damage_to_enemy(e, float(ent["damage"]) * 0.45 * float(ent["damage_mult"]), ent, enemies)
+
+		# 碰撞命中检测（投射物/卫星/悬停球）
+		if str(ent["kind"]) == "projectile" and str(ent["carrier_id"]) != "car_sky_drop":
+			_check_entity_hits(ent, enemies)
+
+		# 同步 Bullet 节点位置与半径供 BulletLiquidField 渲染
+		var b_node: Variant = ent.get("node", null)
+		if b_node != null and is_instance_valid(b_node):
+			var b := b_node as Bullet
+			b.global_position = ent["pos"]
+			b.velocity = ent["vel"]
+			b.radius = float(ent["radius"])
+			if (ent["vel"] as Vector2).length_squared() > 1.0:
+				b.rotation = (ent["vel"] as Vector2).angle()
+
+		if bool(ent["alive"]):
+			kept.append(ent)
+		else:
+			_free_entity_node(ent)
+	_entities = kept
+
+
+func _step_entity_motion(ent: Dictionary, delta: float, enemies: Array) -> void:
+	var pos: Vector2 = ent["pos"]
+	var vel: Vector2 = ent["vel"]
+	var cid := str(ent["carrier_id"])
+
+	if cid == "car_satellite":
+		ent["orbit_angle"] = float(ent["orbit_angle"]) + 4.4 * delta
+		var orb_r := float(ent["orbit_radius"])
+		var next_pos := player.global_position + Vector2.from_angle(float(ent["orbit_angle"])) * orb_r
+		ent["vel"] = (next_pos - pos) / maxf(0.001, delta)
+		ent["pos"] = next_pos
+		return
+
+	if _entity_has_comp(ent, "kin_homing"):
+		var near := _find_nearest_enemy(pos, enemies, 480.0)
+		if near != null and vel.length_squared() > 1.0:
+			var desired := (near.global_position - pos).normalized() * vel.length()
+			vel = vel.lerp(desired, clampf(8.5 * delta, 0.0, 1.0))
+
+	if _entity_has_comp(ent, "kin_boomerang") and not bool(ent["boomerang_reversed"]) and float(ent["age"]) >= float(ent["lifetime"]) * 0.45:
+		ent["boomerang_reversed"] = true
+		vel = -vel
+		_fire_entity_hooks(ent, "on_midpoint", null, null, enemies)
+
+	if _entity_has_comp(ent, "kin_wave") and vel.length_squared() > 1.0:
+		ent["wave_phase"] = float(ent["wave_phase"]) + 12.0 * delta
+		var perp := Vector2(-vel.y, vel.x).normalized()
+		pos += perp * sin(float(ent["wave_phase"])) * 180.0 * delta
+
+	if _entity_has_comp(ent, "kin_orbit"):
+		var near := _find_nearest_enemy(pos, enemies, 320.0)
+		if near != null:
+			var to_e := near.global_position - pos
+			if to_e.length() > 10.0:
+				var tang := Vector2(-to_e.y, to_e.x).normalized()
+				vel = (tang * 0.8 + to_e.normalized() * 0.25).normalized() * maxf(240.0, vel.length())
+
+	if _entity_has_comp(ent, "kin_blink"):
+		ent["blink_timer"] = float(ent["blink_timer"]) - delta
+		if float(ent["blink_timer"]) <= 0.0:
+			ent["blink_timer"] = 0.35
+			if vel.length_squared() > 1.0:
+				pos += vel.normalized() * 90.0
+
+	var step_vec := vel * delta
+	pos += step_vec
+	ent["vel"] = vel
+	ent["pos"] = pos
+	ent["traveled"] = float(ent["traveled"]) + step_vec.length()
+	if float(ent["traveled"]) >= float(ent["next_dist_mark"]):
+		ent["next_dist_mark"] = float(ent["next_dist_mark"]) + 100.0
+		_fire_entity_hooks(ent, "on_distance", null, null, enemies)
+
+
+func _step_entity_components(ent: Dictionary, delta: float, enemies: Array) -> void:
+	var pos: Vector2 = ent["pos"]
+	for comp in ent["components"]:
+		var cid := str(comp["id"])
+		var p: Dictionary = comp["params"]
+		var pm := float(comp["power_mult"])
+		match cid:
+			"force_attract":
+				var r := float(p.get("radius", 200.0))
+				var pull := float(p.get("strength", 240.0)) * pm * delta
+				for e in enemies:
+					var d: Vector2 = pos - (e as Enemy).global_position
+					var dist: float = d.length()
+					if dist > 8.0 and dist <= r:
+						e.global_position += (d / dist) * minf(dist - 8.0, pull)
+			"force_repel":
+				var r := float(p.get("radius", 170.0))
+				var push := float(p.get("strength", 260.0)) * pm * delta
+				for e in enemies:
+					var d: Vector2 = (e as Enemy).global_position - pos
+					var dist: float = d.length()
+					if dist > 1.0 and dist <= r:
+						e.global_position += (d / dist) * push
+			"force_vortex":
+				var r := float(p.get("radius", 210.0))
+				var pull := 160.0 * pm * delta
+				for e in enemies:
+					var d: Vector2 = pos - (e as Enemy).global_position
+					var dist: float = d.length()
+					if dist > 8.0 and dist <= r:
+						var n: Vector2 = d / dist
+						var tang := Vector2(-n.y, n.x)
+						e.global_position += (n * 0.55 + tang * 0.85) * pull
+			"geo_grow":
+				ent["scale"] = minf(2.8, float(ent["scale"]) + 0.9 * pm * delta)
+				ent["radius"] = float(ent["base_radius"]) * float(ent["scale"])
+			"dmg_grind_field":
+				ent["grind_timer"] = float(ent["grind_timer"]) - delta
+				if float(ent["grind_timer"]) <= 0.0:
+					ent["grind_timer"] = 0.14
+					var r := float(p.get("radius", 110.0))
+					_add_fx("ring", pos, pos, r, Color.html("#B15CFF"), 0.14, 2.5)
+					for e in enemies:
+						if e.global_position.distance_to(pos) <= r + e.radius:
+							_deal_damage_to_enemy(e, float(p.get("damage_per_tick", 14.0)) * pm, ent, enemies)
+			"dmg_delayed_detonate":
+				if not bool(ent["bomb_exploded"]):
+					ent["bomb_timer"] = float(ent["bomb_timer"]) - delta
+					if float(ent["bomb_timer"]) <= 0.0:
+						ent["bomb_exploded"] = true
+						_trigger_aoe_damage(pos, float(p.get("radius", 150.0)), float(p.get("damage", 58.0)) * pm, 280.0, Color.html("#FFB199"), ent, enemies)
+			"geo_spiral":
+				ent["spiral_timer"] = float(ent["spiral_timer"]) - delta
+				if float(ent["spiral_timer"]) <= 0.0 and int(ent["depth"]) < max_recursion_depth:
+					ent["spiral_timer"] = 0.18
+					var a := _sim_time * 9.0
+					_spawn_carrier("car_linear", pos, a, int(ent["depth"]) + 1, ent["source_slots"], [], enemies)
+			"dmg_spawner":
+				ent["spawner_timer"] = float(ent["spawner_timer"]) - delta
+				if float(ent["spawner_timer"]) <= 0.0 and int(ent["depth"]) < max_recursion_depth:
+					ent["spawner_timer"] = 0.45
+					var near := _find_nearest_enemy(pos, enemies, 480.0)
+					var a := (near.global_position - pos).angle() if near != null else _rng.randf() * TAU
+					_spawn_carrier("car_linear", pos, a, int(ent["depth"]) + 1, ent["source_slots"], [], enemies)
+			"life_larpa":
+				ent["trail_timer"] = float(ent["trail_timer"]) - delta
+				if float(ent["trail_timer"]) <= 0.0 and int(ent["depth"]) < max_recursion_depth:
+					ent["trail_timer"] = 0.24
+					var a := (ent["vel"] as Vector2).angle() + PI * 0.5 * (1.0 if _rng.randf() > 0.5 else -1.0)
+					_spawn_carrier("car_linear", pos, a, int(ent["depth"]) + 1, ent["source_slots"], [], enemies)
+
+
+func _check_entity_hits(ent: Dictionary, enemies: Array) -> void:
+	var pos: Vector2 = ent["pos"]
+	var r: float = float(ent["radius"])
+	var hit_ids: Dictionary = ent["hit_ids"]
+
+	# 近敌感应钩子
+	if not bool(ent["proximity_fired"]):
+		for e in enemies:
+			if e.global_position.distance_to(pos) <= r + e.radius + 70.0:
+				ent["proximity_fired"] = true
+				_fire_entity_hooks(ent, "on_proximity", e, null, enemies)
+				break
+
+	for e in enemies:
+		if not is_instance_valid(e) or not e.is_alive():
+			continue
+		var eid: int = (e as Enemy).get_instance_id()
+		if hit_ids.has(eid):
+			continue
+		if e.global_position.distance_to(pos) > r + e.radius:
+			continue
+
+		hit_ids[eid] = true
+		var dmg := float(ent["damage"]) * float(ent["damage_mult"])
+		if _entity_has_comp(ent, "dmg_drill"):
+			dmg *= 1.75
+		_deal_damage_to_enemy(e, dmg, ent, enemies)
+		for elem in ent["elements"]:
+			_apply_element_to_enemy(e, str(elem), ent, enemies)
+
+		_fire_entity_hooks(ent, "on_hit", e, null, enemies)
+
+		if int(ent["bounces_left"]) > 0:
+			ent["bounces_left"] = int(ent["bounces_left"]) - 1
+			var next_e := _find_nearest_enemy(pos, enemies, 320.0, eid)
+			if next_e != null:
+				ent["vel"] = (next_e.global_position - pos).normalized() * maxf(320.0, (ent["vel"] as Vector2).length() * 1.12)
+			else:
+				ent["vel"] = -(ent["vel"] as Vector2) * 1.08
+			_fire_entity_hooks(ent, "on_bounce", e, null, enemies)
+		elif int(ent["pierce_left"]) > 0:
+			ent["pierce_left"] = int(ent["pierce_left"]) - 1
+		elif str(ent["carrier_id"]) != "car_satellite":
+			ent["alive"] = false
+			break
+
+
+func _deal_damage_to_enemy(e: Enemy, amount: float, source: Dictionary, enemies: Array) -> void:
+	if e == null or not is_instance_valid(e) or not e.is_alive():
+		return
+	var st := _get_enemy_state(e)
+	var mult := float(st.get("fragile_mult", 1.0)) * (1.0 + float(st.get("armor_shred", 0.0)))
+	var final_dmg := maxf(1.0, amount * mult)
+	var was_alive := e.is_alive()
+	e.take_damage(final_dmg)
+	if was_alive and not e.is_alive():
+		_fire_entity_hooks(source, "on_kill", e, e, enemies)
+		if _enemy_has_comp(st, "dmg_corpse_spread"):
+			_trigger_aoe_damage(e.global_position, 135.0, 32.0, 180.0, Color.html("#7CFF6B"), source, enemies)
+
+
+func _apply_element_to_enemy(e: Enemy, elem: String, source: Dictionary, enemies: Array) -> void:
+	if elem.is_empty() or e == null or not is_instance_valid(e) or not e.is_alive():
+		return
+	var st := _get_enemy_state(e)
+	var elems: Dictionary = st["elements"]
+	var had_other := false
+	var other_key := ""
+	for k in elems.keys():
+		if str(k) != elem:
+			had_other = true
+			other_key = str(k)
+			break
+	elems[elem] = 3.5
+
+	match elem:
+		"fire":
+			e.apply_burn(12.0, 3.0)
+		"ice":
+			e.apply_slow(0.55, 2.5)
+			e.apply_freeze(0.65)
+		"poison":
+			e.apply_poison(10.0, 3.5)
+		"volt":
+			_trigger_chain_jump(e.global_position, 2, 160.0, 14.0, source, enemies)
+		"oil":
+			e.apply_slow(0.7, 3.5)
+		"acid":
+			st["armor_shred"] = minf(1.5, float(st["armor_shred"]) + 0.3)
+		"heavy":
+			e.apply_slow(0.45, 2.8)
+			st["heavy_timer"] = 2.8
+		"charm":
+			e.apply_charm(3.0)
+		"fragile":
+			st["fragile_mult"] = minf(2.5, float(st["fragile_mult"]) + 0.35)
+
+	# 元素反应触发
+	if had_other:
+		elems.erase(other_key)
+		var r_dmg := 38.0
+		if (elem == "fire" and other_key == "oil") or (elem == "oil" and other_key == "fire"):
+			r_dmg = 64.0
+		_trigger_aoe_damage(e.global_position, 115.0, r_dmg, 200.0, Color.html("#FFD24A"), source, enemies)
+		_fire_entity_hooks(source, "on_reaction", e, null, enemies)
+
+
+func _fire_entity_hooks(ent: Dictionary, event: String, hit_enemy: Enemy, killed_enemy: Enemy, enemies: Array) -> void:
+	if ent.is_empty():
+		return
+	var hooks: Array = ent.get("hooks", [])
+	if hooks.is_empty():
+		return
+	for hb in hooks:
+		if str(hb.get("event", "")) != event:
+			continue
+		if _events_this_sec >= max_events_per_sec:
+			return
+		_events_this_sec += 1
+		if str(hb.get("hook_id", "")) == "hook_echo":
+			_scheduled.append({"time": _sim_time + 0.65, "kind": "echo_hook", "hb": hb, "source": ent})
+		_execute_hook_binding(hb, ent, hit_enemy, killed_enemy, enemies)
+
+
+func _execute_hook_binding(hb: Dictionary, source: Dictionary, hit_enemy: Enemy, killed_enemy: Enemy, enemies: Array) -> void:
+	var depth := int(hb.get("depth", 0))
+	if depth >= max_recursion_depth:
+		return
+	var sel := str(hb.get("host_selector", ""))
+	if sel.is_empty():
+		sel = InfiniteFirepowerShakerRuntime.smart_default_host(str(hb.get("event", "")), hit_enemy != null and is_instance_valid(hit_enemy) and hit_enemy.is_alive())
+	var targets := _resolve_hosts(sel, source, hit_enemy, killed_enemy, false, enemies)
+	var payload: Array = hb.get("payload", [])
+	_apply_cards_to_hosts(payload, targets, source, enemies, depth + 1)
+
+
+func _trigger_aoe_damage(center: Vector2, radius: float, damage: float, knockback: float, color: Color, source: Dictionary, enemies: Array) -> void:
+	_add_fx("ring", center, center, radius, color, 0.28, 4.0)
+	for e in enemies:
+		if not is_instance_valid(e) or not e.is_alive():
+			continue
+		var d: Vector2 = (e as Enemy).global_position - center
+		var dist: float = d.length()
+		if dist <= radius + e.radius:
+			if knockback > 0.0 and dist > 0.5:
+				e.global_position += (d / dist) * minf(64.0, knockback * 0.14)
+			_deal_damage_to_enemy(e, damage, source, enemies)
+
+
+func _trigger_chain_jump(origin: Vector2, jumps: int, max_range: float, damage: float, source: Dictionary, enemies: Array) -> void:
+	var visited: Dictionary = {}
+	var cur := origin
+	for _j in range(jumps):
+		var best: Enemy = null
+		var best_d := max_range
+		for e in enemies:
+			if not is_instance_valid(e) or not e.is_alive():
+				continue
+			var eid: int = (e as Enemy).get_instance_id()
+			if visited.has(eid):
+				continue
+			var dist: float = (e as Enemy).global_position.distance_to(cur)
+			if dist <= best_d:
+				best_d = dist
+				best = e
+		if best == null:
+			break
+		visited[best.get_instance_id()] = true
+		_add_fx("beam", cur, best.global_position, 4.0, Color.html("#73D7FF"), 0.2, 3.0)
+		_deal_damage_to_enemy(best, damage, source, enemies)
+		cur = best.global_position
+
+
+func _step_enemy_states(delta: float, enemies: Array) -> void:
+	var alive_ids: Dictionary = {}
+	for e in enemies:
+		alive_ids[e.get_instance_id()] = e
+	var dead_keys: Array = []
+	for k in _enemy_states.keys():
+		if not alive_ids.has(k):
+			dead_keys.append(k)
+	for k in dead_keys:
+		_enemy_states.erase(k)
+
+	for k in _enemy_states.keys():
+		var e: Enemy = alive_ids[k]
+		var st: Dictionary = _enemy_states[k]
+		if float(st["stun_timer"]) > 0.0:
+			st["stun_timer"] = maxf(0.0, float(st["stun_timer"]) - delta)
+			e.apply_freeze(0.12)
+		var elems: Dictionary = st["elements"]
+		var expired_e: Array = []
+		for ek in elems.keys():
+			elems[ek] = float(elems[ek]) - delta
+			if float(elems[ek]) <= 0.0:
+				expired_e.append(ek)
+		for ek in expired_e:
+			elems.erase(ek)
+
+
+func _get_enemy_state(e: Enemy) -> Dictionary:
+	var eid: int = (e as Enemy).get_instance_id()
+	if not _enemy_states.has(eid):
+		_enemy_states[eid] = {
+			"elements": {},
+			"components": [],
+			"stun_timer": 0.0,
+			"armor_shred": 0.0,
+			"fragile_mult": 1.0,
+			"heavy_timer": 0.0,
+		}
+	return _enemy_states[eid]
+
+
+func _entity_has_comp(ent: Dictionary, cid: String) -> bool:
+	for c in ent.get("components", []):
+		if str(c["id"]) == cid:
+			return true
+	return false
+
+
+func _enemy_has_comp(st: Dictionary, cid: String) -> bool:
+	for c in st.get("components", []):
+		if str(c["id"]) == cid:
+			return true
+	return false
+
+
+func _target_pos(target: Dictionary) -> Vector2:
+	var ttype := str(target["type"])
+	if ttype == "entity":
+		return (target["ref"] as Dictionary)["pos"]
+	if ttype == "enemy" or ttype == "cat":
+		var n: Node2D = target["ref"]
+		if n != null and is_instance_valid(n):
+			return n.global_position
+	return player.global_position if player != null else Vector2.ZERO
+
+
+func _get_alive_enemies() -> Array:
+	if enemies_provider.is_valid():
+		var arr: Variant = enemies_provider.call()
+		if typeof(arr) == TYPE_ARRAY:
+			var out: Array = []
+			for e in arr:
+				if e != null and is_instance_valid(e) and e.is_alive():
+					out.append(e)
+			return out
+	return []
+
+
+func _find_nearest_enemy(origin: Vector2, enemies: Array, max_dist: float = 99999.0, skip_id: int = -1) -> Enemy:
+	var best: Enemy = null
+	var best_d2 := max_dist * max_dist
+	for e in enemies:
+		if not is_instance_valid(e) or not e.is_alive():
+			continue
+		if skip_id != -1 and e.get_instance_id() == skip_id:
+			continue
+		var d2: float = (e as Enemy).global_position.distance_squared_to(origin)
+		if d2 < best_d2:
+			best_d2 = d2
+			best = e
+	return best
+
+
+func _point_to_segment_dist(p: Vector2, a: Vector2, b: Vector2) -> float:
+	var ab := b - a
+	var l2 := ab.length_squared()
+	if l2 < 0.0001:
+		return p.distance_to(a)
+	var t := clampf((p - a).dot(ab) / l2, 0.0, 1.0)
+	return p.distance_to(a + ab * t)
+
+
+func _free_entity_node(ent: Dictionary) -> void:
+	var b_node: Variant = ent.get("node", null)
+	if b_node != null and is_instance_valid(b_node):
+		(b_node as Node).queue_free()
+	ent["node"] = null
+
+
+func _add_fx(kind: String, pos: Vector2, pos2: Vector2, radius: float, color: Color, life: float, width: float) -> void:
+	if _fx_list.size() >= 48:
+		_fx_list.pop_front()
+	_fx_list.append({
+		"kind": kind,
+		"pos": pos,
+		"pos2": pos2,
+		"radius": radius,
+		"color": color,
+		"life": life,
+		"age": 0.0,
+		"width": width,
+	})
+
+
+func _step_fx(delta: float) -> void:
+	if _fx_list.is_empty():
+		return
+	var kept: Array[Dictionary] = []
+	for fx in _fx_list:
+		fx["age"] = float(fx["age"]) + delta
+		if float(fx["age"]) < float(fx["life"]):
+			kept.append(fx)
+	_fx_list = kept
+	queue_redraw()
+
+
+func _draw() -> void:
+	for fx in _fx_list:
+		var t := clampf(float(fx["age"]) / maxf(0.01, float(fx["life"])), 0.0, 1.0)
+		var c: Color = fx["color"]
+		c.a = (1.0 - t) * 0.85
+		if str(fx["kind"]) == "ring":
+			var r := float(fx["radius"]) * lerpf(0.35, 1.05, t)
+			draw_arc(to_local(fx["pos"]), r, 0.0, TAU, 32, c, float(fx["width"]), true)
+		elif str(fx["kind"]) == "beam":
+			draw_line(to_local(fx["pos"]), to_local(fx["pos2"]), c, float(fx["width"]) * (1.0 - 0.5 * t), true)

@@ -1,0 +1,1222 @@
+{
+  "version": "infinite-firepower-config-v1",
+  "mode_id": "infinite_firepower",
+  "mode_name_zh": "无限火力",
+  "items_file": "items_95_with_rarity.json",
+  "reference_engine": "/workspace/noita-demos-v3/ecs_engine.py",
+  "enemy_catalog_source": "/workspace/meowjito/data/design/enemy_catalog.json",
+  "shaker": {
+    "shaker_load_max": 10,
+    "backpack_unlimited": true,
+    "draw_mode": "random_up_to_load_max",
+    "draw_note": "每次装填从无限背包中随机（不重复）抽取最多 10 张组成一杯；背包不足 10 张时全部装入。杯内顺序即抽到的顺序，按 v3.5 ShakerRuntime 的 Deck/Hand/Discard 规则结算。",
+    "base_cast_delay": 0.22,
+    "base_recharge_time": 0.45,
+    "auto_fire": true,
+    "reshuffle_after_cast": true
+  },
+  "backpack": {
+    "unlimited": true,
+    "ui": "scrollable_grid",
+    "allow_duplicates": true
+  },
+  "guardrails": {
+    "max_active_entities": 180,
+    "max_damage_mult": 999.0,
+    "max_broadcast_stat_targets": 180,
+    "max_broadcast_spawn_targets": 32,
+    "max_recursion_depth": 3,
+    "max_events_per_sec": 80,
+    "max_attached_components_per_host": 8,
+    "max_hooks_per_host": 6,
+    "max_spawns_per_cast": 48
+  },
+  "xp": {
+    "gem_drop": "every killed enemy drops 1 XP gem worth xp_value (elite: xp_value * elite_xp_mult)",
+    "magnet_radius_px": 140,
+    "magnet_speed_px_s": 520,
+    "pickup_radius_px": 26,
+    "gem_lifetime_s": 0,
+    "curve_formula": "xp_to_next(L) = round(12 + 5.0*(L-1) + 0.34*(L-1)^2)",
+    "curve": [
+      {
+        "level": 1,
+        "xp_to_next": 12,
+        "cumulative_xp": 0
+      },
+      {
+        "level": 2,
+        "xp_to_next": 17,
+        "cumulative_xp": 12
+      },
+      {
+        "level": 3,
+        "xp_to_next": 23,
+        "cumulative_xp": 29
+      },
+      {
+        "level": 4,
+        "xp_to_next": 30,
+        "cumulative_xp": 52
+      },
+      {
+        "level": 5,
+        "xp_to_next": 37,
+        "cumulative_xp": 82
+      },
+      {
+        "level": 6,
+        "xp_to_next": 46,
+        "cumulative_xp": 119
+      },
+      {
+        "level": 7,
+        "xp_to_next": 54,
+        "cumulative_xp": 165
+      },
+      {
+        "level": 8,
+        "xp_to_next": 64,
+        "cumulative_xp": 219
+      },
+      {
+        "level": 9,
+        "xp_to_next": 74,
+        "cumulative_xp": 283
+      },
+      {
+        "level": 10,
+        "xp_to_next": 85,
+        "cumulative_xp": 357
+      },
+      {
+        "level": 11,
+        "xp_to_next": 96,
+        "cumulative_xp": 442
+      },
+      {
+        "level": 12,
+        "xp_to_next": 108,
+        "cumulative_xp": 538
+      },
+      {
+        "level": 13,
+        "xp_to_next": 121,
+        "cumulative_xp": 646
+      },
+      {
+        "level": 14,
+        "xp_to_next": 134,
+        "cumulative_xp": 767
+      },
+      {
+        "level": 15,
+        "xp_to_next": 149,
+        "cumulative_xp": 901
+      },
+      {
+        "level": 16,
+        "xp_to_next": 164,
+        "cumulative_xp": 1050
+      },
+      {
+        "level": 17,
+        "xp_to_next": 179,
+        "cumulative_xp": 1214
+      },
+      {
+        "level": 18,
+        "xp_to_next": 195,
+        "cumulative_xp": 1393
+      },
+      {
+        "level": 19,
+        "xp_to_next": 212,
+        "cumulative_xp": 1588
+      },
+      {
+        "level": 20,
+        "xp_to_next": 230,
+        "cumulative_xp": 1800
+      },
+      {
+        "level": 21,
+        "xp_to_next": 248,
+        "cumulative_xp": 2030
+      },
+      {
+        "level": 22,
+        "xp_to_next": 267,
+        "cumulative_xp": 2278
+      },
+      {
+        "level": 23,
+        "xp_to_next": 287,
+        "cumulative_xp": 2545
+      },
+      {
+        "level": 24,
+        "xp_to_next": 307,
+        "cumulative_xp": 2832
+      },
+      {
+        "level": 25,
+        "xp_to_next": 328,
+        "cumulative_xp": 3139
+      },
+      {
+        "level": 26,
+        "xp_to_next": 350,
+        "cumulative_xp": 3467
+      },
+      {
+        "level": 27,
+        "xp_to_next": 372,
+        "cumulative_xp": 3817
+      },
+      {
+        "level": 28,
+        "xp_to_next": 395,
+        "cumulative_xp": 4189
+      },
+      {
+        "level": 29,
+        "xp_to_next": 419,
+        "cumulative_xp": 4584
+      },
+      {
+        "level": 30,
+        "xp_to_next": 443,
+        "cumulative_xp": 5003
+      },
+      {
+        "level": 31,
+        "xp_to_next": 468,
+        "cumulative_xp": 5446
+      },
+      {
+        "level": 32,
+        "xp_to_next": 494,
+        "cumulative_xp": 5914
+      },
+      {
+        "level": 33,
+        "xp_to_next": 520,
+        "cumulative_xp": 6408
+      },
+      {
+        "level": 34,
+        "xp_to_next": 547,
+        "cumulative_xp": 6928
+      },
+      {
+        "level": 35,
+        "xp_to_next": 575,
+        "cumulative_xp": 7475
+      },
+      {
+        "level": 36,
+        "xp_to_next": 604,
+        "cumulative_xp": 8050
+      },
+      {
+        "level": 37,
+        "xp_to_next": 633,
+        "cumulative_xp": 8654
+      },
+      {
+        "level": 38,
+        "xp_to_next": 662,
+        "cumulative_xp": 9287
+      },
+      {
+        "level": 39,
+        "xp_to_next": 693,
+        "cumulative_xp": 9949
+      },
+      {
+        "level": 40,
+        "xp_to_next": 724,
+        "cumulative_xp": 10642
+      },
+      {
+        "level": 41,
+        "xp_to_next": 756,
+        "cumulative_xp": 11366
+      },
+      {
+        "level": 42,
+        "xp_to_next": 789,
+        "cumulative_xp": 12122
+      },
+      {
+        "level": 43,
+        "xp_to_next": 822,
+        "cumulative_xp": 12911
+      },
+      {
+        "level": 44,
+        "xp_to_next": 856,
+        "cumulative_xp": 13733
+      },
+      {
+        "level": 45,
+        "xp_to_next": 890,
+        "cumulative_xp": 14589
+      },
+      {
+        "level": 46,
+        "xp_to_next": 926,
+        "cumulative_xp": 15479
+      },
+      {
+        "level": 47,
+        "xp_to_next": 961,
+        "cumulative_xp": 16405
+      },
+      {
+        "level": 48,
+        "xp_to_next": 998,
+        "cumulative_xp": 17366
+      },
+      {
+        "level": 49,
+        "xp_to_next": 1035,
+        "cumulative_xp": 18364
+      },
+      {
+        "level": 50,
+        "xp_to_next": 1073,
+        "cumulative_xp": 19399
+      }
+    ]
+  },
+  "level_up": {
+    "max_level": 50,
+    "full_heal_on_level_up": true,
+    "choices_per_level": 3,
+    "no_duplicate_in_same_3pick": true,
+    "pause_game_during_pick": true,
+    "allow_skip": false,
+    "picked_card_goes_to": "backpack",
+    "rarity_probability_by_level": {
+      "lv1_3": {
+        "common": 0.62,
+        "uncommon": 0.3,
+        "rare": 0.07,
+        "epic": 0.01,
+        "legendary": 0.0
+      },
+      "lv4_7": {
+        "common": 0.45,
+        "uncommon": 0.35,
+        "rare": 0.15,
+        "epic": 0.045,
+        "legendary": 0.005
+      },
+      "lv8_12": {
+        "common": 0.3,
+        "uncommon": 0.34,
+        "rare": 0.24,
+        "epic": 0.1,
+        "legendary": 0.02
+      },
+      "lv13_plus": {
+        "common": 0.2,
+        "uncommon": 0.3,
+        "rare": 0.3,
+        "epic": 0.15,
+        "legendary": 0.05
+      }
+    },
+    "band_rule": "level<=3 lv1_3; 4..7 lv4_7; 8..12 lv8_12; >=13 lv13_plus",
+    "pity": {
+      "after_levels_without_rare_plus": 4,
+      "guarantee": "rare",
+      "note": "连续 4 次升级没出现稀有及以上时，下一次 3 选 1 至少 1 张稀有+"
+    },
+    "carrier_guarantee": {
+      "until_level": 3,
+      "min_carriers_in_pick_if_backpack_carriers_lt": 2,
+      "note": "前 3 级若背包载体少于 2 张，3 选 1 至少给 1 张载体，避免抽不到子弹"
+    }
+  },
+  "enemy_scaling": {
+    "hp_mult": 3.0,
+    "hp_mult_note": "目录原始 HP 面向旧版 2.5 基础伤害；v3.5 直线弹 18 伤害，统一乘 hp_mult=3.0 后 Lv1 泥团怪 15 HP（直线弹 1 发秒），小 Boss 级随等级成长为中后期压力。",
+    "contact_damage_scale_per_level": 0.04
+  },
+  "enemy_roster": [
+    {
+      "id": "day_mud_slime",
+      "name": "泥团怪",
+      "faction": "day_wild",
+      "catalog_tier": "normal",
+      "behavior_type": "wander_chase",
+      "base_hp": 5,
+      "move_speed": 75,
+      "radius": 18,
+      "contact_damage": 6,
+      "strength_tier": 1,
+      "min_level": 1,
+      "base_weight": 50,
+      "xp_value": 1,
+      "hp_scale_per_level": 0.1,
+      "hp_formula": "base_hp * hp_mult * (1 + hp_scale_per_level * (level - 1))",
+      "is_boss_event": false
+    },
+    {
+      "id": "day_tin_beetle",
+      "name": "锡壳虫",
+      "faction": "day_wild",
+      "catalog_tier": "normal",
+      "behavior_type": "shell_guard",
+      "base_hp": 10,
+      "move_speed": 65,
+      "radius": 20,
+      "contact_damage": 7,
+      "strength_tier": 2,
+      "min_level": 2,
+      "base_weight": 26,
+      "xp_value": 2,
+      "hp_scale_per_level": 0.11,
+      "hp_formula": "base_hp * hp_mult * (1 + hp_scale_per_level * (level - 1))",
+      "is_boss_event": false
+    },
+    {
+      "id": "day_fruit_mouse",
+      "name": "逃跑果鼠",
+      "faction": "day_wild",
+      "catalog_tier": "normal",
+      "behavior_type": "flee_away_from_bar",
+      "base_hp": 6,
+      "move_speed": 155,
+      "radius": 14,
+      "contact_damage": 0,
+      "strength_tier": 1,
+      "min_level": 1,
+      "base_weight": 22,
+      "xp_value": 1,
+      "hp_scale_per_level": 0.1,
+      "hp_formula": "base_hp * hp_mult * (1 + hp_scale_per_level * (level - 1))",
+      "is_boss_event": false
+    },
+    {
+      "id": "day_thorn_vine",
+      "name": "刺藤怪",
+      "faction": "day_wild",
+      "catalog_tier": "normal",
+      "behavior_type": "slow_patch_caster",
+      "base_hp": 9,
+      "move_speed": 45,
+      "radius": 20,
+      "contact_damage": 6,
+      "strength_tier": 2,
+      "min_level": 2,
+      "base_weight": 24,
+      "xp_value": 2,
+      "hp_scale_per_level": 0.11,
+      "hp_formula": "base_hp * hp_mult * (1 + hp_scale_per_level * (level - 1))",
+      "is_boss_event": false
+    },
+    {
+      "id": "sin_day1_sloth",
+      "name": "懒惰化身",
+      "faction": "day_sin_boss",
+      "catalog_tier": "miniboss",
+      "behavior_type": "sin_sloth",
+      "base_hp": 36,
+      "move_speed": 52,
+      "radius": 30,
+      "contact_damage": 12,
+      "strength_tier": 3,
+      "min_level": 6,
+      "base_weight": 8,
+      "xp_value": 8,
+      "hp_scale_per_level": 0.12,
+      "hp_formula": "base_hp * hp_mult * (1 + hp_scale_per_level * (level - 1))",
+      "is_boss_event": false
+    },
+    {
+      "id": "sin_day2_greed",
+      "name": "贪婪化身",
+      "faction": "day_sin_boss",
+      "catalog_tier": "miniboss",
+      "behavior_type": "sin_greed",
+      "base_hp": 42,
+      "move_speed": 135,
+      "radius": 28,
+      "contact_damage": 10,
+      "strength_tier": 3,
+      "min_level": 7,
+      "base_weight": 8,
+      "xp_value": 9,
+      "hp_scale_per_level": 0.12,
+      "hp_formula": "base_hp * hp_mult * (1 + hp_scale_per_level * (level - 1))",
+      "is_boss_event": false
+    },
+    {
+      "id": "sin_day3_gluttony",
+      "name": "暴食化身",
+      "faction": "day_sin_boss",
+      "catalog_tier": "miniboss",
+      "behavior_type": "sin_gluttony",
+      "base_hp": 54,
+      "move_speed": 78,
+      "radius": 32,
+      "contact_damage": 14,
+      "strength_tier": 4,
+      "min_level": 9,
+      "base_weight": 7,
+      "xp_value": 10,
+      "hp_scale_per_level": 0.13,
+      "hp_formula": "base_hp * hp_mult * (1 + hp_scale_per_level * (level - 1))",
+      "is_boss_event": false
+    },
+    {
+      "id": "sin_day4_envy",
+      "name": "嫉妒化身",
+      "faction": "day_sin_boss",
+      "catalog_tier": "miniboss",
+      "behavior_type": "sin_envy",
+      "base_hp": 58,
+      "move_speed": 105,
+      "radius": 26,
+      "contact_damage": 12,
+      "strength_tier": 4,
+      "min_level": 10,
+      "base_weight": 7,
+      "xp_value": 11,
+      "hp_scale_per_level": 0.13,
+      "hp_formula": "base_hp * hp_mult * (1 + hp_scale_per_level * (level - 1))",
+      "is_boss_event": false
+    },
+    {
+      "id": "sin_day5_lust",
+      "name": "色欲化身",
+      "faction": "day_sin_boss",
+      "catalog_tier": "miniboss",
+      "behavior_type": "sin_lust",
+      "base_hp": 62,
+      "move_speed": 96,
+      "radius": 26,
+      "contact_damage": 11,
+      "strength_tier": 4,
+      "min_level": 11,
+      "base_weight": 7,
+      "xp_value": 12,
+      "hp_scale_per_level": 0.13,
+      "hp_formula": "base_hp * hp_mult * (1 + hp_scale_per_level * (level - 1))",
+      "is_boss_event": false
+    },
+    {
+      "id": "sin_day6_wrath",
+      "name": "暴怒化身",
+      "faction": "day_sin_boss",
+      "catalog_tier": "miniboss",
+      "behavior_type": "sin_wrath",
+      "base_hp": 80,
+      "move_speed": 88,
+      "radius": 32,
+      "contact_damage": 16,
+      "strength_tier": 4,
+      "min_level": 13,
+      "base_weight": 6,
+      "xp_value": 14,
+      "hp_scale_per_level": 0.13,
+      "hp_formula": "base_hp * hp_mult * (1 + hp_scale_per_level * (level - 1))",
+      "is_boss_event": false
+    },
+    {
+      "id": "sin_day7_pride",
+      "name": "傲慢化身",
+      "faction": "day_sin_boss",
+      "catalog_tier": "miniboss",
+      "behavior_type": "sin_pride",
+      "base_hp": 96,
+      "move_speed": 92,
+      "radius": 34,
+      "contact_damage": 16,
+      "strength_tier": 5,
+      "min_level": 15,
+      "base_weight": 5,
+      "xp_value": 18,
+      "hp_scale_per_level": 0.14,
+      "hp_formula": "base_hp * hp_mult * (1 + hp_scale_per_level * (level - 1))",
+      "is_boss_event": false
+    },
+    {
+      "id": "night_imp",
+      "name": "小恶魔",
+      "faction": "night_demon",
+      "catalog_tier": "normal",
+      "behavior_type": "rush_player_or_bar",
+      "base_hp": 5,
+      "move_speed": 95,
+      "radius": 17,
+      "contact_damage": 8,
+      "strength_tier": 1,
+      "min_level": 1,
+      "base_weight": 40,
+      "xp_value": 1,
+      "hp_scale_per_level": 0.1,
+      "hp_formula": "base_hp * hp_mult * (1 + hp_scale_per_level * (level - 1))",
+      "is_boss_event": false
+    },
+    {
+      "id": "night_wine_imp",
+      "name": "偷酒飞小鬼",
+      "faction": "night_demon",
+      "catalog_tier": "normal",
+      "behavior_type": "steal_wine",
+      "base_hp": 3,
+      "move_speed": 148,
+      "radius": 14,
+      "contact_damage": 5,
+      "strength_tier": 1,
+      "min_level": 1,
+      "base_weight": 30,
+      "xp_value": 1,
+      "hp_scale_per_level": 0.1,
+      "hp_formula": "base_hp * hp_mult * (1 + hp_scale_per_level * (level - 1))",
+      "is_boss_event": false
+    },
+    {
+      "id": "night_shell_demon",
+      "name": "甲壳恶魔",
+      "faction": "night_demon",
+      "catalog_tier": "normal",
+      "behavior_type": "front_armor_tank",
+      "base_hp": 16,
+      "move_speed": 52,
+      "radius": 24,
+      "contact_damage": 12,
+      "strength_tier": 3,
+      "min_level": 5,
+      "base_weight": 16,
+      "xp_value": 3,
+      "hp_scale_per_level": 0.12,
+      "hp_formula": "base_hp * hp_mult * (1 + hp_scale_per_level * (level - 1))",
+      "is_boss_event": false
+    },
+    {
+      "id": "night_hopper_demon",
+      "name": "跳角恶魔",
+      "faction": "night_demon",
+      "catalog_tier": "normal",
+      "behavior_type": "zigzag_hop_steal",
+      "base_hp": 6,
+      "move_speed": 115,
+      "radius": 17,
+      "contact_damage": 8,
+      "strength_tier": 2,
+      "min_level": 3,
+      "base_weight": 22,
+      "xp_value": 2,
+      "hp_scale_per_level": 0.11,
+      "hp_formula": "base_hp * hp_mult * (1 + hp_scale_per_level * (level - 1))",
+      "is_boss_event": false
+    },
+    {
+      "id": "night_pyro_demon",
+      "name": "掷火恶魔",
+      "faction": "night_demon",
+      "catalog_tier": "normal",
+      "behavior_type": "ranged_fire_pool",
+      "base_hp": 8,
+      "move_speed": 80,
+      "radius": 18,
+      "contact_damage": 7,
+      "strength_tier": 2,
+      "min_level": 3,
+      "base_weight": 18,
+      "xp_value": 2,
+      "hp_scale_per_level": 0.11,
+      "hp_formula": "base_hp * hp_mult * (1 + hp_scale_per_level * (level - 1))",
+      "is_boss_event": false
+    },
+    {
+      "id": "night_ooze_demon",
+      "name": "黏液恶魔",
+      "faction": "night_demon",
+      "catalog_tier": "normal",
+      "behavior_type": "death_slow_puddle",
+      "base_hp": 9,
+      "move_speed": 72,
+      "radius": 20,
+      "contact_damage": 9,
+      "strength_tier": 2,
+      "min_level": 4,
+      "base_weight": 18,
+      "xp_value": 2,
+      "hp_scale_per_level": 0.11,
+      "hp_formula": "base_hp * hp_mult * (1 + hp_scale_per_level * (level - 1))",
+      "is_boss_event": false
+    },
+    {
+      "id": "night_elite_shell_demon",
+      "name": "大号甲壳恶魔",
+      "faction": "night_demon",
+      "catalog_tier": "elite",
+      "behavior_type": "front_armor_tank",
+      "base_hp": 52,
+      "move_speed": 46,
+      "radius": 34,
+      "contact_damage": 16,
+      "strength_tier": 4,
+      "min_level": 12,
+      "base_weight": 6,
+      "xp_value": 14,
+      "hp_scale_per_level": 0.13,
+      "hp_formula": "base_hp * hp_mult * (1 + hp_scale_per_level * (level - 1))",
+      "is_boss_event": false
+    },
+    {
+      "id": "boss_day7_archdemon",
+      "name": "大恶魔",
+      "faction": "night_demon",
+      "catalog_tier": "boss",
+      "behavior_type": "archdemon_3phase",
+      "base_hp": 220,
+      "move_speed": 58,
+      "radius": 46,
+      "contact_damage": 20,
+      "strength_tier": 5,
+      "min_level": 18,
+      "base_weight": 2,
+      "xp_value": 60,
+      "hp_scale_per_level": 0.14,
+      "hp_formula": "base_hp * hp_mult * (1 + hp_scale_per_level * (level - 1))",
+      "is_boss_event": true
+    }
+  ],
+  "density_curve": [
+    {
+      "level": 1,
+      "spawn_interval_s": 1.1,
+      "max_alive": 10,
+      "burst_size": 1
+    },
+    {
+      "level": 2,
+      "spawn_interval_s": 1.025,
+      "max_alive": 12,
+      "burst_size": 1
+    },
+    {
+      "level": 3,
+      "spawn_interval_s": 0.95,
+      "max_alive": 13,
+      "burst_size": 2
+    },
+    {
+      "level": 4,
+      "spawn_interval_s": 0.875,
+      "max_alive": 14,
+      "burst_size": 2
+    },
+    {
+      "level": 5,
+      "spawn_interval_s": 0.8,
+      "max_alive": 16,
+      "burst_size": 2
+    },
+    {
+      "level": 6,
+      "spawn_interval_s": 0.75,
+      "max_alive": 18,
+      "burst_size": 2
+    },
+    {
+      "level": 7,
+      "spawn_interval_s": 0.7,
+      "max_alive": 20,
+      "burst_size": 2
+    },
+    {
+      "level": 8,
+      "spawn_interval_s": 0.65,
+      "max_alive": 22,
+      "burst_size": 3
+    },
+    {
+      "level": 9,
+      "spawn_interval_s": 0.6,
+      "max_alive": 24,
+      "burst_size": 3
+    },
+    {
+      "level": 10,
+      "spawn_interval_s": 0.55,
+      "max_alive": 26,
+      "burst_size": 3
+    },
+    {
+      "level": 11,
+      "spawn_interval_s": 0.52,
+      "max_alive": 28,
+      "burst_size": 3
+    },
+    {
+      "level": 12,
+      "spawn_interval_s": 0.49,
+      "max_alive": 30,
+      "burst_size": 3
+    },
+    {
+      "level": 13,
+      "spawn_interval_s": 0.46,
+      "max_alive": 32,
+      "burst_size": 4
+    },
+    {
+      "level": 14,
+      "spawn_interval_s": 0.43,
+      "max_alive": 34,
+      "burst_size": 4
+    },
+    {
+      "level": 15,
+      "spawn_interval_s": 0.4,
+      "max_alive": 36,
+      "burst_size": 4
+    },
+    {
+      "level": 16,
+      "spawn_interval_s": 0.384,
+      "max_alive": 38,
+      "burst_size": 4
+    },
+    {
+      "level": 17,
+      "spawn_interval_s": 0.368,
+      "max_alive": 41,
+      "burst_size": 4
+    },
+    {
+      "level": 18,
+      "spawn_interval_s": 0.352,
+      "max_alive": 43,
+      "burst_size": 5
+    },
+    {
+      "level": 19,
+      "spawn_interval_s": 0.336,
+      "max_alive": 46,
+      "burst_size": 5
+    },
+    {
+      "level": 20,
+      "spawn_interval_s": 0.32,
+      "max_alive": 48,
+      "burst_size": 5
+    },
+    {
+      "level": 21,
+      "spawn_interval_s": 0.312,
+      "max_alive": 50,
+      "burst_size": 5
+    },
+    {
+      "level": 22,
+      "spawn_interval_s": 0.304,
+      "max_alive": 51,
+      "burst_size": 5
+    },
+    {
+      "level": 23,
+      "spawn_interval_s": 0.296,
+      "max_alive": 53,
+      "burst_size": 5
+    },
+    {
+      "level": 24,
+      "spawn_interval_s": 0.288,
+      "max_alive": 54,
+      "burst_size": 5
+    },
+    {
+      "level": 25,
+      "spawn_interval_s": 0.28,
+      "max_alive": 56,
+      "burst_size": 6
+    },
+    {
+      "level": 26,
+      "spawn_interval_s": 0.272,
+      "max_alive": 58,
+      "burst_size": 6
+    },
+    {
+      "level": 27,
+      "spawn_interval_s": 0.264,
+      "max_alive": 59,
+      "burst_size": 6
+    },
+    {
+      "level": 28,
+      "spawn_interval_s": 0.256,
+      "max_alive": 61,
+      "burst_size": 6
+    },
+    {
+      "level": 29,
+      "spawn_interval_s": 0.248,
+      "max_alive": 62,
+      "burst_size": 6
+    },
+    {
+      "level": 30,
+      "spawn_interval_s": 0.24,
+      "max_alive": 64,
+      "burst_size": 6
+    },
+    {
+      "level": 31,
+      "spawn_interval_s": 0.238,
+      "max_alive": 65,
+      "burst_size": 6
+    },
+    {
+      "level": 32,
+      "spawn_interval_s": 0.236,
+      "max_alive": 66,
+      "burst_size": 6
+    },
+    {
+      "level": 33,
+      "spawn_interval_s": 0.234,
+      "max_alive": 66,
+      "burst_size": 6
+    },
+    {
+      "level": 34,
+      "spawn_interval_s": 0.232,
+      "max_alive": 67,
+      "burst_size": 6
+    },
+    {
+      "level": 35,
+      "spawn_interval_s": 0.23,
+      "max_alive": 68,
+      "burst_size": 6
+    },
+    {
+      "level": 36,
+      "spawn_interval_s": 0.228,
+      "max_alive": 69,
+      "burst_size": 7
+    },
+    {
+      "level": 37,
+      "spawn_interval_s": 0.226,
+      "max_alive": 70,
+      "burst_size": 7
+    },
+    {
+      "level": 38,
+      "spawn_interval_s": 0.224,
+      "max_alive": 70,
+      "burst_size": 7
+    },
+    {
+      "level": 39,
+      "spawn_interval_s": 0.222,
+      "max_alive": 71,
+      "burst_size": 7
+    },
+    {
+      "level": 40,
+      "spawn_interval_s": 0.22,
+      "max_alive": 72,
+      "burst_size": 7
+    },
+    {
+      "level": 41,
+      "spawn_interval_s": 0.218,
+      "max_alive": 73,
+      "burst_size": 7
+    },
+    {
+      "level": 42,
+      "spawn_interval_s": 0.216,
+      "max_alive": 74,
+      "burst_size": 7
+    },
+    {
+      "level": 43,
+      "spawn_interval_s": 0.214,
+      "max_alive": 74,
+      "burst_size": 7
+    },
+    {
+      "level": 44,
+      "spawn_interval_s": 0.212,
+      "max_alive": 75,
+      "burst_size": 7
+    },
+    {
+      "level": 45,
+      "spawn_interval_s": 0.21,
+      "max_alive": 76,
+      "burst_size": 8
+    },
+    {
+      "level": 46,
+      "spawn_interval_s": 0.208,
+      "max_alive": 77,
+      "burst_size": 8
+    },
+    {
+      "level": 47,
+      "spawn_interval_s": 0.206,
+      "max_alive": 78,
+      "burst_size": 8
+    },
+    {
+      "level": 48,
+      "spawn_interval_s": 0.204,
+      "max_alive": 78,
+      "burst_size": 8
+    },
+    {
+      "level": 49,
+      "spawn_interval_s": 0.202,
+      "max_alive": 79,
+      "burst_size": 8
+    },
+    {
+      "level": 50,
+      "spawn_interval_s": 0.2,
+      "max_alive": 80,
+      "burst_size": 8
+    }
+  ],
+  "elite": {
+    "chance_curve": [
+      {
+        "level": 1,
+        "elite_chance": 0.0
+      },
+      {
+        "level": 2,
+        "elite_chance": 0.02
+      },
+      {
+        "level": 3,
+        "elite_chance": 0.04
+      },
+      {
+        "level": 4,
+        "elite_chance": 0.056
+      },
+      {
+        "level": 5,
+        "elite_chance": 0.072
+      },
+      {
+        "level": 6,
+        "elite_chance": 0.088
+      },
+      {
+        "level": 7,
+        "elite_chance": 0.104
+      },
+      {
+        "level": 8,
+        "elite_chance": 0.12
+      },
+      {
+        "level": 9,
+        "elite_chance": 0.139
+      },
+      {
+        "level": 10,
+        "elite_chance": 0.157
+      },
+      {
+        "level": 11,
+        "elite_chance": 0.176
+      },
+      {
+        "level": 12,
+        "elite_chance": 0.194
+      },
+      {
+        "level": 13,
+        "elite_chance": 0.213
+      },
+      {
+        "level": 14,
+        "elite_chance": 0.231
+      },
+      {
+        "level": 15,
+        "elite_chance": 0.25
+      },
+      {
+        "level": 16,
+        "elite_chance": 0.26
+      },
+      {
+        "level": 17,
+        "elite_chance": 0.27
+      },
+      {
+        "level": 18,
+        "elite_chance": 0.28
+      },
+      {
+        "level": 19,
+        "elite_chance": 0.29
+      },
+      {
+        "level": 20,
+        "elite_chance": 0.3
+      },
+      {
+        "level": 21,
+        "elite_chance": 0.31
+      },
+      {
+        "level": 22,
+        "elite_chance": 0.32
+      },
+      {
+        "level": 23,
+        "elite_chance": 0.33
+      },
+      {
+        "level": 24,
+        "elite_chance": 0.34
+      },
+      {
+        "level": 25,
+        "elite_chance": 0.35
+      },
+      {
+        "level": 26,
+        "elite_chance": 0.35
+      },
+      {
+        "level": 27,
+        "elite_chance": 0.35
+      },
+      {
+        "level": 28,
+        "elite_chance": 0.35
+      },
+      {
+        "level": 29,
+        "elite_chance": 0.35
+      },
+      {
+        "level": 30,
+        "elite_chance": 0.35
+      },
+      {
+        "level": 31,
+        "elite_chance": 0.35
+      },
+      {
+        "level": 32,
+        "elite_chance": 0.35
+      },
+      {
+        "level": 33,
+        "elite_chance": 0.35
+      },
+      {
+        "level": 34,
+        "elite_chance": 0.35
+      },
+      {
+        "level": 35,
+        "elite_chance": 0.35
+      },
+      {
+        "level": 36,
+        "elite_chance": 0.35
+      },
+      {
+        "level": 37,
+        "elite_chance": 0.35
+      },
+      {
+        "level": 38,
+        "elite_chance": 0.35
+      },
+      {
+        "level": 39,
+        "elite_chance": 0.35
+      },
+      {
+        "level": 40,
+        "elite_chance": 0.35
+      },
+      {
+        "level": 41,
+        "elite_chance": 0.35
+      },
+      {
+        "level": 42,
+        "elite_chance": 0.35
+      },
+      {
+        "level": 43,
+        "elite_chance": 0.35
+      },
+      {
+        "level": 44,
+        "elite_chance": 0.35
+      },
+      {
+        "level": 45,
+        "elite_chance": 0.35
+      },
+      {
+        "level": 46,
+        "elite_chance": 0.35
+      },
+      {
+        "level": 47,
+        "elite_chance": 0.35
+      },
+      {
+        "level": 48,
+        "elite_chance": 0.35
+      },
+      {
+        "level": 49,
+        "elite_chance": 0.35
+      },
+      {
+        "level": 50,
+        "elite_chance": 0.35
+      }
+    ],
+    "elite_hp_mult": 3.2,
+    "elite_scale": 1.38,
+    "elite_xp_mult": 4.0,
+    "elite_speed_mult": 1.12,
+    "elite_aura_hex": "#FFD24A",
+    "elite_contact_damage_mult": 1.5,
+    "guaranteed_bonus_drop": {
+      "min_rarity": "rare",
+      "kind": "xp_or_card",
+      "bonus_xp": 12,
+      "card_chance": 0.25
+    },
+    "never_elite": [
+      "boss_day7_archdemon"
+    ]
+  },
+  "boss_events": [
+    {
+      "level": 18,
+      "enemy_id": "boss_day7_archdemon",
+      "repeat_every_levels": 8,
+      "max_concurrent": 1
+    }
+  ]
+}
