@@ -1,0 +1,1511 @@
+extends CanvasLayer
+class_name PerspectiveStage3D
+
+## Don't Starve style true 3D perspective stage over the 2D gameplay simulation.
+## - Gameplay (movement, collisions, AI, bullets, saves, tests) stays 2D in CombatRun.
+## - This CanvasLayer renders the entire scene with a real perspective Camera3D:
+##   tiled 3D ground, converging camp grid/fence/bar/chest, upright billboards for
+##   the live CatVisual, enemies, turrets, pickups, bottles, bullets, and dense
+##   soft-edge 3D ground clouds that the cat genuinely walks behind and in front of.
+
+const WORLD_SCALE := 0.01 ## 100 2D px = 1.0 3D unit
+const CAMERA_FOV := 48.0
+const CAMERA_PITCH_DEG := 43.0
+const CAMERA_DISTANCE := 13.4
+const CAMERA_FOLLOW_SPEED := 14.0
+
+const TILE_WORLD_SIZE := 460.0
+const GROUND_SIZE := 56.0 ## 5600 px square, snapped every tile
+
+## 3D cloud grid spacing (world px). Dense, soft, low-profile ground clouds.
+## Row spacing doubled (46 -> 90) to halve on-screen cloud layers; each ridge body is extended downward to stay seamless.
+const CLOUD_ROW_SPACING := 90.0
+const CLOUD_COL_SPACING := 684.0 ## 380 * 1.8: wider columns for horizontally stretched ridges
+const CLOUD_PUFF_SCALE := 1.35
+## Horizontal stretch of each ridge (1.8x) so crests become wide, relaxed cotton lumps instead of dense small folds.
+const CLOUD_X_STRETCH := 1.8
+const CLOUD_Y_RATIO := 2.0
+const CLOUD_TEX_W := 512.0
+const CLOUD_TEX_H := 124.0
+const CLOUD_TEX_BASE_Y := 70.0
+const RIDGE_CROP_TOP := 114
+## Extra solid cloud belly below the base (texture px) so doubled row spacing stays seamless.
+const RIDGE_BODY_EXTEND := 50.0
+## Baked ridge texture resolution scale (0.5 = half width and height); sprite pixel_size compensates.
+const CLOUD_TEX_RES_SCALE := 0.5
+## Downward shift of cloud billboards in texture px (0 = no shift).
+const CLOUD_LOWER_PX := 0.0
+## Crest height multiplier: lowers cloud tops to about the cat's lower legs while bodies still overlap.
+const CLOUD_CREST_MUL := 0.80
+## While clouds are on, the cloud-sea base plane and every ridge sink together by
+## this many 3D units, so ridge tops only reach the cat's knees (~20% of its height).
+const CLOUD_SEA_SINK := 0.66
+const CLOUD_BEHIND_LIMIT := -10.0
+const CLOUD_PRESS_SINK := 0.16
+const CLOUD_PRESS_SHRINK_Y := 0.30
+const CLOUD_PRESS_SHRINK_X := 0.16
+const CLOUD_PRESS_RESPONSE := 9.0
+const CLOUD_BUCKET := 160.0
+
+## Cat mirror SubViewport size (px).
+const CAT_VP_W := 220
+const CAT_VP_H := 260
+const CAT_VP_ORIGIN := Vector2(110.0, 174.0)
+
+var player: Player
+var cloud_ground: CloudGround
+var camp_layout: CampLayout
+var turret_system: TurretSystem
+var day_night: DayNightCycle
+var entities_node: Node2D
+var bullets_node: Node2D
+var ground_layer: Node2D
+var loot_layer: Node2D
+var bottle_layer: Node2D
+var camera_2d: Camera2D
+var sandbox_mode: bool = false
+
+var cloud_effect_enabled: bool = true
+
+var _container: SubViewportContainer
+var _viewport: SubViewport
+var _world_root: Node3D
+var _camera_3d: Camera3D
+var _world_env: WorldEnvironment
+var _env: Environment
+
+var _ground_mesh: MeshInstance3D
+var _ground_mat: StandardMaterial3D
+var _floor_tex_3d: Texture2D
+var _last_ground_on: int = -1
+var _camp_root: Node3D
+var _camp_lines_mesh: MeshInstance3D
+var _camp_fence_posts: Node3D
+var _bar_mesh: MeshInstance3D
+var _chest_mesh: MeshInstance3D
+var _bar_bottles: Array[Node3D] = []
+var _last_camp_sig: String = ""
+
+## Cat mirror SubViewport -> upright Sprite3D billboard
+var _cat_vp: SubViewport
+var _cat_mirror: CatVisual
+var _player_sprite: Sprite3D
+var _player_shadow: MeshInstance3D
+var _player_hp_bg: MeshInstance3D
+var _player_hp_fill: MeshInstance3D
+
+## Pooled 3D clouds
+var _cloud_root: Node3D
+var _cloud_slots: Array[CloudSlot3D] = []
+var _cloud_free: Array[int] = []
+var _cloud_active: Dictionary = {}
+var _cloud_textures: Array[Texture2D] = []
+var _press_buckets: Dictionary = {}
+var _visible_cloud_count: int = 0
+var _cloud_time: float = 0.0
+
+## Pooled dynamic entity billboards
+var _entity_root: Node3D
+var _enemy_pool: Array[EnemyVis3D] = []
+var _turret_pool: Array[Sprite3D] = []
+var _pickup_pool: Array[Sprite3D] = []
+var _bullet_pool: Array[BulletVis3D] = []
+var _turret_preview_ring: MeshInstance3D
+var _turret_preview_mat: StandardMaterial3D
+
+## Shared cached procedural textures (baked once per process)
+static var _tex_enemy: Texture2D
+static var _tex_turret: Texture2D
+static var _tex_pickup: Texture2D
+static var _tex_loot: Texture2D
+static var _tex_bottle: Texture2D
+static var _tex_bullet: Texture2D
+static var _tex_shadow: Texture2D
+static var _ridge_day_textures: Array[Texture2D] = []
+static var _ridge_night_textures: Array[Texture2D] = []
+const RIDGE_VARIANTS := 4
+
+var _cam_world: Vector2 = Vector2.ZERO
+var _cam_initialized: bool = false
+var _last_update_usec: int = 0
+var _current_tint: Color = Color.WHITE
+
+
+class CloudSlot3D:
+	var sprite: Sprite3D
+	var key: int = -1
+	var row: int = 0
+	var col: int = 0
+	var world: Vector2 = Vector2.ZERO
+	var base_y: float = 0.0
+	var press: float = 0.0
+	var variant: int = 0
+	var phase: float = 0.0
+	var scale0: float = 1.0
+
+
+class EnemyVis3D:
+	var sprite: Sprite3D
+	var shadow: MeshInstance3D
+	var hp_bg: MeshInstance3D
+	var hp_fill: MeshInstance3D
+	var bottle: Sprite3D
+
+
+class BulletVis3D:
+	var sprite: Sprite3D
+	var shadow: MeshInstance3D
+
+
+func _ready() -> void:
+	name = "PerspectiveStage3D"
+	layer = 1
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	_ensure_shared_textures()
+	_build_viewport()
+	_build_camera_and_env()
+	_build_ground()
+	_build_camp_nodes()
+	_build_cat_mirror()
+	_build_dynamic_roots()
+
+
+func setup(
+	p_player: Player,
+	p_cloud_ground: CloudGround,
+	p_camp: CampLayout,
+	p_turrets: TurretSystem,
+	p_day_night: DayNightCycle,
+	p_entities: Node2D,
+	p_bullets: Node2D,
+	p_ground_layer: Node2D,
+	p_loot_layer: Node2D,
+	p_bottle_layer: Node2D,
+	p_camera_2d: Camera2D,
+	p_sandbox: bool = false
+) -> void:
+	player = p_player
+	cloud_ground = p_cloud_ground
+	camp_layout = p_camp
+	turret_system = p_turrets
+	day_night = p_day_night
+	entities_node = p_entities
+	bullets_node = p_bullets
+	ground_layer = p_ground_layer
+	loot_layer = p_loot_layer
+	bottle_layer = p_bottle_layer
+	camera_2d = p_camera_2d
+	sandbox_mode = p_sandbox
+	if cloud_ground != null:
+		_cloud_textures = _ridge_textures_for_blend()
+		cloud_effect_enabled = cloud_ground.is_cloud_effect_enabled()
+		if _cloud_root != null:
+			_cloud_root.visible = cloud_effect_enabled
+	if player != null and is_instance_valid(player):
+		_cam_world = player.global_position
+		_cam_initialized = true
+	_sync_camera_transform()
+	_rebuild_camp_visuals(true)
+
+
+func set_cloud_effect_enabled(enabled: bool) -> void:
+	cloud_effect_enabled = enabled
+	if _cloud_root != null:
+		_cloud_root.visible = enabled
+
+
+func is_cloud_effect_enabled() -> bool:
+	return cloud_effect_enabled
+
+
+func camera_3d() -> Camera3D:
+	return _camera_3d
+
+
+func visible_cloud_count() -> int:
+	return _visible_cloud_count
+
+
+func last_update_usec() -> int:
+	return _last_update_usec
+
+
+func player_sprite_3d() -> Sprite3D:
+	return _player_sprite
+
+
+func active_3d_clouds() -> Array:
+	var out: Array = []
+	for key in _cloud_active.keys():
+		var slot: CloudSlot3D = _cloud_slots[_cloud_active[key]]
+		if not slot.sprite.visible:
+			continue
+		out.append({
+			"row": slot.row,
+			"col": slot.col,
+			"world": slot.world,
+			"base_y": slot.base_y,
+			"pos_3d": slot.sprite.global_position,
+			"press": slot.press,
+			"modulate": slot.sprite.modulate,
+		})
+	return out
+
+
+func project_world_2d(pos_2d: Vector2, height_y: float = 0.0) -> Vector2:
+	if _camera_3d == null:
+		return Vector2.ZERO
+	return _camera_3d.unproject_position(Vector3(pos_2d.x * WORLD_SCALE, height_y, pos_2d.y * WORLD_SCALE))
+
+
+func camera_depth_of_world_2d(pos_2d: Vector2, height_y: float = 0.0) -> float:
+	if _camera_3d == null:
+		return 0.0
+	var p := Vector3(pos_2d.x * WORLD_SCALE, height_y, pos_2d.y * WORLD_SCALE)
+	var fwd := -_camera_3d.global_transform.basis.z
+	return (p - _camera_3d.global_position).dot(fwd)
+
+
+# ---------------------------------------------------------------- Setup builders
+
+func _build_viewport() -> void:
+	_container = SubViewportContainer.new()
+	_container.name = "PerspectiveViewportContainer"
+	_container.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_container.stretch = true
+	_container.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_container)
+
+	_viewport = SubViewport.new()
+	_viewport.name = "PerspectiveSubViewport"
+	_viewport.own_world_3d = true
+	_viewport.transparent_bg = false
+	_viewport.handle_input_locally = false
+	_viewport.msaa_3d = Viewport.MSAA_DISABLED
+	_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_viewport.size = Vector2i(720, 1280)
+	_container.add_child(_viewport)
+
+	_world_root = Node3D.new()
+	_world_root.name = "World3D"
+	_viewport.add_child(_world_root)
+
+
+func _build_camera_and_env() -> void:
+	_camera_3d = Camera3D.new()
+	_camera_3d.name = "PerspectiveCamera3D"
+	_camera_3d.projection = Camera3D.PROJECTION_PERSPECTIVE
+	_camera_3d.fov = CAMERA_FOV
+	_camera_3d.near = 0.25
+	_camera_3d.far = 90.0
+	_camera_3d.current = true
+	_world_root.add_child(_camera_3d)
+
+	_env = Environment.new()
+	_env.background_mode = Environment.BG_COLOR
+	_env.background_color = Color(0.56, 0.72, 0.88, 1.0)
+	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	_env.ambient_light_color = Color(0.95, 0.96, 1.0, 1.0)
+	_env.ambient_light_energy = 1.0
+	_env.fog_enabled = true
+	_env.fog_mode = Environment.FOG_MODE_DEPTH
+	_env.fog_light_color = Color(0.76, 0.84, 0.94, 1.0)
+	_env.fog_depth_begin = 22.0
+	_env.fog_depth_end = 44.0
+	_env.fog_depth_curve = 1.15
+	_world_env = WorldEnvironment.new()
+	_world_env.name = "WorldEnv3D"
+	_world_env.environment = _env
+	_world_root.add_child(_world_env)
+
+	var sun := DirectionalLight3D.new()
+	sun.name = "SunLight3D"
+	sun.rotation_degrees = Vector3(-54.0, 24.0, 0.0)
+	sun.light_energy = 0.85
+	sun.shadow_enabled = false
+	_world_root.add_child(sun)
+
+
+func _build_ground() -> void:
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(GROUND_SIZE, GROUND_SIZE)
+	_ground_mat = StandardMaterial3D.new()
+	_ground_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var tile_units := TILE_WORLD_SIZE * WORLD_SCALE
+	var repeats := GROUND_SIZE / tile_units
+	_ground_mat.uv1_scale = Vector3(repeats, repeats, 1.0)
+	_ground_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	if ResourceLoader.exists("res://assets/ground/tile_wild_floor.png"):
+		_floor_tex_3d = load("res://assets/ground/tile_wild_floor.png") as Texture2D
+		_ground_mat.albedo_texture = _floor_tex_3d
+		_ground_mat.albedo_color = Color(0.96, 0.94, 0.90, 1.0)
+	else:
+		_ground_mat.albedo_color = Color(0.32, 0.44, 0.28, 1.0)
+	_ground_mesh = MeshInstance3D.new()
+	_ground_mesh.name = "GroundPlane3D"
+	_ground_mesh.mesh = plane
+	_ground_mesh.material_override = _ground_mat
+	_ground_mesh.position = Vector3(0.0, 0.0, 0.0)
+	_world_root.add_child(_ground_mesh)
+
+
+func _build_camp_nodes() -> void:
+	_camp_root = Node3D.new()
+	_camp_root.name = "Camp3D"
+	_world_root.add_child(_camp_root)
+
+	_camp_lines_mesh = MeshInstance3D.new()
+	_camp_lines_mesh.name = "CampGroundLines3D"
+	_camp_root.add_child(_camp_lines_mesh)
+
+	_camp_fence_posts = Node3D.new()
+	_camp_fence_posts.name = "CampFencePosts3D"
+	_camp_root.add_child(_camp_fence_posts)
+
+	# Bar counter (upright 3D wooden counter)
+	_bar_mesh = MeshInstance3D.new()
+	_bar_mesh.name = "BarCounter3D"
+	var bar_box := BoxMesh.new()
+	bar_box.size = Vector3(
+		CampLayout.BAR_COUNTER_SIZE.x * WORLD_SCALE,
+		0.56,
+		CampLayout.BAR_COUNTER_SIZE.y * WORLD_SCALE
+	)
+	var bar_mat := StandardMaterial3D.new()
+	bar_mat.albedo_color = Color(0.38, 0.22, 0.13, 1.0)
+	bar_mat.roughness = 0.85
+	_bar_mesh.mesh = bar_box
+	_bar_mesh.material_override = bar_mat
+	_camp_root.add_child(_bar_mesh)
+
+	# Bar top trim slab
+	var bar_top := MeshInstance3D.new()
+	var top_box := BoxMesh.new()
+	top_box.size = Vector3(
+		(CampLayout.BAR_COUNTER_SIZE.x + 12.0) * WORLD_SCALE,
+		0.08,
+		(CampLayout.BAR_COUNTER_SIZE.y + 12.0) * WORLD_SCALE
+	)
+	var top_mat := StandardMaterial3D.new()
+	top_mat.albedo_color = Color(0.84, 0.64, 0.36, 1.0)
+	bar_top.mesh = top_box
+	bar_top.material_override = top_mat
+	bar_top.position = Vector3(0.0, 0.31, 0.0)
+	_bar_mesh.add_child(bar_top)
+
+	# 3 wine bottles standing on top of the bar counter
+	_bar_bottles.clear()
+	for i in CampLayout.BOTTLE_SLOT_COUNT:
+		var holder := Node3D.new()
+		var spr := Sprite3D.new()
+		spr.texture = _tex_bottle
+		spr.pixel_size = WORLD_SCALE * 1.15
+		spr.offset = Vector2(0.0, 22.0)
+		spr.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		spr.shaded = false
+		spr.transparent = true
+		spr.alpha_cut = SpriteBase3D.ALPHA_CUT_DISABLED
+		holder.add_child(spr)
+		holder.position = Vector3((float(i) - 1.0) * 0.34, 0.36, 0.0)
+		_bar_mesh.add_child(holder)
+		_bar_bottles.append(holder)
+
+	# Storage chest (upright 3D box with gold rim)
+	_chest_mesh = MeshInstance3D.new()
+	_chest_mesh.name = "Chest3D"
+	var cbox := BoxMesh.new()
+	cbox.size = Vector3(0.68, 0.46, 0.50)
+	var cmat := StandardMaterial3D.new()
+	cmat.albedo_color = Color(0.46, 0.29, 0.14, 1.0)
+	_chest_mesh.mesh = cbox
+	_chest_mesh.material_override = cmat
+	var latch := MeshInstance3D.new()
+	var lbox := BoxMesh.new()
+	lbox.size = Vector3(0.72, 0.09, 0.54)
+	var lmat := StandardMaterial3D.new()
+	lmat.albedo_color = Color(0.92, 0.76, 0.34, 1.0)
+	latch.mesh = lbox
+	latch.material_override = lmat
+	latch.position = Vector3(0.0, 0.12, 0.0)
+	_chest_mesh.add_child(latch)
+	_camp_root.add_child(_chest_mesh)
+
+
+func _build_cat_mirror() -> void:
+	_cat_vp = SubViewport.new()
+	_cat_vp.name = "CatMirrorViewport"
+	_cat_vp.size = Vector2i(CAT_VP_W, CAT_VP_H)
+	_cat_vp.transparent_bg = true
+	_cat_vp.handle_input_locally = false
+	_cat_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(_cat_vp)
+
+	_cat_mirror = CatVisual.new()
+	_cat_mirror.name = "CatVisualMirror"
+	_cat_mirror.position = CAT_VP_ORIGIN
+	_cat_vp.add_child(_cat_mirror)
+
+	_player_sprite = Sprite3D.new()
+	_player_sprite.name = "PlayerCat3D"
+	_player_sprite.texture = _cat_vp.get_texture()
+	_player_sprite.pixel_size = WORLD_SCALE
+	# Align CatVisual FOOT_Y (38 px below origin) precisely to y = 0.0 in 3D.
+	var foot_from_top := CAT_VP_ORIGIN.y + CatVisual.FOOT_Y
+	var foot_from_bottom := float(CAT_VP_H) - foot_from_top
+	_player_sprite.offset = Vector2(0.0, float(CAT_VP_H) * 0.5 - foot_from_bottom)
+	_player_sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_player_sprite.shaded = false
+	_player_sprite.transparent = true
+	_player_sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISABLED
+	_player_sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	_world_root.add_child(_player_sprite)
+
+	_player_shadow = _make_shadow_disc(0.62)
+	_world_root.add_child(_player_shadow)
+
+
+func _build_dynamic_roots() -> void:
+	_cloud_root = Node3D.new()
+	_cloud_root.name = "Clouds3D"
+	_world_root.add_child(_cloud_root)
+
+	_entity_root = Node3D.new()
+	_entity_root.name = "Entities3D"
+	_world_root.add_child(_entity_root)
+
+	_turret_preview_ring = MeshInstance3D.new()
+	_turret_preview_ring.name = "TurretPreview3D"
+	var pmesh := PlaneMesh.new()
+	pmesh.size = Vector2(0.70, 0.70)
+	_turret_preview_mat = StandardMaterial3D.new()
+	_turret_preview_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_turret_preview_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_turret_preview_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_turret_preview_mat.render_priority = -1
+	_turret_preview_mat.albedo_texture = _tex_shadow
+	_turret_preview_mat.albedo_color = Color(0.3, 0.95, 0.45, 0.65)
+	_turret_preview_ring.mesh = pmesh
+	_turret_preview_ring.material_override = _turret_preview_mat
+	_turret_preview_ring.visible = false
+	_world_root.add_child(_turret_preview_ring)
+
+
+# ---------------------------------------------------------------- Per-frame sync
+
+func _process(delta: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_sync_viewport_size()
+	_sync_palette()
+	_update_camera(delta)
+	_sync_ground_snap()
+	_rebuild_camp_visuals(false)
+	_sync_player()
+	_sync_enemies()
+	_sync_turrets()
+	_sync_pickups_and_drops()
+	_sync_bullets()
+	if cloud_effect_enabled:
+		_cloud_time += delta
+		_sync_clouds(delta)
+	_last_update_usec = Time.get_ticks_usec() - t0
+
+
+func _sync_viewport_size() -> void:
+	var root_vp := get_viewport()
+	if root_vp == null or _viewport == null:
+		return
+	var sz := Vector2i(root_vp.get_visible_rect().size)
+	if sz.x > 0 and sz.y > 0 and _viewport.size != sz:
+		_viewport.size = sz
+
+
+func _sync_palette() -> void:
+	var blend := 0.0
+	if cloud_ground != null:
+		blend = cloud_ground.phase_blend()
+		_current_tint = cloud_ground.cloud_tint()
+	else:
+		_current_tint = Color.WHITE
+
+	# Ground & sky palette smoothly follow day (0) -> prep/dusk (1) -> night (2)
+	var day_sky := Color(0.60, 0.77, 0.93, 1.0)
+	var dusk_sky := Color(0.66, 0.48, 0.42, 1.0)
+	var night_sky := Color(0.08, 0.11, 0.22, 1.0)
+	var day_gnd := Color(0.95, 0.93, 0.89, 1.0)
+	var dusk_gnd := Color(0.86, 0.70, 0.58, 1.0)
+	var night_gnd := Color(0.32, 0.37, 0.54, 1.0)
+
+	var sky: Color
+	var gnd: Color
+	if blend <= 1.0:
+		sky = day_sky.lerp(dusk_sky, blend)
+		gnd = day_gnd.lerp(dusk_gnd, blend)
+	else:
+		var k := clampf(blend - 1.0, 0.0, 1.0)
+		sky = dusk_sky.lerp(night_sky, k)
+		gnd = dusk_gnd.lerp(night_gnd, k)
+
+	if _env != null:
+		_env.background_color = sky
+		_env.fog_light_color = sky.lerp(_current_tint, 0.35)
+	if _ground_mat != null:
+		if cloud_effect_enabled:
+			var day_sea := Color(0.725, 0.824, 0.949, 1.0)
+			var dusk_sea := Color(0.66, 0.56, 0.74, 1.0)
+			var night_sea := Color(0.227, 0.282, 0.471, 1.0)
+			var sea: Color
+			if blend <= 1.0:
+				sea = day_sea.lerp(dusk_sea, blend)
+			else:
+				sea = dusk_sea.lerp(night_sea, clampf(blend - 1.0, 0.0, 1.0))
+			if _last_ground_on != 1:
+				_ground_mat.albedo_texture = null
+				# Cloud ridges are camera-facing billboards whose lower belly dips below the
+				# cloud-sea base plane; if the plane writes depth it slices them along a
+				# straight screen line near the bottom. The plane is only a backdrop colour,
+				# so let the ridges draw over it.
+				_ground_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+				_last_ground_on = 1
+			_ground_mat.albedo_color = sea
+		else:
+			if _last_ground_on != 0:
+				_ground_mat.albedo_texture = _floor_tex_3d
+				_ground_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_OPAQUE_ONLY
+				_last_ground_on = 0
+			_ground_mat.albedo_color = gnd
+
+
+func _update_camera(delta: float) -> void:
+	var target := _cam_world
+	if camera_2d != null and is_instance_valid(camera_2d):
+		target = camera_2d.get_screen_center_position()
+	elif player != null and is_instance_valid(player):
+		target = player.global_position
+	if not _cam_initialized:
+		_cam_world = target
+		_cam_initialized = true
+	else:
+		var k := clampf(delta * CAMERA_FOLLOW_SPEED, 0.0, 1.0)
+		_cam_world = _cam_world.lerp(target, maxf(k, 0.35))
+	_sync_camera_transform()
+
+
+func _sync_camera_transform() -> void:
+	if _camera_3d == null:
+		return
+	var target_3d := Vector3(_cam_world.x * WORLD_SCALE, 0.0, _cam_world.y * WORLD_SCALE)
+	var pitch := deg_to_rad(CAMERA_PITCH_DEG)
+	var offset := Vector3(0.0, sin(pitch) * CAMERA_DISTANCE, cos(pitch) * CAMERA_DISTANCE)
+	_camera_3d.global_position = target_3d + offset
+	_camera_3d.look_at(target_3d, Vector3.UP)
+
+
+func _cloud_sea_sink() -> float:
+	return CLOUD_SEA_SINK if cloud_effect_enabled else 0.0
+
+
+func _sync_ground_snap() -> void:
+	if _ground_mesh == null:
+		return
+	var step := TILE_WORLD_SIZE * WORLD_SCALE
+	var gx := floorf((_cam_world.x * WORLD_SCALE) / step) * step
+	var gz := floorf((_cam_world.y * WORLD_SCALE) / step) * step
+	_ground_mesh.position = Vector3(gx, -_cloud_sea_sink(), gz)
+	# Camp ground markings sit above the sunken cloud-sea base, so hide them while
+	# clouds are on (dense clouds covered them anyway); restore them on grass.
+	if _camp_lines_mesh != null:
+		_camp_lines_mesh.visible = not cloud_effect_enabled
+
+
+func _rebuild_camp_visuals(force: bool) -> void:
+	var show_camp := camp_layout != null and is_instance_valid(camp_layout) and camp_layout.visible and not sandbox_mode
+	_camp_root.visible = show_camp
+	if not show_camp:
+		return
+	var bc := camp_layout.bar_center
+	var br := camp_layout.bar_radius
+	var fh := camp_layout.fence_half
+	var restrict := camp_layout.is_fence_restricting()
+	var draw_f := camp_layout.draw_fence
+	var bottles := int(camp_layout.get("_bottles"))
+	var sig := "%s|%s|%s|%s|%s|%d" % [bc, br, fh, restrict, draw_f, bottles]
+	if not force and sig == _last_camp_sig:
+		return
+	_last_camp_sig = sig
+
+	# Position 3D bar counter & chest
+	_bar_mesh.position = Vector3(bc.x * WORLD_SCALE, 0.28, bc.y * WORLD_SCALE)
+	var ch := camp_layout.chest_position()
+	_chest_mesh.position = Vector3(ch.x * WORLD_SCALE, 0.23, ch.y * WORLD_SCALE)
+	for i in _bar_bottles.size():
+		_bar_bottles[i].visible = i < bottles
+
+	# Ground markings (fence rect + converging grid lines + bar zone circle) on y = 0.015
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var y := 0.018
+	if draw_f:
+		var r := camp_layout.fence_rect()
+		var x0 := r.position.x * WORLD_SCALE
+		var x1 := (r.position.x + r.size.x) * WORLD_SCALE
+		var z0 := r.position.y * WORLD_SCALE
+		var z1 := (r.position.y + r.size.y) * WORLD_SCALE
+		var line_col := Color(0.92, 0.58, 0.30, 0.92) if restrict else Color(0.68, 0.58, 0.38, 0.72)
+		var grid_col := line_col.darkened(0.12)
+		grid_col.a = 0.42
+		# Outer fence ground border
+		_add_ground_strip(st, Vector3(x0, y, z0), Vector3(x1, y, z0), 0.06, line_col)
+		_add_ground_strip(st, Vector3(x0, y, z1), Vector3(x1, y, z1), 0.06, line_col)
+		_add_ground_strip(st, Vector3(x0, y, z0), Vector3(x0, y, z1), 0.06, line_col)
+		_add_ground_strip(st, Vector3(x1, y, z0), Vector3(x1, y, z1), 0.06, line_col)
+		# Converging longitudinal & transverse camp grid lines
+		var step := 68.0 * WORLD_SCALE
+		var gx := x0 + step
+		while gx < x1 - 0.05:
+			_add_ground_strip(st, Vector3(gx, y, z0), Vector3(gx, y, z1), 0.024, grid_col)
+			gx += step
+		var gz := z0 + step
+		while gz < z1 - 0.05:
+			_add_ground_strip(st, Vector3(x0, y, gz), Vector3(x1, y, gz), 0.024, grid_col)
+			gz += step
+
+	# Bar zone circle on y = 0.02
+	var segs := 48
+	var rad := br * WORLD_SCALE
+	var cx := bc.x * WORLD_SCALE
+	var cz := bc.y * WORLD_SCALE
+	var ring_col := Color(0.96, 0.78, 0.42, 0.78)
+	for i in segs:
+		var a0 := TAU * float(i) / float(segs)
+		var a1 := TAU * float(i + 1) / float(segs)
+		var p0 := Vector3(cx + cos(a0) * rad, y + 0.004, cz + sin(a0) * rad)
+		var p1 := Vector3(cx + cos(a1) * rad, y + 0.004, cz + sin(a1) * rad)
+		_add_ground_strip(st, p0, p1, 0.045, ring_col)
+
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.vertex_color_use_as_albedo = true
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat.render_priority = -2
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_camp_lines_mesh.mesh = st.commit()
+	_camp_lines_mesh.material_override = mat
+
+	# Upright 3D wooden fence posts around perimeter for unmistakable perspective depth
+	for c in _camp_fence_posts.get_children():
+		c.queue_free()
+	if draw_f:
+		var r := camp_layout.fence_rect()
+		var post_mesh := BoxMesh.new()
+		post_mesh.size = Vector3(0.11, 0.44, 0.11)
+		var post_mat := StandardMaterial3D.new()
+		post_mat.albedo_color = Color(0.78, 0.48, 0.25, 1.0) if restrict else Color(0.54, 0.42, 0.28, 1.0)
+		var x0 := r.position.x * WORLD_SCALE
+		var x1 := (r.position.x + r.size.x) * WORLD_SCALE
+		var z0 := r.position.y * WORLD_SCALE
+		var z1 := (r.position.y + r.size.y) * WORLD_SCALE
+		var pstep := 1.15
+		var px := x0
+		while px <= x1 + 0.05:
+			_add_fence_post(post_mesh, post_mat, Vector3(px, 0.22, z0))
+			_add_fence_post(post_mesh, post_mat, Vector3(px, 0.22, z1))
+			px += pstep
+		var pz := z0 + pstep
+		while pz < z1 - 0.05:
+			_add_fence_post(post_mesh, post_mat, Vector3(x0, 0.22, pz))
+			_add_fence_post(post_mesh, post_mat, Vector3(x1, 0.22, pz))
+			pz += pstep
+		# Horizontal wooden rails along all 4 sides of the camp fence
+		var rail_mat := StandardMaterial3D.new()
+		rail_mat.albedo_color = post_mat.albedo_color.lightened(0.08)
+		var len_x := x1 - x0
+		var len_z := z1 - z0
+		var rail_x := BoxMesh.new()
+		rail_x.size = Vector3(len_x, 0.055, 0.055)
+		var rail_z := BoxMesh.new()
+		rail_z.size = Vector3(0.055, 0.055, len_z)
+		for ry in [0.16, 0.34]:
+			_add_fence_post(rail_x, rail_mat, Vector3((x0 + x1) * 0.5, ry, z0))
+			_add_fence_post(rail_x, rail_mat, Vector3((x0 + x1) * 0.5, ry, z1))
+			_add_fence_post(rail_z, rail_mat, Vector3(x0, ry, (z0 + z1) * 0.5))
+			_add_fence_post(rail_z, rail_mat, Vector3(x1, ry, (z0 + z1) * 0.5))
+
+
+func _add_fence_post(mesh: Mesh, mat: Material, pos: Vector3) -> void:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.position = pos
+	_camp_fence_posts.add_child(mi)
+
+
+func _add_ground_strip(st: SurfaceTool, a: Vector3, b: Vector3, half_w: float, col: Color) -> void:
+	var dir := b - a
+	dir.y = 0.0
+	var len := dir.length()
+	if len < 0.0001:
+		return
+	var perp := Vector3(-dir.z / len, 0.0, dir.x / len) * half_w
+	var v0 := a - perp
+	var v1 := a + perp
+	var v2 := b + perp
+	var v3 := b - perp
+	st.set_color(col)
+	st.add_vertex(v0)
+	st.set_color(col)
+	st.add_vertex(v1)
+	st.set_color(col)
+	st.add_vertex(v2)
+	st.set_color(col)
+	st.add_vertex(v0)
+	st.set_color(col)
+	st.add_vertex(v2)
+	st.set_color(col)
+	st.add_vertex(v3)
+
+
+func _sync_player() -> void:
+	if player == null or not is_instance_valid(player):
+		_player_sprite.visible = false
+		_player_shadow.visible = false
+		return
+	var alive := not player.has_method("is_alive") or player.is_alive()
+	_player_sprite.visible = alive and player.visible
+	_player_shadow.visible = _player_sprite.visible
+	var pos := Vector3(player.global_position.x * WORLD_SCALE, 0.0, player.global_position.y * WORLD_SCALE)
+	_player_sprite.global_position = pos
+	_player_shadow.global_position = Vector3(pos.x, 0.022, pos.z)
+
+	# Sync mirror CatVisual state from Player's live CatVisual
+	var src: Variant = player.get("_visual")
+	if src is CatVisual and _cat_mirror != null:
+		var cv := src as CatVisual
+		_cat_mirror.facing = cv.facing
+		_cat_mirror.anim = cv.anim
+		_cat_mirror.locomotion_moving = cv.locomotion_moving
+		_cat_mirror.shake_active = cv.shake_active
+		_cat_mirror.fire_progress = cv.fire_progress
+		_cat_mirror.show_progress = cv.show_progress
+		_cat_mirror.show_ammo_visual = cv.show_ammo_visual
+		_cat_mirror.show_ammo_color = cv.show_ammo_color
+		_cat_mirror.show_slot_index = cv.show_slot_index
+		_cat_mirror.slot_colors = cv.slot_colors
+		_cat_mirror.slot_ids = cv.slot_ids
+		_cat_mirror.slots_visible = cv.slots_visible
+
+
+func _sync_enemies() -> void:
+	var idx := 0
+	if entities_node != null and is_instance_valid(entities_node):
+		for n in entities_node.get_children():
+			if not (n is Enemy):
+				continue
+			var e := n as Enemy
+			if not e.visible or not e.is_alive():
+				continue
+			var vis := _get_enemy_vis(idx)
+			idx += 1
+			var r := maxf(10.0, e.radius)
+			var pos := Vector3(e.global_position.x * WORLD_SCALE, 0.0, e.global_position.y * WORLD_SCALE)
+			vis.sprite.visible = true
+			vis.sprite.global_position = pos
+			var s := (r * 2.2) / 64.0
+			vis.sprite.scale = Vector3(s, s, 1.0)
+			var col := e.color
+			if e.has_method("is_charmed") and e.is_charmed():
+				col = Enemy.CHARM_TINT
+			vis.sprite.modulate = col
+			vis.shadow.visible = true
+			vis.shadow.global_position = Vector3(pos.x, 0.022, pos.z)
+			var sh_s := (r * 2.1) * WORLD_SCALE
+			vis.shadow.scale = Vector3(sh_s, 1.0, sh_s)
+
+			# HP bar when damaged
+			var show_hp := e.hp < e.max_hp - 0.001 and e.max_hp > 0.0
+			vis.hp_bg.visible = show_hp
+			vis.hp_fill.visible = show_hp
+			if show_hp:
+				var hp_y := r * 2.4 * WORLD_SCALE + 0.14
+				var frac := clampf(e.hp / e.max_hp, 0.0, 1.0)
+				vis.hp_bg.global_position = Vector3(pos.x, hp_y, pos.z)
+				vis.hp_fill.global_position = Vector3(pos.x - (1.0 - frac) * 0.24, hp_y + 0.005, pos.z + 0.01)
+				vis.hp_fill.scale = Vector3(maxf(0.02, frac), 1.0, 1.0)
+
+			# Carrying wine bottle indicator for WineDemon
+			var carrying: bool = (e is WineDemon and (e as WineDemon).carrying_bottle) or (e.get("carrying_bottle") == true)
+			vis.bottle.visible = carrying
+			if carrying:
+				vis.bottle.global_position = Vector3(pos.x, r * 2.1 * WORLD_SCALE + 0.05, pos.z)
+
+	for i in range(idx, _enemy_pool.size()):
+		var vis := _enemy_pool[i]
+		vis.sprite.visible = false
+		vis.shadow.visible = false
+		vis.hp_bg.visible = false
+		vis.hp_fill.visible = false
+		vis.bottle.visible = false
+
+
+func _get_enemy_vis(idx: int) -> EnemyVis3D:
+	while _enemy_pool.size() <= idx:
+		var v := EnemyVis3D.new()
+		v.sprite = Sprite3D.new()
+		v.sprite.texture = _tex_enemy
+		v.sprite.pixel_size = WORLD_SCALE
+		v.sprite.offset = Vector2(0.0, 30.0)
+		v.sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		v.sprite.shaded = false
+		v.sprite.transparent = true
+		v.sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISABLED
+		_entity_root.add_child(v.sprite)
+
+		v.shadow = _make_shadow_disc(1.0)
+		_entity_root.add_child(v.shadow)
+
+		v.hp_bg = _make_billboard_bar(0.48, 0.07, Color(0.12, 0.12, 0.16, 0.85))
+		v.hp_fill = _make_billboard_bar(0.46, 0.05, Color(0.95, 0.30, 0.28, 0.96))
+		_entity_root.add_child(v.hp_bg)
+		_entity_root.add_child(v.hp_fill)
+
+		v.bottle = Sprite3D.new()
+		v.bottle.texture = _tex_bottle
+		v.bottle.pixel_size = WORLD_SCALE * 0.9
+		v.bottle.offset = Vector2(0.0, 18.0)
+		v.bottle.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		v.bottle.shaded = false
+		v.bottle.transparent = true
+		v.bottle.alpha_cut = SpriteBase3D.ALPHA_CUT_DISABLED
+		v.bottle.visible = false
+		_entity_root.add_child(v.bottle)
+		_enemy_pool.append(v)
+	return _enemy_pool[idx]
+
+
+func _sync_turrets() -> void:
+	var idx := 0
+	if turret_system != null and is_instance_valid(turret_system):
+		for n in turret_system.turret_nodes():
+			if n == null or not is_instance_valid(n) or not (n is Node2D):
+				continue
+			var spr := _get_pooled_sprite(_turret_pool, idx, _tex_turret, 28.0)
+			idx += 1
+			var p2 := (n as Node2D).global_position
+			spr.visible = true
+			spr.global_position = Vector3(p2.x * WORLD_SCALE, 0.0, p2.y * WORLD_SCALE)
+			var props_v: Variant = n.get("props")
+			var loaded := props_v is Array and not (props_v as Array).is_empty()
+			spr.modulate = Color(0.55, 0.86, 1.0, 1.0) if loaded else Color(0.80, 0.84, 0.88, 1.0)
+
+		if turret_system.placement_mode:
+			_turret_preview_ring.visible = true
+			var pp := turret_system.preview_pos
+			_turret_preview_ring.global_position = Vector3(pp.x * WORLD_SCALE, 0.025, pp.y * WORLD_SCALE)
+			_turret_preview_mat.albedo_color = (
+				Color(0.28, 0.95, 0.45, 0.72)
+				if turret_system.preview_valid
+				else Color(0.95, 0.28, 0.28, 0.72)
+			)
+		else:
+			_turret_preview_ring.visible = false
+	else:
+		_turret_preview_ring.visible = false
+
+	for i in range(idx, _turret_pool.size()):
+		_turret_pool[i].visible = false
+
+
+func _sync_pickups_and_drops() -> void:
+	var idx := 0
+	var bob := sin(_cloud_time * 3.8) * 0.04
+	if ground_layer != null and is_instance_valid(ground_layer):
+		for n in ground_layer.get_children():
+			if not (n is Node2D) or not (n as Node2D).visible:
+				continue
+			var spr := _get_pooled_sprite(_pickup_pool, idx, _tex_pickup, 22.0)
+			idx += 1
+			spr.texture = _tex_pickup
+			spr.visible = true
+			var p2 := (n as Node2D).global_position
+			spr.global_position = Vector3(p2.x * WORLD_SCALE, 0.02 + bob, p2.y * WORLD_SCALE)
+			spr.modulate = Color(1.0, 0.94, 0.72, 1.0)
+	if loot_layer != null and is_instance_valid(loot_layer):
+		for n in loot_layer.get_children():
+			if not (n is Node2D) or not (n as Node2D).visible:
+				continue
+			var spr := _get_pooled_sprite(_pickup_pool, idx, _tex_loot, 22.0)
+			idx += 1
+			spr.texture = _tex_loot
+			spr.visible = true
+			var p2 := (n as Node2D).global_position
+			spr.global_position = Vector3(p2.x * WORLD_SCALE, 0.02 + bob, p2.y * WORLD_SCALE)
+			spr.modulate = Color.WHITE
+	if bottle_layer != null and is_instance_valid(bottle_layer):
+		for n in bottle_layer.get_children():
+			if not (n is Node2D) or not (n as Node2D).visible:
+				continue
+			var spr := _get_pooled_sprite(_pickup_pool, idx, _tex_bottle, 22.0)
+			idx += 1
+			spr.texture = _tex_bottle
+			spr.visible = true
+			var p2 := (n as Node2D).global_position
+			spr.global_position = Vector3(p2.x * WORLD_SCALE, 0.02 + bob, p2.y * WORLD_SCALE)
+			spr.modulate = Color.WHITE
+
+	for i in range(idx, _pickup_pool.size()):
+		_pickup_pool[i].visible = false
+
+
+func _sync_bullets() -> void:
+	var idx := 0
+	if bullets_node != null and is_instance_valid(bullets_node):
+		for n in bullets_node.get_children():
+			if not (n is Bullet):
+				continue
+			var b := n as Bullet
+			if not b.visible:
+				continue
+			var bv := _get_bullet_vis(idx)
+			idx += 1
+			var r := maxf(6.0, b.radius)
+			var bx := b.global_position.x * WORLD_SCALE
+			var bz := b.global_position.y * WORLD_SCALE
+			bv.sprite.visible = true
+			bv.sprite.global_position = Vector3(bx, 0.28, bz)
+			var s := (r * 2.5) / 48.0
+			bv.sprite.scale = Vector3(s, s, 1.0)
+			bv.sprite.modulate = b.color
+			bv.shadow.visible = true
+			bv.shadow.global_position = Vector3(bx, 0.022, bz)
+			var sh_s := (r * 1.8) * WORLD_SCALE
+			bv.shadow.scale = Vector3(sh_s, 1.0, sh_s)
+
+	for i in range(idx, _bullet_pool.size()):
+		_bullet_pool[i].sprite.visible = false
+		_bullet_pool[i].shadow.visible = false
+
+
+func _get_bullet_vis(idx: int) -> BulletVis3D:
+	while _bullet_pool.size() <= idx:
+		var bv := BulletVis3D.new()
+		bv.sprite = Sprite3D.new()
+		bv.sprite.texture = _tex_bullet
+		bv.sprite.pixel_size = WORLD_SCALE
+		bv.sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		bv.sprite.shaded = false
+		bv.sprite.transparent = true
+		bv.sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISABLED
+		_entity_root.add_child(bv.sprite)
+		bv.shadow = _make_shadow_disc(1.0)
+		_entity_root.add_child(bv.shadow)
+		_bullet_pool.append(bv)
+	return _bullet_pool[idx]
+
+
+func _get_pooled_sprite(pool: Array[Sprite3D], idx: int, tex: Texture2D, off_y: float) -> Sprite3D:
+	while pool.size() <= idx:
+		var s := Sprite3D.new()
+		s.texture = tex
+		s.pixel_size = WORLD_SCALE
+		s.offset = Vector2(0.0, off_y)
+		s.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		s.shaded = false
+		s.transparent = true
+		s.alpha_cut = SpriteBase3D.ALPHA_CUT_DISABLED
+		_entity_root.add_child(s)
+		pool.append(s)
+	return pool[idx]
+
+
+# ---------------------------------------------------------------- 3D Ground Clouds
+
+func _sync_clouds(delta: float) -> void:
+	if _cloud_textures.is_empty():
+		if cloud_ground != null:
+			_cloud_textures = _ridge_textures_for_blend()
+		if _cloud_textures.is_empty():
+			return
+
+	# Compute exact 3D camera frustum footprint on the y = 0 ground plane (trapezoid!).
+	var z_min := _cam_world.y - 1220.0
+	var z_max := _cam_world.y + 620.0
+	var row_min := int(floor(z_min / CLOUD_ROW_SPACING)) - 1
+	var row_max := int(ceil(z_max / CLOUD_ROW_SPACING)) + 1
+
+	var vp_size := Vector2(_viewport.size)
+	if vp_size.x <= 1.0 or vp_size.y <= 1.0:
+		vp_size = Vector2(720.0, 1280.0)
+	var half_tan_v := tan(deg_to_rad(CAMERA_FOV * 0.5))
+	var aspect := vp_size.x / vp_size.y
+	var cam_pos := _camera_3d.global_position
+	var cam_fwd := -_camera_3d.global_transform.basis.z
+
+	_build_press_buckets()
+
+	var needed: Dictionary = {}
+	var press_k := clampf(delta * CLOUD_PRESS_RESPONSE, 0.0, 1.0)
+	var dent_count := cloud_ground.last_dent_count if cloud_ground != null else 0
+	var dents := cloud_ground.last_dents if cloud_ground != null else PackedVector4Array()
+
+	for row in range(row_min, row_max + 1):
+		var row_z_px := float(row) * CLOUD_ROW_SPACING
+		var row_z_3d := row_z_px * WORLD_SCALE
+		# Compute horizontal half-width visible at this row's distance from camera.
+		var depth_3d := maxf(4.0, (Vector3(cam_pos.x, 0.0, row_z_3d) - cam_pos).dot(cam_fwd))
+		var half_w_px := (depth_3d * half_tan_v * aspect) / WORLD_SCALE + 220.0
+		var col_min := int(floor((_cam_world.x - half_w_px) / CLOUD_COL_SPACING))
+		var col_max := int(ceil((_cam_world.x + half_w_px) / CLOUD_COL_SPACING))
+		for col in range(col_min, col_max + 1):
+			var key := _cell_key(row, col)
+			needed[key] = true
+			var slot := _acquire_cloud_slot(key, row, col)
+
+			var target_press := 0.0
+			if dent_count > 0:
+				target_press = _eval_cloud_press(slot.world, slot.base_y, dents)
+			slot.press = lerpf(slot.press, target_press, press_k)
+
+			var drift := sin(_cloud_time * 0.52 + slot.phase) * 0.045
+			var bob := sin(_cloud_time * 0.88 + slot.phase * 1.3) * 0.014
+			var sx := slot.scale0 * CLOUD_PUFF_SCALE * CLOUD_X_STRETCH * (1.0 - slot.press * CLOUD_PRESS_SHRINK_X)
+			var sy := slot.scale0 * CLOUD_PUFF_SCALE * CLOUD_Y_RATIO * (1.0 - slot.press * CLOUD_PRESS_SHRINK_Y)
+			var y_pos := maxf(-0.18, bob - slot.press * CLOUD_PRESS_SINK) - _cloud_sea_sink()
+
+			var spr := slot.sprite
+			spr.visible = true
+			spr.global_position = Vector3(slot.world.x * WORLD_SCALE + drift, y_pos, slot.base_y * WORLD_SCALE)
+			spr.scale = Vector3(sx, sy, 1.0)
+			# Subtle row-to-row shading variation + gentle press darkening for lush volume
+			var shade := 1.0 - slot.press * 0.10
+			var want := _ridge_textures_for_blend()
+			if want.size() > slot.variant and spr.texture != want[slot.variant]:
+				spr.texture = want[slot.variant]
+			var mod := Color(shade, shade, shade, 1.0)
+			var bl := cloud_ground.phase_blend() if cloud_ground != null else 0.0
+			if bl > 0.01 and bl < 1.99:
+				var warm := Color(1.0, 0.86, 0.76)
+				var wk := bl if bl <= 1.0 else (2.0 - bl)
+				mod = mod.lerp(Color(warm.r * shade, warm.g * shade, warm.b * shade, 1.0), wk * 0.8)
+			spr.modulate = mod
+
+	var to_release: Array = []
+	for key in _cloud_active.keys():
+		if not needed.has(key):
+			to_release.append(key)
+	for key in to_release:
+		_release_cloud_slot(key)
+	_visible_cloud_count = _cloud_active.size()
+
+
+func _cell_key(row: int, col: int) -> int:
+	return ((row + 32768) << 17) | (col + 32768)
+
+
+func _cell_hash(row: int, col: int, salt: int) -> float:
+	var n: int = (row * 374761393 + col * 668265263 + salt * 2147483647) & 0x7fffffff
+	n = ((n ^ (n >> 13)) * 1274126177) & 0x7fffffff
+	n = n ^ (n >> 16)
+	return float(n & 0xffff) / 65535.0
+
+
+func _acquire_cloud_slot(key: int, row: int, col: int) -> CloudSlot3D:
+	if _cloud_active.has(key):
+		return _cloud_slots[_cloud_active[key]]
+	var idx: int
+	if not _cloud_free.is_empty():
+		idx = _cloud_free.pop_back()
+	else:
+		idx = _create_cloud_slot()
+	var slot := _cloud_slots[idx]
+	slot.key = key
+	slot.row = row
+	slot.col = col
+	var stagger := 0.5 * CLOUD_COL_SPACING if (row & 1) != 0 else 0.0
+	var jx := (_cell_hash(row, col, 1) - 0.5) * 60.0
+	var jy := (_cell_hash(row, col, 2) - 0.5) * 4.0
+	slot.world = Vector2(float(col) * CLOUD_COL_SPACING + stagger + jx, float(row) * CLOUD_ROW_SPACING + jy)
+	slot.base_y = slot.world.y
+	slot.variant = int(_cell_hash(row, col, 3) * float(_cloud_textures.size())) % _cloud_textures.size()
+	slot.phase = _cell_hash(row, col, 4) * TAU
+	slot.scale0 = 1.0 + _cell_hash(row, col, 5) * 0.04
+	slot.press = 0.0
+	var texs := _ridge_textures_for_blend()
+	if texs.size() > slot.variant:
+		slot.sprite.texture = texs[slot.variant]
+	slot.sprite.flip_h = _cell_hash(row, col, 6) > 0.5
+	_cloud_active[key] = idx
+	return slot
+
+
+func _create_cloud_slot() -> int:
+	var slot := CloudSlot3D.new()
+	var spr := Sprite3D.new()
+	spr.pixel_size = WORLD_SCALE / CLOUD_TEX_RES_SCALE
+	# Align cloud base (TEX_BASE_Y from top) to y = 0.0 on the 3D ground!
+	var base_from_bottom := CLOUD_TEX_H - CLOUD_TEX_BASE_Y
+	spr.offset = Vector2(0.0, CLOUD_TEX_BASE_Y - (CLOUD_TEX_H + RIDGE_BODY_EXTEND) * 0.5 - CLOUD_LOWER_PX) * CLOUD_TEX_RES_SCALE
+	spr.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	spr.shaded = false
+	spr.transparent = true
+	spr.alpha_cut = SpriteBase3D.ALPHA_CUT_DISABLED
+	spr.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	spr.visible = false
+	_cloud_root.add_child(spr)
+	slot.sprite = spr
+	var idx := _cloud_slots.size()
+	_cloud_slots.append(slot)
+	return idx
+
+
+func _release_cloud_slot(key: int) -> void:
+	var idx: int = _cloud_active[key]
+	_cloud_active.erase(key)
+	var slot := _cloud_slots[idx]
+	slot.key = -1
+	slot.sprite.visible = false
+	_cloud_free.append(idx)
+
+
+func _build_press_buckets() -> void:
+	_press_buckets.clear()
+	if cloud_ground == null or cloud_ground.last_dent_count <= 0:
+		return
+	var dents := cloud_ground.last_dents
+	for i in cloud_ground.last_dent_count:
+		var d := dents[i]
+		var r := d.z * 1.45
+		var x0 := int(floor((d.x - r) / CLOUD_BUCKET))
+		var x1 := int(floor((d.x + r) / CLOUD_BUCKET))
+		var y0 := int(floor((d.y - r) / CLOUD_BUCKET))
+		var y1 := int(floor((d.y + r) / CLOUD_BUCKET))
+		for by in range(y0, y1 + 1):
+			for bx in range(x0, x1 + 1):
+				var bk := ((by + 4096) << 14) | (bx + 4096)
+				if not _press_buckets.has(bk):
+					_press_buckets[bk] = [i]
+				else:
+					(_press_buckets[bk] as Array).append(i)
+
+
+func _eval_cloud_press(world_pos: Vector2, base_y: float, dents: PackedVector4Array) -> float:
+	var bx := int(floor(world_pos.x / CLOUD_BUCKET))
+	var by := int(floor(base_y / CLOUD_BUCKET))
+	var bk := ((by + 4096) << 14) | (bx + 4096)
+	if not _press_buckets.has(bk):
+		return 0.0
+	var p := 0.0
+	var list: Array = _press_buckets[bk]
+	for idx in list:
+		var d := dents[idx]
+		var dy := base_y - d.y
+		if dy < CLOUD_BEHIND_LIMIT:
+			continue
+		var dx := world_pos.x - d.x
+		var r := maxf(d.z, 1.0)
+		var qx := dx / (r * 1.25)
+		var qy := (dy - 14.0) / (r * 0.95)
+		var q2 := qx * qx + qy * qy
+		if q2 < 1.0:
+			var t := 1.0 - q2
+			var f := clampf((dy - CLOUD_BEHIND_LIMIT) / 26.0, 0.0, 1.0)
+			var w := t * t * f * minf(1.0, d.w * 0.45)
+			p = maxf(p, w)
+	return clampf(p, 0.0, 1.0)
+
+
+# ---------------------------------------------------------------- Shared visual helpers
+
+func _make_shadow_disc(size_units: float) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(size_units, size_units)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat.render_priority = -1
+	mat.albedo_texture = _tex_shadow
+	mat.albedo_color = Color(0.0, 0.0, 0.0, 0.42)
+	mi.mesh = pm
+	mi.material_override = mat
+	return mi
+
+
+func _make_billboard_bar(w: float, h: float, col: Color) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	qm.size = Vector2(w, h)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mat.albedo_color = col
+	mat.render_priority = 2
+	mi.mesh = qm
+	mi.material_override = mat
+	mi.visible = false
+	return mi
+
+
+static func _ensure_shared_textures() -> void:
+	if _tex_enemy != null:
+		return
+	_tex_enemy = _bake_enemy_tex()
+	_tex_turret = _bake_turret_tex()
+	_tex_pickup = _bake_pickup_tex()
+	_tex_loot = _bake_loot_tex()
+	_tex_bottle = _bake_bottle_tex()
+	_tex_bullet = _bake_bullet_tex()
+	_tex_shadow = _bake_shadow_tex()
+
+
+static func _bake_shadow_tex() -> Texture2D:
+	var sz := 48
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var c := float(sz) * 0.5
+	for y in sz:
+		for x in sz:
+			var dx := (float(x) + 0.5 - c) / c
+			var dy := (float(y) + 0.5 - c) / c
+			var r := sqrt(dx * dx + dy * dy)
+			var a := clampf(1.0 - r * r, 0.0, 1.0)
+			img.set_pixel(x, y, Color(1.0, 1.0, 1.0, a * a))
+	return ImageTexture.create_from_image(img)
+
+
+static func _bake_enemy_tex() -> Texture2D:
+	var sz := 64
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var cx := 32.0
+	var cy := 34.0
+	for y in sz:
+		for x in sz:
+			var dx := (float(x) + 0.5 - cx) / 24.0
+			var dy := (float(y) + 0.5 - cy) / 26.0
+			var r := sqrt(dx * dx + dy * dy)
+			if r > 1.08:
+				continue
+			var a := clampf((1.08 - r) / 0.14, 0.0, 1.0)
+			var rim := 1.0 if r < 0.88 else 0.72
+			var hi := clampf(1.0 - ((dx + 0.25) * (dx + 0.25) + (dy + 0.35) * (dy + 0.35)), 0.0, 1.0) * 0.25
+			var v := clampf(rim + hi, 0.0, 1.0)
+			img.set_pixel(x, y, Color(v, v, v, a))
+	# Cute angry eyes
+	for ex in [24, 40]:
+		for dy in range(-4, 5):
+			for dx in range(-3, 4):
+				if dx * dx + dy * dy <= 10:
+					img.set_pixel(ex + dx, 30 + dy, Color(0.12, 0.10, 0.15, 1.0))
+	return ImageTexture.create_from_image(img)
+
+
+static func _bake_turret_tex() -> Texture2D:
+	var sz := 64
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	for y in range(10, 58):
+		var t := float(y - 10) / 48.0
+		var hw := lerpf(21.0, 14.0, t)
+		for x in sz:
+			var dx := absf(float(x) + 0.5 - 32.0)
+			if dx <= hw:
+				var rim := 1.0 if (y < 16 or dx > hw - 3.0) else 0.84
+				img.set_pixel(x, y, Color(rim, rim, rim, 0.96))
+	return ImageTexture.create_from_image(img)
+
+
+static func _bake_pickup_tex() -> Texture2D:
+	var sz := 48
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var c := 24.0
+	for y in sz:
+		for x in sz:
+			var r := Vector2(float(x) + 0.5 - c, float(y) + 0.5 - c).length()
+			if r <= 22.0:
+				var glow := clampf(1.0 - r / 22.0, 0.0, 1.0) * 0.35
+				var core := clampf((13.0 - r) / 2.2, 0.0, 1.0)
+				var a := clampf(glow + core, 0.0, 1.0)
+				var col := Color(1.0, 0.92, 0.52, a).lerp(Color(1.0, 0.98, 0.88, a), core * 0.65)
+				img.set_pixel(x, y, col)
+	return ImageTexture.create_from_image(img)
+
+
+static func _bake_loot_tex() -> Texture2D:
+	var sz := 48
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var c := 24.0
+	for y in sz:
+		for x in sz:
+			var r := Vector2(float(x) + 0.5 - c, float(y) + 0.5 - (c + 3.0)).length()
+			if r <= 17.0:
+				var rim := r > 13.5
+				var col := Color(0.95, 0.80, 0.45, 0.96) if rim else Color(0.58, 0.38, 0.18, 0.95)
+				img.set_pixel(x, y, col)
+	return ImageTexture.create_from_image(img)
+
+
+static func _bake_bottle_tex() -> Texture2D:
+	var w := 36
+	var h := 48
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	for y in range(18, 44):
+		for x in range(10, 26):
+			img.set_pixel(x, y, Color(0.58, 0.14, 0.24, 1.0))
+	for y in range(8, 20):
+		for x in range(14, 22):
+			img.set_pixel(x, y, Color(0.84, 0.90, 0.96, 0.94))
+	for y in range(4, 10):
+		for x in range(13, 23):
+			img.set_pixel(x, y, Color(0.96, 0.80, 0.34, 1.0))
+	return ImageTexture.create_from_image(img)
+
+
+static func _bake_bullet_tex() -> Texture2D:
+	var sz := 48
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var c := 24.0
+	for y in sz:
+		for x in sz:
+			var dx := (float(x) + 0.5 - c) / 18.0
+			var dy := (float(y) + 0.5 - c) / 18.0
+			var r := sqrt(dx * dx + dy * dy)
+			if r > 1.05:
+				continue
+			var a := clampf((1.05 - r) / 0.18, 0.0, 1.0)
+			var spec := clampf(1.0 - ((dx + 0.35) * (dx + 0.35) + (dy + 0.38) * (dy + 0.38)) * 3.2, 0.0, 1.0)
+			var v := clampf(0.82 + spec * 0.45, 0.0, 1.0)
+			img.set_pixel(x, y, Color(v, v, v, a * 0.92))
+	return ImageTexture.create_from_image(img)
+
+
+# ---------------------------------------------------------------- cloud sea ridge textures (palette from v0.0.25 cloud_ground.gdshader)
+
+func _ridge_textures_for_blend() -> Array[Texture2D]:
+	_ensure_ridge_textures()
+	var bl := cloud_ground.phase_blend() if cloud_ground != null else 0.0
+	if bl >= 1.5:
+		return _ridge_night_textures
+	return _ridge_day_textures
+
+
+static func _ensure_ridge_textures() -> void:
+	if _ridge_day_textures.size() == RIDGE_VARIANTS and _ridge_night_textures.size() == RIDGE_VARIANTS:
+		return
+	_ridge_day_textures.clear()
+	_ridge_night_textures.clear()
+	for v in RIDGE_VARIANTS:
+		var pair := _bake_ridge(v)
+		_ridge_day_textures.append(pair[0])
+		_ridge_night_textures.append(pair[1])
+
+
+static func _ss(a: float, b: float, x: float) -> float:
+	var t := clampf((x - a) / (b - a), 0.0, 1.0)
+	return t * t * (3.0 - 2.0 * t)
+
+
+static func _smax(a: float, b: float, k: float) -> float:
+	var hh := clampf(0.5 + 0.5 * (b - a) / k, 0.0, 1.0)
+	return lerpf(a, b, hh) + k * hh * (1.0 - hh)
+
+
+## One horizontally periodic fluffy cloud ridge: round crests on top, solid body
+## extending downward and fading softly. Returns [day_tex, night_tex].
+static func _bake_ridge(variant: int) -> Array:
+	var w := int(CLOUD_TEX_W)
+	var h := int(CLOUD_TEX_H + RIDGE_BODY_EXTEND) + RIDGE_CROP_TOP
+	var base := CLOUD_TEX_BASE_Y + float(RIDGE_CROP_TOP)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4242 + variant * 131
+	var big: Array = []
+	var n_big := 3 + (variant % 2)
+	for i in n_big:
+		var cx := (float(i) + 0.5 + rng.randf_range(-0.18, 0.18)) * float(w) / float(n_big)
+		big.append([cx, rng.randf_range(48.0, 60.0), rng.randf_range(104.0, 136.0)])
+	var mid: Array = []
+	var n_mid := 6 + (variant % 3)
+	for i in n_mid:
+		var cx := (float(i) + 0.5 + rng.randf_range(-0.25, 0.25)) * float(w) / float(n_mid)
+		mid.append([cx, rng.randf_range(14.0, 22.0), rng.randf_range(44.0, 64.0)])
+
+	var crest := PackedFloat32Array()
+	crest.resize(w)
+	for x in w:
+		var px := float(x) + 0.5
+		var hb := 0.0
+		for lb in big:
+			for k in [-1, 0, 1]:
+				var c: float = float(lb[0]) + float(k) * float(w)
+				var t := absf(px - c) / float(lb[2])
+				if t < 1.0:
+					var dm := sqrt(1.0 - t * t)
+					dm = lerpf(dm, dm * dm * (3.0 - 2.0 * dm), 0.35)
+					hb = _smax(hb, float(lb[1]) * dm, 10.0)
+		var hm := 0.0
+		for lb in mid:
+			for k in [-1, 0, 1]:
+				var c: float = float(lb[0]) + float(k) * float(w)
+				var t := absf(px - c) / float(lb[2])
+				if t < 1.0:
+					hm = _smax(hm, float(lb[1]) * sqrt(1.0 - t * t), 8.0)
+		var fluff := 3.0 * sin(px * 0.11 + float(variant)) + 2.0 * sin(px * 0.23 + 1.7 * float(variant))
+		crest[x] = clampf((hb + hm * 0.8 + fluff * 0.7) * CLOUD_CREST_MUL, 44.0, 68.0)
+
+	var day_top := Color(1.0, 0.992, 0.976)
+	var day_mid := Color(0.90, 0.94, 0.99)
+	var day_bot := Color(0.788, 0.863, 0.969)
+	var day_ao := Color(0.608, 0.722, 0.902)
+	var night_top := Color(0.863, 0.902, 1.0)
+	var night_mid := Color(0.55, 0.62, 0.84)
+	var night_bot := Color(0.36, 0.44, 0.68)
+	var night_ao := Color(0.19, 0.24, 0.45)
+
+	var day := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	var night := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	for x in w:
+		var cy := base - crest[x]
+		var xl := (x - 3 + w) % w
+		var xr := (x + 3) % w
+		var slope := (crest[xr] - crest[xl]) / 6.0
+		for y in h:
+			var py := float(y) + 0.5
+			var d := py - cy
+			var edge := _ss(-3.0, 5.0, d)
+			if edge <= 0.001:
+				continue
+			var fade := 1.0 - _ss(base + 8.0 + RIDGE_BODY_EXTEND, float(h) - 1.0, py)
+			var side_f := _ss(0.0, 70.0, float(x)) * _ss(0.0, 70.0, float(w - 1 - x))
+			var a := edge * fade * side_f
+			if a <= 0.002:
+				continue
+			var body := clampf(d / maxf(crest[x] * 0.95, 20.0), 0.0, 1.0)
+			var rim := 1.0 - _ss(0.0, 30.0, d)
+			var valley := clampf(1.0 - crest[x] / 60.0, 0.0, 1.0)
+			var side := clampf(0.5 - slope * 0.6, 0.0, 1.0)
+			for pass_i in 2:
+				var top_c := day_top if pass_i == 0 else night_top
+				var mid_c := day_mid if pass_i == 0 else night_mid
+				var bot_c := day_bot if pass_i == 0 else night_bot
+				var ao_c := day_ao if pass_i == 0 else night_ao
+				# Bright solid body so whatever shows through the valleys of the row in front
+				# reads as cloud, not as a gap. Volume comes from a soft shadow that follows
+				# each crest contour (distance d below the crest edge), fading back to bright.
+				var col := top_c.lerp(mid_c, 0.30 if pass_i == 0 else 0.28)
+				col = col.lerp(top_c, rim)
+				var fold := _ss(4.0, 18.0, d) * (1.0 - _ss(26.0, 52.0, d))
+				col = col.lerp(ao_c, fold * (0.38 if pass_i == 0 else 0.36))
+				col = col.lerp(ao_c, valley * rim * 0.30)
+				col = col.lerp(top_c, side * rim * 0.12)
+				var out := Color(col.r, col.g, col.b, a)
+				if pass_i == 0:
+					day.set_pixel(x, y, out)
+				else:
+					night.set_pixel(x, y, out)
+	day = day.get_region(Rect2i(0, RIDGE_CROP_TOP, w, h - RIDGE_CROP_TOP))
+	night = night.get_region(Rect2i(0, RIDGE_CROP_TOP, w, h - RIDGE_CROP_TOP))
+	var rw := maxi(1, int(round(float(w) * CLOUD_TEX_RES_SCALE)))
+	var rh := maxi(1, int(round(float(h - RIDGE_CROP_TOP) * CLOUD_TEX_RES_SCALE)))
+	day.resize(rw, rh, Image.INTERPOLATE_LANCZOS)
+	night.resize(rw, rh, Image.INTERPOLATE_LANCZOS)
+	day.generate_mipmaps()
+	night.generate_mipmaps()
+	return [ImageTexture.create_from_image(day), ImageTexture.create_from_image(night)]

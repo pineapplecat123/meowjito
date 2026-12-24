@@ -63,6 +63,7 @@ var camp_layout: CampLayout
 var turret_system: TurretSystem
 var phase_spawner: PhaseSpawner
 var cloud_ground: CloudGround
+var perspective_stage: PerspectiveStage3D
 ## 设置按钮 + 设置面板（云效果开关，user://settings.cfg 持久化）
 var settings_ui: SettingsUI
 var _hud_backdrop: ColorRect
@@ -491,6 +492,7 @@ func _on_ingredient_gained(ingredient_id: String) -> void:
 func _build_ui() -> void:
 	var layer := CanvasLayer.new()
 	layer.name = "HUD"
+	layer.layer = 5
 	layer.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(layer)
 	var root := Control.new()
@@ -776,6 +778,8 @@ func _on_cloud_effect_toggled(enabled: bool) -> void:
 func _apply_cloud_effect(enabled: bool) -> void:
 	if cloud_ground:
 		cloud_ground.set_cloud_effect_enabled(enabled)
+	if perspective_stage:
+		perspective_stage.set_cloud_effect_enabled(enabled)
 
 
 func backpack_panel_visible() -> bool:
@@ -1120,6 +1124,8 @@ func enter_sandbox() -> void:
 	sandbox_mode = true
 	if cloud_ground:
 		cloud_ground.sandbox_mode = true
+	if perspective_stage:
+		perspective_stage.sandbox_mode = true
 	awaiting_start_pick = false
 	_set_day_night_ui_visible(false)
 	_bar_panel_open = false
@@ -1788,6 +1794,23 @@ func _setup_cloud_ground() -> void:
 		func() -> Array: return turret_system.turret_nodes() if turret_system else [],
 		camp_layout,
 		day_night,
+		cam,
+		sandbox_mode
+	)
+	if perspective_stage == null:
+		perspective_stage = PerspectiveStage3D.new()
+		add_child(perspective_stage)
+	perspective_stage.setup(
+		_player,
+		cloud_ground,
+		camp_layout,
+		turret_system,
+		day_night,
+		_entities,
+		_bullets,
+		_ground_layer,
+		_loot_layer,
+		_bottle_layer,
 		cam,
 		sandbox_mode
 	)
