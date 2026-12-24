@@ -565,12 +565,17 @@ func _sync_palette() -> void:
 				# straight screen line near the bottom. The plane is only a backdrop colour,
 				# so let the ridges draw over it.
 				_ground_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+				# Draw the backdrop plane strictly before every cloud ridge (render_priority 0)
+				# because DEPTH_DRAW_DISABLED puts it in the transparent pass where origin Z sorting
+				# would otherwise paint it over every cloud row behind the snapped plane origin.
+				_ground_mat.render_priority = -10
 				_last_ground_on = 1
 			_ground_mat.albedo_color = sea
 		else:
 			if _last_ground_on != 0:
 				_ground_mat.albedo_texture = _floor_tex_3d
 				_ground_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_OPAQUE_ONLY
+				_ground_mat.render_priority = 0
 				_last_ground_on = 0
 			_ground_mat.albedo_color = gnd
 
@@ -1026,9 +1031,9 @@ func _sync_clouds(delta: float) -> void:
 		if _cloud_textures.is_empty():
 			return
 
-	# Compute exact 3D camera frustum footprint on the y = 0 ground plane (trapezoid!).
-	var z_min := _cam_world.y - 1220.0
-	var z_max := _cam_world.y + 620.0
+	# Compute generous 3D camera frustum footprint on the y = 0 ground plane (trapezoid!).
+	var z_min := _cam_world.y - 1300.0
+	var z_max := _cam_world.y + 720.0
 	var row_min := int(floor(z_min / CLOUD_ROW_SPACING)) - 1
 	var row_max := int(ceil(z_max / CLOUD_ROW_SPACING)) + 1
 
@@ -1052,8 +1057,9 @@ func _sync_clouds(delta: float) -> void:
 		var row_z_3d := row_z_px * WORLD_SCALE
 		# Compute horizontal half-width visible at this row's distance from camera.
 		var depth_3d := maxf(4.0, (Vector3(cam_pos.x, 0.0, row_z_3d) - cam_pos).dot(cam_fwd))
-		var half_w_px := (depth_3d * half_tan_v * aspect) / WORLD_SCALE + 220.0
-		var col_min := int(floor((_cam_world.x - half_w_px) / CLOUD_COL_SPACING))
+		# Cover stretched cloud width + odd-row half-column stagger so screen edges never pop or clip.
+		var half_w_px := (depth_3d * half_tan_v * aspect) / WORLD_SCALE + CLOUD_COL_SPACING * 0.75
+		var col_min := int(floor((_cam_world.x - half_w_px) / CLOUD_COL_SPACING)) - 1
 		var col_max := int(ceil((_cam_world.x + half_w_px) / CLOUD_COL_SPACING))
 		for col in range(col_min, col_max + 1):
 			var key := _cell_key(row, col)
@@ -1149,6 +1155,8 @@ func _create_cloud_slot() -> int:
 	spr.transparent = true
 	spr.alpha_cut = SpriteBase3D.ALPHA_CUT_DISABLED
 	spr.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	# Prevent premature AABB frustum culling on wide stretched billboard clouds at viewport edges.
+	spr.extra_cull_margin = 16.0
 	spr.visible = false
 	_cloud_root.add_child(spr)
 	slot.sprite = spr
