@@ -50,6 +50,8 @@ func track_enemy(enemy: Enemy) -> void:
 		_alive.append(enemy)
 	if not enemy.died.is_connected(_on_enemy_died):
 		enemy.died.connect(_on_enemy_died)
+	if enemy.has_signal("escaped") and not enemy.escaped.is_connected(_on_enemy_died):
+		enemy.escaped.connect(_on_enemy_died)
 	enemy_spawned.emit(enemy)
 
 

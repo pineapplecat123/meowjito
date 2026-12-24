@@ -295,7 +295,11 @@ func _on_hit_node(node: Node) -> void:
 	var was_alive := true
 	if node.has_method("is_alive"):
 		was_alive = node.is_alive()
-	node.receive_hit(dmg)
+	var hit_dir := velocity.normalized() if velocity.length_squared() > 0.0001 else Vector2.from_angle(rotation)
+	if node is Enemy:
+		(node as Enemy).receive_hit(dmg, true, hit_dir, 0.0)
+	else:
+		node.receive_hit(dmg)
 	_apply_status(node)
 	_notify_liquid_splash(node)
 	if was_alive and node.has_method("is_alive") and not node.is_alive() and on_killed.is_valid():

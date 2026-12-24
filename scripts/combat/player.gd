@@ -44,6 +44,9 @@ var _shaker_cache: Dictionary = {}
 var _shot_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 ## 开局选杯期间暂停装填/射击循环；选定后解除。
 var combat_locked: bool = false
+var _external_slow_mul: float = 1.0
+var _external_slow_timer: float = 0.0
+var _invert_timer: float = 0.0
 
 
 func setup(
@@ -162,8 +165,10 @@ func _physics_process(delta: float) -> void:
 		if _visual:
 			_visual.set_locomotion(false)
 		return
-	var speed := inventory.get_stat(StatIds.MOVE_SPEED) if inventory else 220.0
-	velocity = JoystickMath.move_intent(move_intent, speed)
+	_tick_external_effects(delta)
+	var speed := (inventory.get_stat(StatIds.MOVE_SPEED) if inventory else 220.0) * _external_slow_mul
+	var intent := -move_intent if _invert_timer > 0.0 else move_intent
+	velocity = JoystickMath.move_intent(intent, speed)
 	move_and_slide()
 	_update_aim(delta)
 	var moving := velocity.length_squared() > 4.0
@@ -171,6 +176,57 @@ func _physics_process(delta: float) -> void:
 		_visual.scale.x = absf(_visual.scale.y) * _facing
 		_visual.set_locomotion(moving)
 	_update_weapon(delta)
+
+
+func apply_external_slow(mul: float, duration: float) -> void:
+	if duration <= 0.0:
+		return
+	_external_slow_mul = minf(_external_slow_mul, clampf(mul, 0.2, 1.0))
+	_external_slow_timer = maxf(_external_slow_timer, duration)
+
+
+func external_slow_factor() -> float:
+	return _external_slow_mul if _external_slow_timer > 0.0 else 1.0
+
+
+func apply_control_invert(duration: float) -> void:
+	if duration <= 0.0:
+		return
+	_invert_timer = maxf(_invert_timer, duration)
+
+
+func is_control_inverted() -> bool:
+	return _invert_timer > 0.0
+
+
+func apply_pull_impulse(toward_pos: Vector2, strength: float) -> void:
+	if not _alive or strength <= 0.0:
+		return
+	var diff := toward_pos - global_position
+	var dist := diff.length()
+	if dist <= 1.0:
+		return
+	global_position += (diff / dist) * minf(strength * 0.35, dist * 0.6)
+
+
+func current_shaker_flags() -> PackedStringArray:
+	var out := PackedStringArray()
+	if design == null:
+		return out
+	for iid in _current_load:
+		var fid := design.ingredient_flag(iid)
+		if not fid.is_empty() and not out.has(fid):
+			out.append(fid)
+	return out
+
+
+func _tick_external_effects(delta: float) -> void:
+	if _external_slow_timer > 0.0:
+		_external_slow_timer = maxf(0.0, _external_slow_timer - delta)
+		if _external_slow_timer <= 0.0:
+			_external_slow_mul = 1.0
+	if _invert_timer > 0.0:
+		_invert_timer = maxf(0.0, _invert_timer - delta)
 
 
 func receive_hit(amount: float) -> void:

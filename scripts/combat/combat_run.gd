@@ -198,7 +198,11 @@ func _build_spawner() -> void:
 func _try_drop(enemy: Enemy) -> void:
 	if design == null or deck == null or enemy == null:
 		return
-	# 昼夜掉落：白天杯材，夜晚金币。抱酒恶魔改掉可捡酒瓶。
+	# 数据驱动怪物（来自 enemy_catalog.json）按表精确掉落材料 / 道具 / 金币 / 酒瓶。
+	if not enemy.enemy_id.is_empty() and not enemy.drops_def.is_empty():
+		_try_catalog_drop(enemy)
+		return
+	# 旧版默认怪与独立 WineDemon 掉落逻辑（保留兼容）
 	var is_demon := enemy is WineDemon or enemy.has_meta("wine_demon")
 	if is_demon:
 		var carrying := false
@@ -236,6 +240,67 @@ func _try_drop(enemy: Enemy) -> void:
 		if design.has_shaker(id) and not design.has_ingredient(id):
 			_unlock_shaker(id)
 			continue
+		if deck.free_slots() <= 0:
+			break
+		spawn_ground_pickup(id, _drop_position(enemy, spread))
+		spread += 1
+
+
+func _try_catalog_drop(enemy: Enemy) -> void:
+	# 1. 抱酒单位（偷酒飞小鬼 / 跳角恶魔 / 大恶魔 P3）死亡掉酒瓶
+	if enemy.carrying_bottle or enemy.carried_bottles > 0:
+		var bcount := maxi(1, enemy.carried_bottles)
+		enemy.carrying_bottle = false
+		enemy.carried_bottles = 0
+		for i in bcount:
+			_spawn_wine_bottle_at(_drop_position(enemy, i))
+
+	var drp: Dictionary = enemy.drops_def
+	# 2. 金币（夜晚恶魔军团）
+	var gold_raw: Variant = drp.get("gold", {})
+	if typeof(gold_raw) == TYPE_DICTIONARY and camp != null and not sandbox_mode:
+		var gmin := int((gold_raw as Dictionary).get("min", 0))
+		var gmax := int((gold_raw as Dictionary).get("max", 0))
+		if gmax > 0:
+			var g := _drop_rng.randi_range(mini(gmin, gmax), maxi(gmin, gmax))
+			if g > 0:
+				grant_gold_drop(g)
+
+	# 3. 杯子材料（白天野外与七宗罪）
+	var mat_raw: Variant = drp.get("cup_material", {})
+	if typeof(mat_raw) == TYPE_DICTIONARY and camp != null and not sandbox_mode:
+		var m_chance := float((mat_raw as Dictionary).get("chance", 0.0))
+		var mmin := int((mat_raw as Dictionary).get("min", 0))
+		var mmax := int((mat_raw as Dictionary).get("max", 0))
+		if mmax > 0 and _drop_rng.randf() <= m_chance:
+			var m := _drop_rng.randi_range(mini(mmin, mmax), maxi(mmin, mmax))
+			if m > 0:
+				grant_cup_material_drop(m)
+
+	# 4. 道具（按 rarity=common/rare 加权抽素材）+ 暴食化身吐出吃掉的掉落与小怪奖励
+	var ids: Array[String] = []
+	var prop_raw: Variant = drp.get("prop", {})
+	if typeof(prop_raw) == TYPE_DICTIONARY:
+		var p_cnt := int((prop_raw as Dictionary).get("count", 0))
+		var p_chance := float((prop_raw as Dictionary).get("chance", 0.0))
+		var rarity := str((prop_raw as Dictionary).get("rarity", "common"))
+		if p_cnt > 0 and rarity != "none" and _drop_rng.randf() <= p_chance:
+			var weights := {3: 0.65, 4: 0.35} if rarity == "rare" else {1: 0.55, 2: 0.45}
+			for _i in p_cnt:
+				var picked := design.pick_ingredient_by_quality(weights, _drop_rng)
+				if not picked.is_empty():
+					ids.append(picked)
+	if not enemy.devoured_props.is_empty():
+		for pid in enemy.devoured_props:
+			ids.append(pid)
+	if enemy.devoured_mob_count > 0:
+		for _i in enemy.devoured_mob_count:
+			var bonus := design.pick_ingredient_by_quality({2: 0.5, 3: 0.5}, _drop_rng)
+			if not bonus.is_empty():
+				ids.append(bonus)
+
+	var spread := 0
+	for id in ids:
 		if deck.free_slots() <= 0:
 			break
 		spawn_ground_pickup(id, _drop_position(enemy, spread))
@@ -1757,6 +1822,7 @@ func _build_camp_systems() -> void:
 		camp_layout,
 		_bottle_layer
 	)
+	phase_spawner.wine_bottle_dropped.connect(_spawn_wine_bottle_at)
 	# 主玩法刷怪交给 PhaseSpawner
 	if _spawner:
 		_spawner.enabled = false

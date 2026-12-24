@@ -11,6 +11,10 @@ var radius: float = 34.0
 var _t: float = 0.0
 
 
+func _ready() -> void:
+	add_to_group("ground_pickups")
+
+
 func setup(id: String, p_radius: float = 34.0) -> void:
 	item_id = id
 	radius = p_radius

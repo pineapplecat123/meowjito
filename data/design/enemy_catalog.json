@@ -1,0 +1,587 @@
+{
+  "schema_version": "0.1.0",
+  "source_design": "docs/design/enemy-design-v5.md",
+  "baseline_reference": {
+    "player_max_hp": 100,
+    "player_move_speed": 220,
+    "player_radius": 30,
+    "bullet_base_damage": 2.5,
+    "baseline_enemy_hp": 4,
+    "baseline_enemy_speed": 90,
+    "baseline_enemy_radius": 18,
+    "baseline_contact_damage": 8
+  },
+  "enemies": [
+    {
+      "id": "day_mud_slime",
+      "name": "泥团怪",
+      "faction": "day_wild",
+      "phase": "day",
+      "tier": "normal",
+      "unlock_day": 1,
+      "max_hp": 5,
+      "move_speed": 75,
+      "radius": 18,
+      "contact_damage": 6,
+      "contact_cooldown": 0.6,
+      "skill_damage": 0,
+      "placeholder_color": "#A39887",
+      "spawn_weight": 45,
+      "group_size": 1,
+      "behavior": {
+        "type": "wander_chase",
+        "aggro_radius": 220,
+        "wander_speed": 35
+      },
+      "drops": {
+        "cup_material": { "min": 0, "max": 1, "chance": 0.25 },
+        "prop": { "count": 1, "chance": 0.65, "rarity": "common" },
+        "gold": { "min": 0, "max": 0 }
+      }
+    },
+    {
+      "id": "day_tin_beetle",
+      "name": "锡壳虫",
+      "faction": "day_wild",
+      "phase": "day",
+      "tier": "normal",
+      "unlock_day": 1,
+      "max_hp": 10,
+      "move_speed": 65,
+      "radius": 20,
+      "contact_damage": 7,
+      "contact_cooldown": 0.6,
+      "skill_damage": 0,
+      "placeholder_color": "#B8C0C8",
+      "spawn_weight": 30,
+      "group_size": 1,
+      "behavior": {
+        "type": "shell_guard",
+        "front_arc_deg": 120,
+        "front_damage_mul": 0.4,
+        "on_hit_recoil_dist": 42,
+        "guard_duration": 1.2
+      },
+      "drops": {
+        "cup_material": { "min": 1, "max": 2, "chance": 1.0 },
+        "prop": { "count": 1, "chance": 0.15, "rarity": "common" },
+        "gold": { "min": 0, "max": 0 }
+      }
+    },
+    {
+      "id": "day_fruit_mouse",
+      "name": "逃跑果鼠",
+      "faction": "day_wild",
+      "phase": "day",
+      "tier": "normal",
+      "unlock_day": 3,
+      "max_hp": 6,
+      "move_speed": 155,
+      "radius": 14,
+      "contact_damage": 0,
+      "contact_cooldown": 0.6,
+      "skill_damage": 0,
+      "placeholder_color": "#D4A373",
+      "spawn_weight": 12,
+      "group_size": 1,
+      "behavior": {
+        "type": "flee_away_from_bar",
+        "flee_trigger_radius": 260,
+        "burrow_after_seconds": 8.0,
+        "burrow_min_dist_from_bar": 750
+      },
+      "drops": {
+        "cup_material": { "min": 1, "max": 2, "chance": 0.8 },
+        "prop": { "count": 1, "chance": 1.0, "rarity": "rare" },
+        "gold": { "min": 0, "max": 0 }
+      }
+    },
+    {
+      "id": "day_thorn_vine",
+      "name": "刺藤怪",
+      "faction": "day_wild",
+      "phase": "day",
+      "tier": "normal",
+      "unlock_day": 3,
+      "max_hp": 9,
+      "move_speed": 45,
+      "radius": 20,
+      "contact_damage": 6,
+      "contact_cooldown": 0.6,
+      "skill_damage": 4,
+      "placeholder_color": "#6B8E5E",
+      "spawn_weight": 18,
+      "group_size": 1,
+      "behavior": {
+        "type": "slow_patch_caster",
+        "cast_range": 240,
+        "cast_cooldown": 3.5,
+        "patch_radius": 64,
+        "patch_duration": 3.5,
+        "player_slow_mul": 0.55
+      },
+      "drops": {
+        "cup_material": { "min": 1, "max": 1, "chance": 0.6 },
+        "prop": { "count": 1, "chance": 0.6, "rarity": "common" },
+        "gold": { "min": 0, "max": 0 }
+      }
+    },
+    {
+      "id": "sin_day1_sloth",
+      "name": "懒惰化身",
+      "faction": "day_sin_boss",
+      "phase": "day",
+      "tier": "miniboss",
+      "unlock_day": 1,
+      "spawn_days": [1],
+      "max_hp": 36,
+      "move_speed": 52,
+      "radius": 30,
+      "contact_damage": 12,
+      "contact_cooldown": 0.7,
+      "skill_damage": 10,
+      "placeholder_color": "#9B96A8",
+      "spawn_weight": 0,
+      "group_size": 1,
+      "behavior": {
+        "type": "sin_sloth",
+        "sleep_until_damaged": true,
+        "aura_slow_radius": 140,
+        "aura_slow_mul": 0.6,
+        "roll_cooldown": 4.5,
+        "roll_speed": 150,
+        "roll_duration": 1.1
+      },
+      "drops": {
+        "cup_material": { "min": 2, "max": 3, "chance": 1.0 },
+        "prop": { "count": 2, "chance": 1.0, "rarity": "rare" },
+        "gold": { "min": 0, "max": 0 }
+      }
+    },
+    {
+      "id": "sin_day2_greed",
+      "name": "贪婪化身",
+      "faction": "day_sin_boss",
+      "phase": "day",
+      "tier": "miniboss",
+      "unlock_day": 2,
+      "spawn_days": [2],
+      "max_hp": 42,
+      "move_speed": 135,
+      "radius": 28,
+      "contact_damage": 10,
+      "contact_cooldown": 0.6,
+      "skill_damage": 8,
+      "placeholder_color": "#C9A24B",
+      "spawn_weight": 0,
+      "group_size": 1,
+      "behavior": {
+        "type": "sin_greed",
+        "kite_away_from_bar": true,
+        "trap_drop_cooldown": 2.6,
+        "trap_radius": 36,
+        "trap_duration": 4.0,
+        "trap_slow_mul": 0.6
+      },
+      "drops": {
+        "cup_material": { "min": 4, "max": 5, "chance": 1.0 },
+        "prop": { "count": 2, "chance": 1.0, "rarity": "rare" },
+        "gold": { "min": 0, "max": 0 }
+      }
+    },
+    {
+      "id": "sin_day3_gluttony",
+      "name": "暴食化身",
+      "faction": "day_sin_boss",
+      "phase": "day",
+      "tier": "miniboss",
+      "unlock_day": 3,
+      "spawn_days": [3],
+      "max_hp": 54,
+      "move_speed": 78,
+      "radius": 32,
+      "contact_damage": 14,
+      "contact_cooldown": 0.6,
+      "skill_damage": 12,
+      "placeholder_color": "#B07D62",
+      "spawn_weight": 0,
+      "group_size": 1,
+      "behavior": {
+        "type": "sin_gluttony",
+        "devour_seek_radius": 280,
+        "heal_per_devour": 6,
+        "scale_gain_per_devour": 0.12,
+        "max_devour_stacks": 5,
+        "spit_all_on_death": true
+      },
+      "drops": {
+        "cup_material": { "min": 3, "max": 4, "chance": 1.0 },
+        "prop": { "count": 3, "chance": 1.0, "rarity": "rare" },
+        "gold": { "min": 0, "max": 0 }
+      }
+    },
+    {
+      "id": "sin_day4_envy",
+      "name": "嫉妒化身",
+      "faction": "day_sin_boss",
+      "phase": "day",
+      "tier": "miniboss",
+      "unlock_day": 4,
+      "spawn_days": [4],
+      "max_hp": 58,
+      "move_speed": 105,
+      "radius": 26,
+      "contact_damage": 12,
+      "contact_cooldown": 0.6,
+      "skill_damage": 10,
+      "placeholder_color": "#5F8D6B",
+      "spawn_weight": 0,
+      "group_size": 1,
+      "behavior": {
+        "type": "sin_envy",
+        "preferred_range": 240,
+        "mimic_cooldown": 3.0,
+        "mimic_bullet_speed": 320,
+        "mimic_copies_player_flags": true
+      },
+      "drops": {
+        "cup_material": { "min": 3, "max": 4, "chance": 1.0 },
+        "prop": { "count": 3, "chance": 1.0, "rarity": "rare" },
+        "gold": { "min": 0, "max": 0 }
+      }
+    },
+    {
+      "id": "sin_day5_lust",
+      "name": "色欲化身",
+      "faction": "day_sin_boss",
+      "phase": "day",
+      "tier": "miniboss",
+      "unlock_day": 5,
+      "spawn_days": [5],
+      "max_hp": 62,
+      "move_speed": 96,
+      "radius": 26,
+      "contact_damage": 11,
+      "contact_cooldown": 0.6,
+      "skill_damage": 9,
+      "placeholder_color": "#C46D8F",
+      "spawn_weight": 0,
+      "group_size": 1,
+      "behavior": {
+        "type": "sin_lust",
+        "preferred_range": 260,
+        "charm_orb_cooldown": 3.2,
+        "charm_orb_speed": 260,
+        "control_invert_duration": 1.4,
+        "pull_strength": 110
+      },
+      "drops": {
+        "cup_material": { "min": 4, "max": 5, "chance": 1.0 },
+        "prop": { "count": 3, "chance": 1.0, "rarity": "rare" },
+        "gold": { "min": 0, "max": 0 }
+      }
+    },
+    {
+      "id": "sin_day6_wrath",
+      "name": "暴怒化身",
+      "faction": "day_sin_boss",
+      "phase": "day",
+      "tier": "miniboss",
+      "unlock_day": 6,
+      "spawn_days": [6],
+      "max_hp": 80,
+      "move_speed": 88,
+      "radius": 32,
+      "contact_damage": 16,
+      "contact_cooldown": 0.5,
+      "skill_damage": 14,
+      "placeholder_color": "#B83B3B",
+      "spawn_weight": 0,
+      "group_size": 1,
+      "behavior": {
+        "type": "sin_wrath",
+        "enrage_max_speed_mul": 1.7,
+        "charge_cooldown": 4.0,
+        "charge_windup": 0.65,
+        "charge_speed": 290,
+        "slam_fire_radius": 72,
+        "slam_fire_dps": 10,
+        "slam_fire_duration": 3.0
+      },
+      "drops": {
+        "cup_material": { "min": 4, "max": 6, "chance": 1.0 },
+        "prop": { "count": 3, "chance": 1.0, "rarity": "rare" },
+        "gold": { "min": 0, "max": 0 }
+      }
+    },
+    {
+      "id": "sin_day7_pride",
+      "name": "傲慢化身",
+      "faction": "day_sin_boss",
+      "phase": "day",
+      "tier": "miniboss",
+      "unlock_day": 7,
+      "spawn_days": [7],
+      "max_hp": 96,
+      "move_speed": 92,
+      "radius": 34,
+      "contact_damage": 16,
+      "contact_cooldown": 0.5,
+      "skill_damage": 14,
+      "placeholder_color": "#D4AF37",
+      "spawn_weight": 0,
+      "group_size": 1,
+      "behavior": {
+        "type": "sin_pride",
+        "front_arc_deg": 130,
+        "front_damage_mul": 0.5,
+        "ring_burst_cooldown": 3.6,
+        "ring_burst_count": 8,
+        "ring_burst_speed": 270
+      },
+      "drops": {
+        "cup_material": { "min": 6, "max": 8, "chance": 1.0 },
+        "prop": { "count": 4, "chance": 1.0, "rarity": "rare" },
+        "gold": { "min": 0, "max": 0 }
+      }
+    },
+    {
+      "id": "night_imp",
+      "name": "小恶魔",
+      "faction": "night_demon",
+      "phase": "night",
+      "tier": "normal",
+      "unlock_day": 1,
+      "max_hp": 5,
+      "move_speed": 95,
+      "radius": 17,
+      "contact_damage": 8,
+      "contact_cooldown": 0.5,
+      "skill_damage": 0,
+      "placeholder_color": "#8E2A35",
+      "spawn_weight": 42,
+      "group_size": 1,
+      "behavior": {
+        "type": "rush_player_or_bar",
+        "target_priority": "player"
+      },
+      "drops": {
+        "cup_material": { "min": 0, "max": 0, "chance": 0.0 },
+        "prop": { "count": 0, "chance": 0.0, "rarity": "none" },
+        "gold": { "min": 3, "max": 5 }
+      }
+    },
+    {
+      "id": "night_wine_imp",
+      "name": "偷酒飞小鬼",
+      "faction": "night_demon",
+      "phase": "night",
+      "tier": "normal",
+      "unlock_day": 1,
+      "max_hp": 3,
+      "move_speed": 148,
+      "radius": 14,
+      "contact_damage": 5,
+      "contact_cooldown": 0.6,
+      "skill_damage": 0,
+      "placeholder_color": "#6E3562",
+      "spawn_weight": 26,
+      "group_size": 3,
+      "behavior": {
+        "type": "steal_wine",
+        "target_priority": "bar_wine",
+        "carry_speed_mul": 0.82,
+        "drop_wine_on_death": true,
+        "drop_wine_on_knockback_threshold": 60
+      },
+      "drops": {
+        "cup_material": { "min": 0, "max": 0, "chance": 0.0 },
+        "prop": { "count": 0, "chance": 0.0, "rarity": "none" },
+        "gold": { "min": 2, "max": 4 }
+      }
+    },
+    {
+      "id": "night_shell_demon",
+      "name": "甲壳恶魔",
+      "faction": "night_demon",
+      "phase": "night",
+      "tier": "normal",
+      "unlock_day": 3,
+      "max_hp": 16,
+      "move_speed": 52,
+      "radius": 24,
+      "contact_damage": 12,
+      "contact_cooldown": 0.6,
+      "skill_damage": 0,
+      "placeholder_color": "#3D3540",
+      "spawn_weight": 16,
+      "group_size": 1,
+      "behavior": {
+        "type": "front_armor_tank",
+        "target_priority": "player",
+        "front_arc_deg": 140,
+        "front_damage_mul": 0.5
+      },
+      "drops": {
+        "cup_material": { "min": 0, "max": 0, "chance": 0.0 },
+        "prop": { "count": 0, "chance": 0.0, "rarity": "none" },
+        "gold": { "min": 7, "max": 10 }
+      }
+    },
+    {
+      "id": "night_hopper_demon",
+      "name": "跳角恶魔",
+      "faction": "night_demon",
+      "phase": "night",
+      "tier": "normal",
+      "unlock_day": 3,
+      "max_hp": 6,
+      "move_speed": 115,
+      "radius": 17,
+      "contact_damage": 8,
+      "contact_cooldown": 0.5,
+      "skill_damage": 0,
+      "placeholder_color": "#5C2A5A",
+      "spawn_weight": 16,
+      "group_size": 1,
+      "behavior": {
+        "type": "zigzag_hop_steal",
+        "target_priority": "bar_wine",
+        "hop_interval": 0.85,
+        "zigzag_angle_deg": 42,
+        "carry_speed_mul": 0.85
+      },
+      "drops": {
+        "cup_material": { "min": 0, "max": 0, "chance": 0.0 },
+        "prop": { "count": 0, "chance": 0.0, "rarity": "none" },
+        "gold": { "min": 5, "max": 7 }
+      }
+    },
+    {
+      "id": "night_pyro_demon",
+      "name": "掷火恶魔",
+      "faction": "night_demon",
+      "phase": "night",
+      "tier": "normal",
+      "unlock_day": 5,
+      "max_hp": 8,
+      "move_speed": 80,
+      "radius": 18,
+      "contact_damage": 7,
+      "contact_cooldown": 0.6,
+      "skill_damage": 9,
+      "placeholder_color": "#A83254",
+      "spawn_weight": 14,
+      "group_size": 1,
+      "behavior": {
+        "type": "ranged_fire_pool",
+        "stop_range": 280,
+        "cast_cooldown": 3.4,
+        "pool_radius": 58,
+        "pool_dps": 9,
+        "pool_duration": 2.6
+      },
+      "drops": {
+        "cup_material": { "min": 0, "max": 0, "chance": 0.0 },
+        "prop": { "count": 0, "chance": 0.0, "rarity": "none" },
+        "gold": { "min": 6, "max": 9 }
+      }
+    },
+    {
+      "id": "night_ooze_demon",
+      "name": "黏液恶魔",
+      "faction": "night_demon",
+      "phase": "night",
+      "tier": "normal",
+      "unlock_day": 5,
+      "max_hp": 9,
+      "move_speed": 72,
+      "radius": 20,
+      "contact_damage": 9,
+      "contact_cooldown": 0.6,
+      "skill_damage": 0,
+      "placeholder_color": "#5D466E",
+      "spawn_weight": 14,
+      "group_size": 1,
+      "behavior": {
+        "type": "death_slow_puddle",
+        "target_priority": "player",
+        "puddle_radius": 68,
+        "puddle_duration": 3.5,
+        "player_slow_mul": 0.5
+      },
+      "drops": {
+        "cup_material": { "min": 0, "max": 0, "chance": 0.0 },
+        "prop": { "count": 0, "chance": 0.0, "rarity": "none" },
+        "gold": { "min": 6, "max": 8 }
+      }
+    },
+    {
+      "id": "night_elite_shell_demon",
+      "name": "大号甲壳恶魔",
+      "faction": "night_demon",
+      "phase": "night",
+      "tier": "elite",
+      "unlock_day": 5,
+      "max_hp": 52,
+      "move_speed": 46,
+      "radius": 34,
+      "contact_damage": 16,
+      "contact_cooldown": 0.6,
+      "skill_damage": 0,
+      "placeholder_color": "#261E2B",
+      "spawn_weight": 5,
+      "group_size": 1,
+      "behavior": {
+        "type": "front_armor_tank",
+        "target_priority": "bar_wine",
+        "front_arc_deg": 150,
+        "front_damage_mul": 0.45
+      },
+      "drops": {
+        "cup_material": { "min": 0, "max": 0, "chance": 0.0 },
+        "prop": { "count": 0, "chance": 0.0, "rarity": "none" },
+        "gold": { "min": 25, "max": 35 }
+      }
+    },
+    {
+      "id": "boss_day7_archdemon",
+      "name": "大恶魔",
+      "faction": "night_demon",
+      "phase": "night",
+      "tier": "boss",
+      "unlock_day": 7,
+      "spawn_days": [7],
+      "max_hp": 220,
+      "move_speed": 58,
+      "radius": 46,
+      "contact_damage": 20,
+      "contact_cooldown": 0.55,
+      "skill_damage": 14,
+      "placeholder_color": "#4A0E1C",
+      "spawn_weight": 0,
+      "group_size": 1,
+      "behavior": {
+        "type": "archdemon_3phase",
+        "phase1_hp_ratio": [1.0, 0.5],
+        "phase1_summon_id": "night_wine_imp",
+        "phase1_summon_count": 3,
+        "phase1_summon_cooldown": 6.5,
+        "phase2_hp_ratio": [0.5, 0.25],
+        "phase2_fire_ring_radius": 150,
+        "phase2_fire_ring_gap_deg": 55,
+        "phase2_fire_ring_dps": 14,
+        "phase2_fire_ring_duration": 4.5,
+        "phase2_fire_ring_cooldown": 5.5,
+        "phase3_hp_ratio": [0.25, 0.0],
+        "phase3_steal_all_wine": true,
+        "phase3_escape_speed": 118
+      },
+      "drops": {
+        "cup_material": { "min": 0, "max": 0, "chance": 0.0 },
+        "prop": { "count": 0, "chance": 0.0, "rarity": "none" },
+        "gold": { "min": 100, "max": 100 }
+      }
+    }
+  ]
+}
