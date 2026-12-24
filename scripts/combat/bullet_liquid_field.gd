@@ -82,6 +82,9 @@ var _blob_host: Node2D
 
 func _ready() -> void:
 	z_index = 8
+	# Run after PerspectiveStage3D so the static bullet billboards can be hidden
+	# once the stage has synced them (also done again right before draw).
+	process_priority = 100
 	_blob_host = Node2D.new()
 	_blob_host.name = "SoftBlobs"
 	_blob_host.visible = false
@@ -115,6 +118,7 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	_sync_field(delta)
+	_update_perspective_overlay()
 
 
 func drop_count() -> int:
@@ -1983,3 +1987,446 @@ class _SplashFx extends Node2D:
 			else:
 				draw_arc(p, rad, 0.0, TAU, 40, bright, wdt, true)
 				draw_arc(p, rad * 0.84, 0.0, TAU, 36, Color(col.r, col.g, col.b, a * 0.4), wdt * 0.8, true)
+
+
+# ---------------------------------------------------------------- 3D perspective overlay
+## When PerspectiveStage3D covers the 2D world (CanvasLayer layer 1), the 2D liquid
+## field below it is hidden. The simulation above keeps running in 2D world space;
+## this overlay re-projects its result (bullet skins, burst beads, splash droplets,
+## cores and crown rings) through the stage Camera3D onto a CanvasLayer at layer 2,
+## above the 3D stage and below the HUD (layer 5).
+
+const OVERLAY_LAYER := 2
+const OVERLAY_HEIGHT := 0.28 ## matches the 3D bullet billboard height in PerspectiveStage3D
+const OVERLAY_JAC_EPS := 4.0 ## world px step for the local projection Jacobian
+
+var _pstage: Node = null
+var _ov_layer: CanvasLayer = null
+var _ov_root: Node2D = null
+var _ov_rect: ColorRect = null
+var _ov_mat: ShaderMaterial = null
+var _ov_splash_rect: ColorRect = null
+var _ov_splash_mat: ShaderMaterial = null
+var _ov_fx: Node2D = null
+## Debug / test snapshots of the last projected overlay upload (screen space).
+var overlay_bullets: Array = [] ## {screen, radius, nose, id}
+var overlay_splash_count: int = 0
+var overlay_ring_count: int = 0
+
+
+func set_perspective_stage(stage: Node) -> void:
+	_pstage = stage
+	if stage == null:
+		if _ov_layer != null:
+			_ov_layer.visible = false
+		return
+	_ensure_overlay()
+
+
+func perspective_overlay_active() -> bool:
+	if _pstage == null or not is_instance_valid(_pstage):
+		return false
+	if _pstage is CanvasItem and not (_pstage as CanvasItem).visible:
+		return false
+	if _pstage is CanvasLayer and not (_pstage as CanvasLayer).visible:
+		return false
+	return _overlay_camera() != null
+
+
+func _overlay_camera() -> Camera3D:
+	if _pstage == null or not is_instance_valid(_pstage):
+		return null
+	if _pstage.has_method("camera_3d"):
+		return _pstage.call("camera_3d") as Camera3D
+	return null
+
+
+func _overlay_world_scale() -> float:
+	if _pstage != null and is_instance_valid(_pstage):
+		var v: Variant = _pstage.get("WORLD_SCALE")
+		if v != null and (typeof(v) == TYPE_FLOAT or typeof(v) == TYPE_INT) and float(v) > 0.0:
+			return float(v)
+	return 0.01
+
+
+func _make_overlay_material(src: ShaderMaterial) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/bullet_liquid_metaball.gdshader") as Shader
+	if src != null:
+		for k in ["influence_mul", "refract_px", "edge_aa", "meniscus_w", "specular_pow", "specular_str",
+				"body_alpha", "depth_darken", "brightness", "saturation_boost", "glow_str", "rim_str", "bounce_str"]:
+			var v: Variant = src.get_shader_parameter(k)
+			if v != null:
+				m.set_shader_parameter(k, v)
+	m.set_shader_parameter("bullet_count", 0)
+	return m
+
+
+func _make_overlay_rect(m: ShaderMaterial) -> ColorRect:
+	var r := ColorRect.new()
+	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	r.material = m
+	r.visible = false
+	return r
+
+
+func _ensure_overlay() -> void:
+	if _ov_layer != null and is_instance_valid(_ov_layer):
+		return
+	_ov_layer = CanvasLayer.new()
+	_ov_layer.name = "LiquidPerspectiveOverlay"
+	_ov_layer.layer = OVERLAY_LAYER
+	add_child(_ov_layer)
+	_ov_root = Node2D.new()
+	_ov_root.name = "OverlayRoot"
+	_ov_layer.add_child(_ov_root)
+	var bbc := BackBufferCopy.new()
+	bbc.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT
+	_ov_root.add_child(bbc)
+	_ov_mat = _make_overlay_material(_mat)
+	_ov_rect = _make_overlay_rect(_ov_mat)
+	_ov_root.add_child(_ov_rect)
+	_ov_splash_mat = _make_overlay_material(_splash_mat if _splash_mat != null else _mat)
+	_ov_splash_rect = _make_overlay_rect(_ov_splash_mat)
+	_ov_root.add_child(_ov_splash_rect)
+	_ov_fx = _OverlaySplashFx.new()
+	_ov_fx.field = self
+	_ov_root.add_child(_ov_fx)
+	if not RenderingServer.frame_pre_draw.is_connected(_hide_stage_bullet_sprites):
+		RenderingServer.frame_pre_draw.connect(_hide_stage_bullet_sprites)
+
+
+func _exit_tree() -> void:
+	if RenderingServer.frame_pre_draw.is_connected(_hide_stage_bullet_sprites):
+		RenderingServer.frame_pre_draw.disconnect(_hide_stage_bullet_sprites)
+
+
+## Hide the stage's static bullet billboards while the liquid overlay draws them,
+## keeping the 3D ground shadow discs. Done right before draw so it holds no matter
+## the process order, and without editing perspective_stage_3d.gd.
+func _hide_stage_bullet_sprites() -> void:
+	if not perspective_overlay_active():
+		return
+	var pool: Variant = _pstage.get("_bullet_pool")
+	if typeof(pool) != TYPE_ARRAY:
+		return
+	for bv in pool:
+		if bv == null:
+			continue
+		var spr: Variant = bv.get("sprite")
+		if spr is Sprite3D:
+			(spr as Sprite3D).visible = false
+
+
+## SubViewport pixels -> root viewport (canvas) pixels, in case the stage's
+## SubViewport is stretched by its container.
+func _overlay_vp_to_screen() -> Transform2D:
+	var t := Transform2D.IDENTITY
+	if _pstage == null or not is_instance_valid(_pstage):
+		return t
+	var vp: Variant = _pstage.get("_viewport")
+	var ct: Variant = _pstage.get("_container")
+	if vp is SubViewport and ct is Control:
+		var vs := Vector2((vp as SubViewport).size)
+		var cs := (ct as Control).size
+		if vs.x > 0.0 and vs.y > 0.0:
+			t = Transform2D(0.0, cs / vs, 0.0, (ct as Control).global_position)
+	return t
+
+
+func _world_to_3d(p: Vector2) -> Vector3:
+	var s := _overlay_world_scale()
+	return Vector3(p.x * s, OVERLAY_HEIGHT, p.y * s)
+
+
+## Project a 2D world point to overlay screen px. Returns {"ok", "behind", "screen"}.
+func project_world_to_overlay(p: Vector2) -> Dictionary:
+	var cam := _overlay_camera()
+	if cam == null:
+		return {"ok": false, "behind": false, "screen": Vector2.ZERO}
+	var p3 := _world_to_3d(p)
+	if cam.is_position_behind(p3):
+		return {"ok": false, "behind": true, "screen": Vector2.ZERO}
+	var scr: Vector2 = _overlay_vp_to_screen() * cam.unproject_position(p3)
+	return {"ok": true, "behind": false, "screen": scr}
+
+
+## Local affine map from world offsets (px) to overlay screen offsets (px).
+func overlay_jacobian(p: Vector2) -> Transform2D:
+	var c := project_world_to_overlay(p)
+	var ex := project_world_to_overlay(p + Vector2(OVERLAY_JAC_EPS, 0.0))
+	var ey := project_world_to_overlay(p + Vector2(0.0, OVERLAY_JAC_EPS))
+	if not bool(c["ok"]) or not bool(ex["ok"]) or not bool(ey["ok"]):
+		return Transform2D.IDENTITY
+	var s0: Vector2 = c["screen"]
+	var jx: Vector2 = ((ex["screen"] as Vector2) - s0) / OVERLAY_JAC_EPS
+	var jy: Vector2 = ((ey["screen"] as Vector2) - s0) / OVERLAY_JAC_EPS
+	return Transform2D(jx, jy, Vector2.ZERO)
+
+
+func _skin_lookup(skin: PackedFloat32Array, ang: float) -> float:
+	if skin.size() != SKIN:
+		return 1.0
+	var u := ang / TAU_F_LOCAL
+	u = u - floorf(u)
+	var ft := u * float(SKIN)
+	var i0 := int(floorf(ft)) % SKIN
+	var f := ft - floorf(ft)
+	var rm := skin[(i0 - 1 + SKIN) % SKIN]
+	var r0 := skin[i0]
+	var r1 := skin[(i0 + 1) % SKIN]
+	var r2 := skin[(i0 + 2) % SKIN]
+	var d0 := 0.5 * (r1 - rm)
+	var d1 := 0.5 * (r2 - r0)
+	var f2 := f * f
+	var f3 := f2 * f
+	return (2.0 * f3 - 3.0 * f2 + 1.0) * r0 + (f3 - 2.0 * f2 + f) * d0 \
+		+ (-2.0 * f3 + 3.0 * f2) * r1 + (f3 - f2) * d1
+
+
+const TAU_F_LOCAL := 6.28318530718
+
+
+## Re-sample a world-space polar skin into screen space under the local projection
+## Jacobian, so foreshortening and the perspective flight direction are preserved.
+## Returns {"radius": stored screen radius, "skin": PackedFloat32Array}.
+func _project_skin(p: Vector2, radius: float, skin: PackedFloat32Array, j: Transform2D) -> Dictionary:
+	var det := j.x.x * j.y.y - j.y.x * j.x.y
+	if absf(det) < 0.000001:
+		return {"radius": radius, "skin": skin}
+	var inv := j.affine_inverse()
+	var base := radius * sqrt(absf(det))
+	var out := PackedFloat32Array()
+	out.resize(SKIN)
+	for i in SKIN:
+		var th := float(i) / float(SKIN) * TAU
+		var sd := Vector2(cos(th), sin(th))
+		var wd: Vector2 = inv.basis_xform(sd)
+		var wl := wd.length()
+		if wl < 0.000001:
+			out[i] = 1.0
+			continue
+		var sw := _skin_lookup(skin, wd.angle())
+		var screen_r := radius * sw / wl
+		out[i] = clampf(screen_r / maxf(base, 0.0001), 0.05, 6.0)
+	return {"radius": base, "skin": out}
+
+
+func _pack_skin(arr: PackedVector4Array, slot: int, skin: PackedFloat32Array) -> Array:
+	return [
+		Vector4(skin[0], skin[1], skin[2], skin[3]),
+		Vector4(skin[4], skin[5], skin[6], skin[7]),
+		Vector4(skin[8], skin[9], skin[10], skin[11]),
+		Vector4(skin[12], skin[13], skin[14], skin[15]),
+	]
+
+
+func _upload_overlay_items(rect: ColorRect, mat: ShaderMaterial, items: Array, max_slots: int) -> void:
+	if rect == null or mat == null:
+		return
+	if items.is_empty():
+		rect.visible = false
+		mat.set_shader_parameter("bullet_count", 0)
+		return
+	var min_p := Vector2(INF, INF)
+	var max_p := Vector2(-INF, -INF)
+	for it in items:
+		var p: Vector2 = it["screen"]
+		var rr: float = float(it["radius"]) * 4.0 + 32.0
+		min_p = min_p.min(p - Vector2(rr, rr))
+		max_p = max_p.max(p + Vector2(rr, rr))
+	var size := (max_p - min_p).max(Vector2(64, 64))
+	rect.position = min_p
+	rect.size = size
+	rect.visible = true
+	mat.set_shader_parameter("rect_size", size)
+	var pos_r := PackedVector4Array()
+	var dir_sq := PackedVector4Array()
+	var cols := PackedColorArray()
+	var sa := PackedVector4Array()
+	var sb := PackedVector4Array()
+	var sc := PackedVector4Array()
+	var sd := PackedVector4Array()
+	for arr in [pos_r, dir_sq, sa, sb, sc, sd]:
+		arr.resize(max_slots)
+	cols.resize(max_slots)
+	var slot := 0
+	for it in items:
+		if slot >= max_slots:
+			break
+		var lp: Vector2 = (it["screen"] as Vector2) - min_p
+		pos_r[slot] = Vector4(lp.x, lp.y, float(it["radius"]), float(it["opacity"]))
+		var dv: Vector2 = it["dir"]
+		dir_sq[slot] = Vector4(dv.x, dv.y, 0.0, 0.0)
+		cols[slot] = it["color"]
+		var skin: PackedFloat32Array = it["skin"]
+		var pk := _pack_skin(sa, slot, skin)
+		sa[slot] = pk[0]
+		sb[slot] = pk[1]
+		sc[slot] = pk[2]
+		sd[slot] = pk[3]
+		slot += 1
+	mat.set_shader_parameter("bullet_count", slot)
+	mat.set_shader_parameter("bullet_pos_r", pos_r)
+	mat.set_shader_parameter("bullet_dir_sq", dir_sq)
+	mat.set_shader_parameter("bullet_color", cols)
+	mat.set_shader_parameter("bullet_skin_a", sa)
+	mat.set_shader_parameter("bullet_skin_b", sb)
+	mat.set_shader_parameter("bullet_skin_c", sc)
+	mat.set_shader_parameter("bullet_skin_d", sd)
+
+
+func _screen_dir(j: Transform2D, d: Vector2) -> Vector2:
+	var v: Vector2 = j.basis_xform(d)
+	return v.normalized() if v.length_squared() > 0.000001 else Vector2.RIGHT
+
+
+func _update_perspective_overlay() -> void:
+	if _pstage == null:
+		return
+	if not perspective_overlay_active():
+		if _ov_layer != null:
+			_ov_layer.visible = false
+		return
+	_ensure_overlay()
+	_ov_layer.visible = true
+	overlay_bullets = []
+
+	# --- bullets + burst beads (same selection as the 2D upload) ---
+	var items: Array = []
+	var parent := get_parent()
+	if parent != null:
+		for c in parent.get_children():
+			if not (c is Bullet and is_instance_valid(c) and (c as Bullet).is_in_flight()):
+				continue
+			var b := c as Bullet
+			if b.has_meta("liquid_absorbed"):
+				continue
+			if items.size() >= MAX_BULLETS:
+				break
+			var wp := b.global_position
+			var pr := project_world_to_overlay(wp)
+			if not bool(pr["ok"]):
+				continue
+			var dir := b.velocity
+			var skin := _circle_skin()
+			if _vis.has(b.get_instance_id()):
+				var st: Dictionary = _vis[b.get_instance_id()]
+				dir = st.get("dir", dir)
+				skin = st.get("skin", skin)
+			if dir.length_squared() < 0.0001:
+				dir = Vector2.from_angle(b.rotation)
+			dir = dir.normalized()
+			var vis_r := b.liquid_visual_radius()
+			if _vis.has(b.get_instance_id()):
+				var blob: SlimeBlobSim = _vis[b.get_instance_id()].get("blob")
+				if blob != null and is_instance_valid(blob):
+					vis_r = maxf(vis_r, blob.approx_radius() * 0.92)
+			var j := overlay_jacobian(wp)
+			var ps := _project_skin(wp, vis_r, skin, j)
+			var sdir := _screen_dir(j, dir)
+			items.append({"screen": pr["screen"], "radius": ps["radius"], "opacity": b.liquid_opacity(),
+				"dir": sdir, "skin": ps["skin"], "color": b.color})
+			overlay_bullets.append({"screen": pr["screen"], "radius": ps["radius"], "nose": sdir,
+				"id": b.get_instance_id(), "world": wp})
+	var drop_order: Array = []
+	for i in _drops.size():
+		drop_order.append(i)
+	drop_order.sort_custom(func(a: int, c: int) -> bool:
+		return _drop_radius(_drops[a]) > _drop_radius(_drops[c]))
+	for di in drop_order:
+		if items.size() >= MAX_BULLETS:
+			break
+		var d: Dictionary = _drops[di]
+		var dc := to_global(_drop_center(d))
+		var pr2 := project_world_to_overlay(dc)
+		if not bool(pr2["ok"]):
+			continue
+		var dd: Vector2 = d.get("dir", Vector2.RIGHT)
+		dd = dd.normalized() if dd.length_squared() > 0.0001 else Vector2.RIGHT
+		var j2 := overlay_jacobian(dc)
+		var ps2 := _project_skin(dc, _drop_radius(d), _drop_skin(d), j2)
+		items.append({"screen": pr2["screen"], "radius": ps2["radius"], "opacity": float(d.get("opacity", 1.0)),
+			"dir": _screen_dir(j2, dd), "skin": ps2["skin"], "color": d["color"]})
+	_upload_overlay_items(_ov_rect, _ov_mat, items, MAX_BULLETS)
+
+	# --- splash cores + droplets ---
+	var sitems: Array = []
+	for c in _splash_cores:
+		var t: float = clampf(float(c["age"]) / float(c["life"]), 0.0, 1.0)
+		var rad: float = float(c["r0"]) * lerpf(0.75, 1.25, t) * (1.0 - t * t)
+		if rad <= 0.5:
+			continue
+		var cp: Vector2 = c["pos"]
+		var prc := project_world_to_overlay(cp)
+		if not bool(prc["ok"]):
+			continue
+		var cd: Vector2 = c.get("tang", Vector2.RIGHT) if bool(c["wall"]) else Vector2.RIGHT
+		var jc := overlay_jacobian(cp)
+		var psc := _project_skin(cp, rad, _splash_skin(cd, 1.6 if bool(c["wall"]) else 1.0), jc)
+		sitems.append({"screen": prc["screen"], "radius": psc["radius"], "opacity": 1.0 - t * 0.6,
+			"dir": _screen_dir(jc, cd), "skin": psc["skin"], "color": c["color"], "core": true})
+	for d2 in _splashes:
+		var sp: Vector2 = d2["pos"]
+		var prs := project_world_to_overlay(sp)
+		if not bool(prs["ok"]):
+			continue
+		var v: Vector2 = d2["vel"]
+		var sd2 := v.normalized() if v.length_squared() > 1.0 else Vector2.RIGHT
+		var js := overlay_jacobian(sp)
+		var pss := _project_skin(sp, float(d2["radius"]), _splash_skin(sd2, float(d2["stretch"])), js)
+		sitems.append({"screen": prs["screen"], "radius": pss["radius"], "opacity": 1.0,
+			"dir": _screen_dir(js, sd2), "skin": pss["skin"], "color": d2["color"], "core": false})
+	sitems.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var ca := bool(a.get("core", false))
+		var cb := bool(b.get("core", false))
+		if ca != cb:
+			return ca
+		return float(a["radius"]) > float(b["radius"]))
+	overlay_splash_count = sitems.size()
+	_upload_overlay_items(_ov_splash_rect, _ov_splash_mat, sitems, SPLASH_SLOTS)
+	overlay_ring_count = _splash_rings.size()
+	if _ov_fx != null:
+		_ov_fx.queue_redraw()
+	_hide_stage_bullet_sprites()
+
+
+## Crown rings projected point-by-point through the 3D camera.
+class _OverlaySplashFx extends Node2D:
+	var field: Node
+
+	func _draw() -> void:
+		if field == null or not field.perspective_overlay_active():
+			return
+		for r in field._splash_rings:
+			var t: float = clampf(float(r["age"]) / float(r["life"]), 0.0, 1.0)
+			var e := 1.0 - pow(1.0 - t, 2.2)
+			var rad: float = lerpf(float(r["r0"]), float(r["r1"]), e)
+			var a := (1.0 - t) * 0.9
+			var col: Color = r["color"]
+			var bright := Color(lerpf(col.r, 0.85, 0.6), lerpf(col.g, 0.97, 0.6), lerpf(col.b, 1.0, 0.6), a)
+			var faint := Color(col.r, col.g, col.b, a * 0.45)
+			var faint2 := Color(col.r, col.g, col.b, a * 0.4)
+			var c: Vector2 = r["pos"]
+			var wdt := lerpf(4.0, 1.2, t)
+			var j: Transform2D = field.overlay_jacobian(c)
+			var wscale := sqrt(absf(j.x.x * j.y.y - j.y.x * j.x.y))
+			wdt *= maxf(wscale, 0.05)
+			if bool(r["wall"]):
+				var a0: float = (r["wn"] as Vector2).angle()
+				_arc(c, rad, a0 - PI * 0.5, a0 + PI * 0.5, 28, bright, wdt)
+				_arc(c, rad * 0.82, a0 - PI * 0.42, a0 + PI * 0.42, 24, faint, wdt * 0.8)
+			else:
+				_arc(c, rad, 0.0, TAU, 40, bright, wdt)
+				_arc(c, rad * 0.84, 0.0, TAU, 36, faint2, wdt * 0.8)
+
+	func _arc(c: Vector2, rad: float, a0: float, a1: float, n: int, col: Color, wdt: float) -> void:
+		var pts := PackedVector2Array()
+		for i in n + 1:
+			var a := lerpf(a0, a1, float(i) / float(n))
+			var pr: Dictionary = field.project_world_to_overlay(c + Vector2(cos(a), sin(a)) * rad)
+			if not bool(pr["ok"]):
+				return
+			pts.append(pr["screen"])
+		if pts.size() >= 2:
+			draw_polyline(pts, col, maxf(wdt, 0.5), true)

@@ -1814,6 +1814,9 @@ func _setup_cloud_ground() -> void:
 		cam,
 		sandbox_mode
 	)
+	var liquid_field := _bullets.get_node_or_null("LiquidField") if _bullets != null else null
+	if liquid_field != null and liquid_field.has_method("set_perspective_stage"):
+		liquid_field.call("set_perspective_stage", perspective_stage)
 
 
 func _build_camp_systems() -> void:
