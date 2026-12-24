@@ -1,0 +1,189 @@
+extends GutTest
+
+## Tests for Infinite Firepower Part A (95-card LiquidFxProfile x BulletLiquidField + anti-clutter caps)
+## and Part B (19-enemy + Elite procedural 2.5D textures + PerspectiveStage3D integration).
+
+
+func test_all_95_cards_parse_with_valid_liquid_fx() -> void:
+	var prof := LiquidFxProfile.new()
+	assert_true(prof.load_default(), "items_95_with_rarity.json should load")
+	assert_eq(prof.card_count(), 95, "Expected all 95 Infinite Firepower cards")
+	var valid_styles := ["glossy", "plasma", "radiant", "void", "boiling", "frosted", "toxic", "oil", "acid"]
+	for cid in prof.all_card_ids():
+		var res := prof.resolve_cards([cid])
+		assert_true(bool(res["has_fx"]), "Card %s should resolve has_fx=true" % cid)
+		assert_true(valid_styles.has(str(res["surface_style"])), "Valid surface_style for %s" % cid)
+		var ms := float(res["metaball_scale"])
+		assert_true(ms >= 0.65 and ms <= 2.35 and not is_nan(ms), "Valid metaball_scale for %s" % cid)
+		var tint: Color = res["tint"]
+		assert_false(is_nan(tint.r) or is_nan(tint.g) or is_nan(tint.b), "Non-NaN tint for %s" % cid)
+
+
+func test_multi_card_composition_preserves_element_and_special_fx() -> void:
+	var prof := LiquidFxProfile.shared()
+	assert_eq(prof.card_count(), 95)
+
+	# Carrier + Fire element: Fire color must dominate over carrier cyan (#7FD8FF)
+	var fire_combo := prof.resolve_cards(["car_linear", "elem_fire"])
+	var fire_tint: Color = fire_combo["tint"]
+	assert_true(fire_tint.r > fire_tint.b, "Fire element tint should be warm red-orange, not washed out by carrier cyan")
+	assert_eq(str(fire_combo["surface_style"]), "boiling")
+	assert_eq(str(fire_combo["splash_style"]), "ember_splash")
+
+	# Carrier + Void Blackhole + Legendary Ultimate
+	var bh_ult := prof.resolve_cards(["car_linear", "force_attract", "fin_super_nuke"])
+	assert_eq(str(bh_ult["surface_style"]), "void", "Void should take top surface_style priority")
+	assert_gt(float(bh_ult["metaball_scale"]), 1.8, "Stacked blackhole + nuke should significantly scale metaball")
+	var sfx: Array = bh_ult["special_fx"]
+	assert_true(sfx.has("vortex"), "Should enable vortex FX")
+	assert_true(sfx.has("ultimate"), "Should enable ultimate aura FX")
+	assert_eq(str(bh_ult["rarity_max"]), "legendary")
+
+	# Electric + Tether combo
+	var tether_combo := prof.resolve_cards(["car_linear", "elem_volt", "dmg_tether_cut"])
+	assert_eq(str(tether_combo["surface_style"]), "plasma")
+	assert_true((tether_combo["special_fx"] as Array).has("tether"))
+
+	# Larpa ghost trail opacity
+	var ghost := prof.resolve_cards(["car_linear", "life_larpa"])
+	assert_lt(float(ghost["opacity_mul"]), 0.7, "Larpa copy should be semi-transparent (~0.6)")
+
+
+func test_duck_typed_bullet_meta_resolution() -> void:
+	var b := Bullet.new()
+	b.color = Color(0.2, 0.7, 0.9, 1.0)
+	add_child_autofree(b)
+
+	# Default bullet without meta keeps exact legacy behavior
+	var p0 := LiquidFxProfile.resolve_bullet(b)
+	assert_false(bool(p0["has_fx"]))
+	assert_eq(p0["tint"], b.color)
+	assert_eq(float(p0["metaball_scale"]), 1.0)
+
+	# 1-line card IDs hook
+	b.set_meta("liquid_fx_cards", ["car_linear", "elem_ice"])
+	var p1 := LiquidFxProfile.resolve_bullet(b)
+	assert_true(bool(p1["has_fx"]))
+	assert_eq(str(p1["surface_style"]), "frosted")
+	assert_eq(str(p1["splash_style"]), "crystal_shards")
+
+	# Direct dict hook
+	b.remove_meta("liquid_fx_cards")
+	b.set_meta("liquid_fx", {"tint_hex": "#78E84A", "surface_style": "toxic", "metaball_scale": 1.35, "splash_style": "bubble_splash"})
+	var p2 := LiquidFxProfile.resolve_bullet(b)
+	assert_true(bool(p2["has_fx"]))
+	assert_eq(str(p2["surface_style"]), "toxic")
+	assert_almost_eq(float(p2["metaball_scale"]), 1.35, 0.01)
+
+
+func test_anti_clutter_safety_valves_under_110_bullets() -> void:
+	var root := Node2D.new()
+	add_child_autofree(root)
+
+	var stage := PerspectiveStage3D.new()
+	add_child_autofree(stage)
+	var cam := Camera2D.new()
+	root.add_child(cam)
+	stage.setup(null, null, null, null, null, root, root, null, null, null, cam, true)
+	stage.set_cloud_effect_enabled(false)
+
+	var field := BulletLiquidField.new()
+	root.add_child(field)
+	field.set_perspective_stage(stage)
+
+	var combos := [
+		["car_linear", "elem_fire"],
+		["car_linear", "elem_ice"],
+		["car_linear", "elem_volt", "dmg_tether_cut"],
+		["car_linear", "force_attract"],
+		["car_linear", "fin_meteor_storm"],
+		["car_linear", "elem_poison"],
+	]
+	for i in 110:
+		var b := Bullet.new()
+		var ang := TAU * float(i) / 110.0
+		var dist := 60.0 + float(i % 12) * 18.0
+		b.global_position = Vector2(cos(ang), sin(ang)) * dist
+		b.velocity = Vector2.from_angle(ang) * 420.0
+		b.radius = 12.0
+		b.lifetime = 3.0
+		b.set_meta("liquid_fx_cards", combos[i % combos.size()])
+		root.add_child(b)
+
+	# Trigger heavy splash bursts across multiple styles
+	var prof := LiquidFxProfile.shared()
+	for s in 30:
+		var fx := prof.resolve_cards(combos[s % combos.size()])
+		field.spawn_fx_splash(Vector2(float(s) * 8.0, 0.0), Vector2.RIGHT, 500.0, 14.0, fx, Vector2.ZERO, 20.0)
+
+	field._sync_field(0.016)
+	field._update_perspective_overlay()
+
+	var stats := field.get_fx_stats()
+	assert_gt(int(stats["active_bullets"]), 80, "Should track high-density bullet wave")
+	assert_lte(int(stats["rendered_metaballs"]), BulletLiquidField.MAX_BULLETS, "Metaballs must stay capped at MAX_BULLETS")
+	assert_lte(int(stats["splash_count"]), field.max_active_splashes, "Splashes must stay capped")
+	assert_lte(int(stats["splash_core_count"]), field.max_active_splash_cores, "Splash cores must stay capped")
+	assert_lte(int(stats["ring_count"]), field.max_active_splash_rings, "Rings must stay capped")
+	assert_lte(int(stats["tether_count"]), field.max_active_tethers, "Tethers must stay capped")
+	assert_lte(int(stats["aura_count"]), field.max_active_fx_auras, "FX auras must stay capped")
+
+	var lod: Dictionary = stats["density_lod"]
+	assert_lt(float(lod["radius_mul"]), 0.85, "Density LOD should shrink radius under 110 bullets")
+	assert_lt(float(lod["opacity_mul"]), 0.85, "Density LOD should soften opacity under 110 bullets")
+	for ob in field.overlay_bullets:
+		var sc: Vector2 = ob["screen"]
+		assert_false(is_nan(sc.x) or is_nan(sc.y), "Overlay screen pos must never be NaN")
+
+
+func test_all_19_enemies_and_elite_textures_in_perspective_stage_3d() -> void:
+	EnemyStageVisuals.clear_cache()
+	var cat := EnemyCatalog.load_default()
+	var ids := cat.all_ids()
+	assert_eq(ids.size(), 19, "Expected 19 enemies in EnemyCatalog")
+
+	var seen_sigs := {}
+	for eid in ids:
+		var tex := EnemyStageVisuals.get_texture(eid, false, false)
+		assert_not_null(tex, "Normal texture should bake for %s" % eid)
+		var img := tex.get_image()
+		assert_eq(img.get_width(), EnemyStageVisuals.TEX_SIZE)
+		assert_eq(img.get_height(), EnemyStageVisuals.TEX_SIZE)
+		# Verify non-empty center pixel
+		var center_px := img.get_pixel(EnemyStageVisuals.TEX_SIZE / 2, int(EnemyStageVisuals.TEX_SIZE * 0.56))
+		assert_gt(center_px.a, 0.5, "Center pixel should be opaque for %s" % eid)
+
+		# Verify elite texture differs from normal texture
+		var etex := EnemyStageVisuals.get_texture(eid, true, false)
+		assert_not_null(etex)
+		assert_ne(tex, etex, "Elite texture should be distinct from normal for %s" % eid)
+		seen_sigs[eid] = center_px
+
+	# Verify PerspectiveStage3D._sync_enemies binds distinct textures & elite_ring
+	var entities := Node2D.new()
+	add_child_autofree(entities)
+	var stage := PerspectiveStage3D.new()
+	add_child_autofree(stage)
+	var cam := Camera2D.new()
+	entities.add_child(cam)
+	stage.setup(null, null, null, null, null, entities, entities, null, null, null, cam, true)
+	stage.set_cloud_effect_enabled(false)
+
+	var e_norm := Enemy.new()
+	entities.add_child(e_norm)
+	e_norm.setup_from_catalog(cat.get_enemy("sin_day7_pride"), null, Vector2(-80.0, 0.0))
+
+	var e_elite := Enemy.new()
+	entities.add_child(e_elite)
+	e_elite.setup_from_catalog(cat.get_enemy("night_pyro_demon"), null, Vector2(80.0, 0.0))
+	e_elite.set_meta("is_elite", true)
+
+	stage._sync_enemies()
+	assert_gte(stage._enemy_pool.size(), 2)
+	var v0 := stage._enemy_pool[0]
+	var v1 := stage._enemy_pool[1]
+	assert_true(v0.sprite.visible)
+	assert_true(v1.sprite.visible)
+	assert_ne(v0.sprite.texture, v1.sprite.texture, "Different enemy IDs must get distinct 3D textures")
+	assert_false(v0.elite_ring.visible, "Normal enemy should not show elite ring")
+	assert_true(v1.elite_ring.visible, "Elite enemy must show golden elite ring")

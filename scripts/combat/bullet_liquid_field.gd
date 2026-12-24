@@ -72,6 +72,21 @@ var _drops: Array = []
 var _tracked: Dictionary = {}
 var burst_events: int = 0
 
+## Infinite Firepower anti-clutter & framerate safety valves.
+@export var max_active_splashes := 48
+@export var max_active_splash_cores := 16
+@export var max_active_splash_rings := 14
+@export var max_active_tethers := 18
+@export var max_active_fx_auras := 24
+@export var tether_max_dist := 230.0
+
+var _fx_time: float = 0.0
+var _last_active_bullets: int = 0
+var _last_rendered_metaballs: int = 0
+var _last_density_lod: Dictionary = {"radius_mul": 1.0, "opacity_mul": 1.0, "splash_mul": 1.0, "fx_alpha": 1.0}
+var _overlay_fx_auras: Array = []
+var _overlay_fx_tethers: Array = []
+
 ## Shared walls/planes for soft collision (demo + level hooks).
 var planes: Array[PackedFloat32Array] = []
 var walls: Array[PackedFloat32Array] = []
@@ -170,6 +185,7 @@ func _sync_walls_to_blobs() -> void:
 
 
 func _sync_field(delta: float) -> void:
+	_fx_time += maxf(delta, 0.0)
 	var bullets: Array[Bullet] = []
 	var parent := get_parent()
 	if parent != null:
@@ -296,28 +312,36 @@ func _sync_field(delta: float) -> void:
 	skin_c.resize(MAX_BULLETS)
 	skin_d.resize(MAX_BULLETS)
 
+	_last_active_bullets = bullet_vis.size()
+	_last_density_lod = density_lod(_last_active_bullets)
+	var lod_r: float = float(_last_density_lod["radius_mul"])
+	var lod_a: float = float(_last_density_lod["opacity_mul"])
 	var slot := 0
 	var n_bullets := mini(bullet_vis.size(), MAX_BULLETS)
 	for i in n_bullets:
 		var entry: Dictionary = bullet_vis[i]
 		var b2: Bullet = entry["b"]
 		var dir2: Vector2 = entry["dir"]
-		var skin: PackedFloat32Array = entry["skin"]
+		var fx2 := LiquidFxProfile.resolve_bullet(b2)
+		var skin: PackedFloat32Array = _apply_fx_skin(entry["skin"], fx2, b2.get_instance_id())
 		var vis_r := b2.liquid_visual_radius()
 		# Prefer soft-blob approx radius so fused mass reads larger.
 		if _vis.has(b2.get_instance_id()):
 			var blob2: SlimeBlobSim = _vis[b2.get_instance_id()].get("blob")
 			if blob2 != null and is_instance_valid(blob2):
 				vis_r = maxf(vis_r, blob2.approx_radius() * 0.92)
+		vis_r *= float(fx2["metaball_scale"]) * lod_r
+		var op2 := clampf(b2.liquid_opacity() * float(fx2["opacity_mul"]) * lod_a, 0.08, 1.0)
 		var local := to_local(b2.global_position) - local_min
-		pos_r[slot] = Vector4(local.x, local.y, vis_r, b2.liquid_opacity())
+		pos_r[slot] = Vector4(local.x, local.y, vis_r, op2)
 		dir_sq[slot] = Vector4(dir2.x, dir2.y, 0.0, 0.0)
-		cols[slot] = b2.color
+		cols[slot] = fx2["tint"]
 		skin_a[slot] = Vector4(skin[0], skin[1], skin[2], skin[3])
 		skin_b[slot] = Vector4(skin[4], skin[5], skin[6], skin[7])
 		skin_c[slot] = Vector4(skin[8], skin[9], skin[10], skin[11])
 		skin_d[slot] = Vector4(skin[12], skin[13], skin[14], skin[15])
 		slot += 1
+	_last_rendered_metaballs = slot
 
 	var drop_order: Array = []
 	for i in _drops.size():
@@ -1689,8 +1713,138 @@ func _splash_scale(speed: float, radius: float) -> float:
 	return sqrt(sq) * sqrt(rq)
 
 
+func density_lod(bullet_count: int) -> Dictionary:
+	if bullet_count <= 12:
+		return {"radius_mul": 1.0, "opacity_mul": 1.0, "splash_mul": 1.0, "fx_alpha": 1.0}
+	if bullet_count <= 36:
+		var t := clampf(float(bullet_count - 12) / 24.0, 0.0, 1.0)
+		return {
+			"radius_mul": lerpf(1.0, 0.82, t),
+			"opacity_mul": lerpf(1.0, 0.84, t),
+			"splash_mul": lerpf(1.0, 0.55, t),
+			"fx_alpha": lerpf(1.0, 0.72, t),
+		}
+	var t2 := clampf(float(bullet_count - 36) / 64.0, 0.0, 1.0)
+	return {
+		"radius_mul": lerpf(0.82, 0.72, t2),
+		"opacity_mul": lerpf(0.84, 0.74, t2),
+		"splash_mul": lerpf(0.55, 0.30, t2),
+		"fx_alpha": lerpf(0.72, 0.50, t2),
+	}
+
+
+func get_fx_stats() -> Dictionary:
+	return {
+		"active_bullets": _last_active_bullets,
+		"rendered_metaballs": _last_rendered_metaballs,
+		"splash_count": _splashes.size(),
+		"splash_core_count": _splash_cores.size(),
+		"ring_count": _splash_rings.size(),
+		"tether_count": _overlay_fx_tethers.size(),
+		"aura_count": _overlay_fx_auras.size(),
+		"density_lod": _last_density_lod.duplicate(),
+	}
+
+
+func _apply_fx_skin(skin: PackedFloat32Array, fx: Dictionary, seed_id: int) -> PackedFloat32Array:
+	if not bool(fx.get("has_fx", false)):
+		return skin
+	var mode := str(fx.get("deform_mode", "normal"))
+	if mode == "normal" or skin.size() != SKIN:
+		return skin
+	var out := skin.duplicate()
+	var phase := _fx_time * 7.5 + float(seed_id % 97) * 0.31
+	for i in SKIN:
+		var ang := TAU * float(i) / float(SKIN)
+		var m := 1.0
+		match mode:
+			"elongated":
+				m = 1.0 + 0.16 * cos(ang * 2.0)
+			"vortex":
+				m = 1.0 + 0.08 * sin(ang * 3.0 + phase)
+			"wobble":
+				m = 1.0 + 0.07 * sin(ang * 4.0 + phase * 1.3)
+			"crystal":
+				m = 1.0 + 0.09 * cos(ang * 6.0)
+		out[i] = clampf(out[i] * m, 0.45, 2.2)
+	return out
+
+
+func _append_splash_ring(ring: Dictionary) -> void:
+	var cap := maxi(1, max_active_splash_rings)
+	while _splash_rings.size() >= cap:
+		_splash_rings.remove_at(0)
+	_splash_rings.append(ring)
+
+
+## Styled impact splash driven by LiquidFxProfile (works for 95-card elemental/void/ultimate hits).
+func spawn_fx_splash(
+	hit_pos: Vector2,
+	dir: Vector2,
+	speed: float,
+	radius: float,
+	fx: Dictionary,
+	enemy_pos: Vector2 = Vector2.ZERO,
+	enemy_r: float = 0.0
+) -> void:
+	var col: Color = fx.get("tint", Color(0.50, 0.85, 1.0, 1.0))
+	var style := str(fx.get("splash_style", "droplet_splash"))
+	var lod_mul := float(_last_density_lod.get("splash_mul", 1.0))
+	var d_mul := float(fx.get("splash_droplet_mul", 1.0)) * lod_mul
+	var c_scale := float(fx.get("crown_scale", 1.0))
+	var c_col: Color = fx.get("crown_color", col)
+	var base := maxf(radius, 4.0)
+	var s := _splash_scale(speed, radius)
+	if dir.length_squared() < 0.0001:
+		dir = Vector2.RIGHT
+	dir = dir.normalized()
+	var nrm := hit_pos - enemy_pos if enemy_r > 0.0 else -dir
+	if nrm.length_squared() < 1.0:
+		nrm = -dir
+	nrm = nrm.normalized()
+	var inward := style == "inward_suction" or style == "spiral_suction"
+	var count := clampi(int(round((6.0 + 4.0 * s) * d_mul)), 2, 16)
+	for i in count:
+		var a := (TAU * float(i) / float(count)) + _splash_rng.randf_range(-0.18, 0.18)
+		var d := Vector2.from_angle(a)
+		var spd := (135.0 + 165.0 * s) * _splash_rng.randf_range(0.65, 1.15)
+		var rr := base * _splash_rng.randf_range(0.20, 0.38)
+		if inward:
+			var start_p := hit_pos + d * (base * 2.1)
+			var vel := (-d * 0.85 + Vector2(-d.y, d.x) * (0.45 if style == "spiral_suction" else 0.12)).normalized() * spd * 0.7
+			_add_splash_drop(start_p, vel, rr, _splash_rng.randf_range(0.24, 0.42), col, false, nrm, 0.0)
+		else:
+			_add_splash_drop(hit_pos + d * base * 0.25, d * spd, rr, _splash_rng.randf_range(0.30, 0.54), col, false, nrm, 0.0)
+	_add_splash_core(hit_pos, base * (0.85 + 0.22 * s) * clampf(c_scale, 0.85, 1.5), 0.24, col, false, nrm)
+	_append_splash_ring({
+		"pos": hit_pos,
+		"r0": base * 0.45,
+		"r1": (base * (2.3 + 1.1 * s) + enemy_r * 0.15) * c_scale,
+		"age": 0.0,
+		"life": 0.32 if c_scale > 1.4 else 0.26,
+		"color": c_col,
+		"wall": false,
+		"wn": nrm,
+		"style": style,
+	})
+	if style == "meteor_crater" or style == "mushroom_ring":
+		_append_splash_ring({
+			"pos": hit_pos,
+			"r0": base * 0.85,
+			"r1": base * (3.6 + 1.4 * s) * c_scale * 0.85,
+			"age": 0.0,
+			"life": 0.42,
+			"color": fx.get("core_color", c_col),
+			"wall": false,
+			"wn": nrm,
+			"style": style,
+		})
+	splash_enemy_events += 1
+
+
 func _add_splash_drop(pos: Vector2, vel: Vector2, r0: float, life: float, col: Color, wall: bool, wn: Vector2, wd: float) -> void:
-	if _splashes.size() >= SPLASH_MAX_DROPS:
+	var drop_cap := mini(SPLASH_MAX_DROPS, maxi(4, max_active_splashes))
+	if _splashes.size() >= drop_cap:
 		# Drop the oldest (most faded) droplet to keep the cap.
 		var oi := 0
 		var ot := -1.0
@@ -1708,6 +1862,9 @@ func _add_splash_drop(pos: Vector2, vel: Vector2, r0: float, life: float, col: C
 
 
 func _add_splash_core(pos: Vector2, r0: float, life: float, col: Color, wall: bool, wn: Vector2) -> void:
+	var core_cap := maxi(2, max_active_splash_cores)
+	while _splash_cores.size() >= core_cap:
+		_splash_cores.remove_at(0)
 	_splash_cores.append({"pos": pos, "r0": r0, "age": 0.0, "life": life, "color": col,
 		"wall": wall, "wn": wn, "tang": Vector2(-wn.y, wn.x)})
 
@@ -1736,7 +1893,7 @@ func spawn_wall_splash(impact: Vector2, wn: Vector2, wd: float, speed: float, ra
 		var p := origin + wn * (rr * 1.1 + 1.0) + tang * side * base * _splash_rng.randf_range(0.2, 0.9)
 		_add_splash_drop(p, dir * spd, rr, life, col, true, wn, wd)
 	_add_splash_core(origin + wn * base * 0.35, base * (0.9 + 0.25 * s), 0.26, col, true, wn)
-	_splash_rings.append({"pos": origin + wn * 2.0, "r0": base * 0.6, "r1": base * (2.2 + 1.1 * s),
+	_append_splash_ring({"pos": origin + wn * 2.0, "r0": base * 0.6, "r1": base * (2.2 + 1.1 * s),
 		"age": 0.0, "life": 0.30, "color": col, "wall": true, "wn": wn})
 	splash_wall_events += 1
 
@@ -1781,7 +1938,7 @@ func spawn_enemy_splash(hit_pos: Vector2, dir: Vector2, speed: float, radius: fl
 		var rr := base * _splash_rng.randf_range(0.18, 0.36)
 		_add_splash_drop(hit_pos + d * base * 0.25, d * spd, rr, _splash_rng.randf_range(0.32, 0.52), col, has_wall, wn, wd)
 	_add_splash_core(hit_pos + nrm * base * 0.2, base * (0.85 + 0.25 * s), 0.22, col, false, nrm)
-	_splash_rings.append({"pos": hit_pos, "r0": base * 0.5, "r1": base * (2.4 + 1.2 * s) + enemy_r * 0.15,
+	_append_splash_ring({"pos": hit_pos, "r0": base * 0.5, "r1": base * (2.4 + 1.2 * s) + enemy_r * 0.15,
 		"age": 0.0, "life": 0.28, "color": col, "wall": false, "wn": nrm})
 	splash_enemy_events += 1
 
@@ -2292,8 +2449,11 @@ func _update_perspective_overlay() -> void:
 	_ov_layer.visible = true
 	overlay_bullets = []
 
-	# --- bullets + burst beads (same selection as the 2D upload) ---
+	# --- bullets + burst beads (priority-culled + LiquidFxProfile + density LOD) ---
 	var items: Array = []
+	_overlay_fx_auras = []
+	_overlay_fx_tethers = []
+	var candidates: Array = []
 	var parent := get_parent()
 	if parent != null:
 		for c in parent.get_children():
@@ -2302,33 +2462,99 @@ func _update_perspective_overlay() -> void:
 			var b := c as Bullet
 			if b.has_meta("liquid_absorbed"):
 				continue
-			if items.size() >= MAX_BULLETS:
-				break
 			var wp := b.global_position
 			var pr := project_world_to_overlay(wp)
 			if not bool(pr["ok"]):
 				continue
-			var dir := b.velocity
-			var skin := _circle_skin()
-			if _vis.has(b.get_instance_id()):
-				var st: Dictionary = _vis[b.get_instance_id()]
-				dir = st.get("dir", dir)
-				skin = st.get("skin", skin)
-			if dir.length_squared() < 0.0001:
-				dir = Vector2.from_angle(b.rotation)
-			dir = dir.normalized()
-			var vis_r := b.liquid_visual_radius()
-			if _vis.has(b.get_instance_id()):
-				var blob: SlimeBlobSim = _vis[b.get_instance_id()].get("blob")
-				if blob != null and is_instance_valid(blob):
-					vis_r = maxf(vis_r, blob.approx_radius() * 0.92)
-			var j := overlay_jacobian(wp)
-			var ps := _project_skin(wp, vis_r, skin, j)
-			var sdir := _screen_dir(j, dir)
-			items.append({"screen": pr["screen"], "radius": ps["radius"], "opacity": b.liquid_opacity(),
-				"dir": sdir, "skin": ps["skin"], "color": b.color})
-			overlay_bullets.append({"screen": pr["screen"], "radius": ps["radius"], "nose": sdir,
-				"id": b.get_instance_id(), "world": wp})
+			var fx := LiquidFxProfile.resolve_bullet(b)
+			var pri := float(fx["metaball_scale"])
+			var sfx: Array = fx["special_fx"]
+			if sfx.has("ultimate"):
+				pri += 4.0
+			if sfx.has("vortex"):
+				pri += 2.5
+			if sfx.has("tether") or sfx.has("nova"):
+				pri += 1.2
+			candidates.append({"b": b, "wp": wp, "pr": pr, "fx": fx, "pri": pri})
+	_last_active_bullets = candidates.size()
+	_last_density_lod = density_lod(_last_active_bullets)
+	var lod_r: float = float(_last_density_lod["radius_mul"])
+	var lod_a: float = float(_last_density_lod["opacity_mul"])
+	if candidates.size() > MAX_BULLETS:
+		candidates.sort_custom(func(a: Dictionary, d: Dictionary) -> bool:
+			return float(a["pri"]) > float(d["pri"]))
+	var tether_nodes: Array = []
+	for ci in mini(candidates.size(), MAX_BULLETS):
+		var cand: Dictionary = candidates[ci]
+		var b: Bullet = cand["b"]
+		var wp: Vector2 = cand["wp"]
+		var pr: Dictionary = cand["pr"]
+		var fx: Dictionary = cand["fx"]
+		var dir := b.velocity
+		var skin := _circle_skin()
+		if _vis.has(b.get_instance_id()):
+			var st: Dictionary = _vis[b.get_instance_id()]
+			dir = st.get("dir", dir)
+			skin = st.get("skin", skin)
+		skin = _apply_fx_skin(skin, fx, b.get_instance_id())
+		if dir.length_squared() < 0.0001:
+			dir = Vector2.from_angle(b.rotation)
+		dir = dir.normalized()
+		var vis_r := b.liquid_visual_radius()
+		if _vis.has(b.get_instance_id()):
+			var blob: SlimeBlobSim = _vis[b.get_instance_id()].get("blob")
+			if blob != null and is_instance_valid(blob):
+				vis_r = maxf(vis_r, blob.approx_radius() * 0.92)
+		vis_r *= float(fx["metaball_scale"]) * lod_r
+		var j := overlay_jacobian(wp)
+		var ps := _project_skin(wp, vis_r, skin, j)
+		var sdir := _screen_dir(j, dir)
+		var op := clampf(b.liquid_opacity() * float(fx["opacity_mul"]) * lod_a, 0.08, 1.0)
+		items.append({"screen": pr["screen"], "radius": ps["radius"], "opacity": op,
+			"dir": sdir, "skin": ps["skin"], "color": fx["tint"]})
+		overlay_bullets.append({"screen": pr["screen"], "radius": ps["radius"], "nose": sdir,
+			"id": b.get_instance_id(), "world": wp, "fx": fx})
+		if bool(fx["has_fx"]):
+			var sfx2: Array = fx["special_fx"]
+			var st_name := str(fx["surface_style"])
+			if _overlay_fx_auras.size() < maxi(1, max_active_fx_auras):
+				if not sfx2.is_empty() or st_name != "glossy":
+					_overlay_fx_auras.append({
+						"world": wp,
+						"screen": pr["screen"],
+						"world_r": vis_r,
+						"screen_r": ps["radius"],
+						"style": st_name,
+						"special": sfx2,
+						"tint": fx["tint"],
+						"core": fx["core_color"],
+						"rim": fx["rim_color"],
+						"rarity": fx["rarity_max"],
+						"seed": b.get_instance_id(),
+					})
+			if sfx2.has("tether"):
+				tether_nodes.append({"world": wp, "screen": pr["screen"], "color": fx["rim_color"], "core": fx["core_color"]})
+	_last_rendered_metaballs = items.size()
+	# Build capped plasma/electric tether pairs between nearby tether-enabled bullets
+	var max_teth := maxi(0, max_active_tethers)
+	var max_d2 := tether_max_dist * tether_max_dist
+	for i in tether_nodes.size():
+		if _overlay_fx_tethers.size() >= max_teth:
+			break
+		var a_n: Dictionary = tether_nodes[i]
+		for k in range(i + 1, tether_nodes.size()):
+			if _overlay_fx_tethers.size() >= max_teth:
+				break
+			var b_n: Dictionary = tether_nodes[k]
+			var d2: float = (a_n["world"] as Vector2).distance_squared_to(b_n["world"] as Vector2)
+			if d2 <= max_d2 and d2 > 16.0:
+				_overlay_fx_tethers.append({
+					"a": a_n["screen"],
+					"b": b_n["screen"],
+					"color": a_n["color"],
+					"core": a_n["core"],
+					"frac": 1.0 - sqrt(d2) / tether_max_dist,
+				})
 	var drop_order: Array = []
 	for i in _drops.size():
 		drop_order.append(i)
@@ -2398,6 +2624,10 @@ class _OverlaySplashFx extends Node2D:
 	func _draw() -> void:
 		if field == null or not field.perspective_overlay_active():
 			return
+		_draw_enemy_hazards()
+		_draw_fx_tethers()
+		_draw_fx_auras()
+		_draw_enemy_projectiles()
 		for r in field._splash_rings:
 			var t: float = clampf(float(r["age"]) / float(r["life"]), 0.0, 1.0)
 			var e := 1.0 - pow(1.0 - t, 2.2)
@@ -2430,3 +2660,130 @@ class _OverlaySplashFx extends Node2D:
 			pts.append(pr["screen"])
 		if pts.size() >= 2:
 			draw_polyline(pts, col, maxf(wdt, 0.5), true)
+
+	func _draw_fx_tethers() -> void:
+		var fx_alpha: float = float(field._last_density_lod.get("fx_alpha", 1.0))
+		var t_now: float = float(field._fx_time)
+		for pair in field._overlay_fx_tethers:
+			var a: Vector2 = pair["a"]
+			var b: Vector2 = pair["b"]
+			var frac: float = clampf(float(pair["frac"]), 0.15, 1.0)
+			var col: Color = pair["color"]
+			var core: Color = pair["core"]
+			var ab := b - a
+			var perp := Vector2(-ab.y, ab.x).normalized()
+			var pts := PackedVector2Array()
+			var segs := 6
+			for i in segs + 1:
+				var u := float(i) / float(segs)
+				var p := a.lerp(b, u)
+				if i > 0 and i < segs:
+					var jag := sin(t_now * 26.0 + float(i) * 2.7 + a.x * 0.05) * 5.5 * frac
+					p += perp * jag
+				pts.append(p)
+			draw_polyline(pts, Color(col.r, col.g, col.b, 0.55 * frac * fx_alpha), 4.2, true)
+			draw_polyline(pts, Color(core.r, core.g, core.b, 0.90 * frac * fx_alpha), 1.6, true)
+
+	func _draw_fx_auras() -> void:
+		var fx_alpha: float = float(field._last_density_lod.get("fx_alpha", 1.0))
+		var t_now: float = float(field._fx_time)
+		for entry in field._overlay_fx_auras:
+			var sp: Vector2 = entry["screen"]
+			var sr: float = maxf(float(entry["screen_r"]), 4.0)
+			var wp: Vector2 = entry["world"]
+			var wr: float = maxf(float(entry["world_r"]), 6.0)
+			var style: String = str(entry["style"])
+			var sfx: Array = entry["special"]
+			var tint: Color = entry["tint"]
+			var core: Color = entry["core"]
+			var rim: Color = entry["rim"]
+			var seed_f: float = float(int(entry["seed"]) % 100) * 0.17
+
+			# Surface style readable accents (keeps liquid core clean, zero screen-blur)
+			match style:
+				"void":
+					draw_circle(sp, sr * 0.54, Color(core.r, core.g, core.b, 0.84 * fx_alpha))
+					draw_arc(sp, sr * 0.72, 0.0, TAU, 20, Color(rim.r, rim.g, rim.b, 0.72 * fx_alpha), 1.8, true)
+				"boiling":
+					for k in 3:
+						var ang := t_now * 4.5 + seed_f + float(k) * (TAU / 3.0)
+						var ep := sp + Vector2.from_angle(ang) * (sr * 0.92)
+						draw_circle(ep, maxf(1.6, sr * 0.14), Color(core.r, core.g, core.b, 0.82 * fx_alpha))
+				"frosted":
+					var glint := sr * 0.62
+					var gc := Color(core.r, core.g, core.b, 0.78 * fx_alpha)
+					draw_line(sp - Vector2(glint, 0.0), sp + Vector2(glint, 0.0), gc, 1.5, true)
+					draw_line(sp - Vector2(0.0, glint), sp + Vector2(0.0, glint), gc, 1.5, true)
+				"toxic", "acid":
+					for k in 2:
+						var ang := -t_now * 3.2 + seed_f + float(k) * PI
+						var bp := sp + Vector2.from_angle(ang) * (sr * 0.78)
+						draw_arc(bp, maxf(2.0, sr * 0.18), 0.0, TAU, 10, Color(core.r, core.g, core.b, 0.75 * fx_alpha), 1.3, true)
+
+			# Vortex (blackhole / gravity pull) 3D-projected ring + 3 rotating suction arcs
+			if sfx.has("vortex"):
+				var vr := wr * 2.15
+				_arc(wp, vr, 0.0, TAU, 28, Color(rim.r, rim.g, rim.b, 0.52 * fx_alpha), 2.2)
+				for k in 3:
+					var a0 := t_now * 3.4 + seed_f + float(k) * (TAU / 3.0)
+					_arc(wp, vr * 0.72, a0, a0 + 0.95, 10, Color(tint.r, tint.g, tint.b, 0.70 * fx_alpha), 2.0)
+
+			# Nova / Radiant / Ultimate halo
+			if sfx.has("ultimate"):
+				var pulse := 1.0 + 0.12 * sin(t_now * 6.0 + seed_f)
+				_arc(wp, wr * 1.95 * pulse, 0.0, TAU, 28, Color(1.0, 0.78, 0.28, 0.72 * fx_alpha), 2.6)
+				var star := sr * 1.25 * pulse
+				var sc := Color(1.0, 0.95, 0.72, 0.75 * fx_alpha)
+				draw_line(sp - Vector2(star, 0.0), sp + Vector2(star, 0.0), sc, 1.8, true)
+				draw_line(sp - Vector2(0.0, star), sp + Vector2(0.0, star), sc, 1.8, true)
+			elif sfx.has("nova"):
+				_arc(wp, wr * 1.55, 0.0, TAU, 24, Color(rim.r, rim.g, rim.b, 0.42 * fx_alpha), 1.8)
+
+			if sfx.has("host_ring"):
+				_arc(wp, wr * 1.35, 0.0, TAU, 20, Color(0.61, 0.91, 0.95, 0.65 * fx_alpha), 2.0)
+			if sfx.has("trigger_flash"):
+				_arc(wp, wr * 1.45, 0.0, TAU, 20, Color(0.95, 0.65, 0.93, 0.65 * fx_alpha), 2.0)
+
+	func _draw_enemy_hazards() -> void:
+		var tree := get_tree()
+		if tree == null:
+			return
+		var zones := tree.get_nodes_in_group("hazard_zones")
+		for z in zones:
+			if not (z is HazardZone and is_instance_valid(z) and (z as HazardZone).visible):
+				continue
+			var hz := z as HazardZone
+			var c := hz.global_position
+			var r := hz.radius
+			var col := hz.tint
+			if hz.kind == "fire_ring":
+				var half_gap := deg_to_rad(hz.gap_deg * 0.5)
+				var a0 := hz.gap_angle_rad + half_gap
+				var a1 := hz.gap_angle_rad + TAU - half_gap
+				_arc(c, r, a0, a1, 36, Color(1.0, 0.42, 0.14, 0.85), 5.0)
+				if hz.inner_radius > 4.0:
+					_arc(c, hz.inner_radius, a0, a1, 28, Color(1.0, 0.72, 0.24, 0.65), 2.5)
+			else:
+				_arc(c, r, 0.0, TAU, 30, Color(col.r, col.g, col.b, 0.78), 3.2)
+				_arc(c, r * 0.68, 0.0, TAU, 22, Color(col.r, col.g, col.b, 0.36), 2.0)
+
+	func _draw_enemy_projectiles() -> void:
+		var tree := get_tree()
+		if tree == null:
+			return
+		var projs := tree.get_nodes_in_group("enemy_projectiles")
+		for p in projs:
+			if not (p is EnemyProjectile and is_instance_valid(p) and (p as EnemyProjectile).visible):
+				continue
+			var ep := p as EnemyProjectile
+			var pr: Dictionary = field.project_world_to_overlay(ep.global_position)
+			if not bool(pr["ok"]):
+				continue
+			var j: Transform2D = field.overlay_jacobian(ep.global_position)
+			var sc := sqrt(absf(j.x.x * j.y.y - j.y.x * j.x.y))
+			var sr := maxf(3.5, ep.radius * maxf(sc, 0.25))
+			var sp: Vector2 = pr["screen"]
+			var col := ep.tint
+			draw_circle(sp, sr * 1.25, Color(col.r, col.g, col.b, 0.32))
+			draw_circle(sp, sr, col)
+			draw_circle(sp, sr * 0.45, Color(1.0, 0.98, 0.90, 0.90))

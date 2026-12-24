@@ -147,6 +147,7 @@ class CloudSlot3D:
 class EnemyVis3D:
 	var sprite: Sprite3D
 	var shadow: MeshInstance3D
+	var elite_ring: MeshInstance3D
 	var hp_bg: MeshInstance3D
 	var hp_fill: MeshInstance3D
 	var bottle: Sprite3D
@@ -815,16 +816,44 @@ func _sync_enemies() -> void:
 			var pos := Vector3(e.global_position.x * WORLD_SCALE, 0.0, e.global_position.y * WORLD_SCALE)
 			vis.sprite.visible = true
 			vis.sprite.global_position = pos
-			var s := (r * 2.2) / 64.0
-			vis.sprite.scale = Vector3(s, s, 1.0)
-			var col := e.color
-			if e.has_method("is_charmed") and e.is_charmed():
-				col = Enemy.CHARM_TINT
-			vis.sprite.modulate = col
+			var eid := EnemyStageVisuals.enemy_visual_id(e)
+			var is_elite := EnemyStageVisuals.is_enemy_elite(e)
+			if not eid.is_empty():
+				var is_asleep := bool(e.get("asleep"))
+				vis.sprite.texture = EnemyStageVisuals.get_texture(eid, is_elite, is_asleep)
+				var s := (r * 3.35) / float(EnemyStageVisuals.TEX_SIZE)
+				vis.sprite.scale = Vector3(s, s, 1.0)
+				vis.sprite.offset = Vector2(0.0, float(EnemyStageVisuals.TEX_SIZE) * 0.44)
+				var face_v: Variant = e.get("facing_dir")
+				if face_v is Vector2 and (face_v as Vector2).x < -0.15:
+					vis.sprite.flip_h = true
+				else:
+					vis.sprite.flip_h = false
+				var mod := Color.WHITE
+				if e.has_method("is_charmed") and e.is_charmed():
+					mod = Enemy.CHARM_TINT
+				vis.sprite.modulate = mod
+			else:
+				vis.sprite.texture = _tex_enemy
+				var s := (r * 2.2) / 64.0
+				vis.sprite.scale = Vector3(s, s, 1.0)
+				vis.sprite.offset = Vector2(0.0, 30.0)
+				vis.sprite.flip_h = false
+				var col := e.color
+				if e.has_method("is_charmed") and e.is_charmed():
+					col = Enemy.CHARM_TINT
+				vis.sprite.modulate = col
 			vis.shadow.visible = true
 			vis.shadow.global_position = Vector3(pos.x, 0.022, pos.z)
 			var sh_s := (r * 2.1) * WORLD_SCALE
 			vis.shadow.scale = Vector3(sh_s, 1.0, sh_s)
+			vis.elite_ring.visible = is_elite
+			if is_elite:
+				var pulse := 1.0 + 0.08 * sin(_cloud_time * 5.0 + float(idx))
+				var er_s := (r * 3.1 * pulse) * WORLD_SCALE
+				vis.elite_ring.global_position = Vector3(pos.x, 0.032, pos.z)
+				vis.elite_ring.scale = Vector3(er_s, 1.0, er_s)
+				vis.elite_ring.rotation.y = _cloud_time * 0.9
 
 			# HP bar when damaged
 			var show_hp := e.hp < e.max_hp - 0.001 and e.max_hp > 0.0
@@ -847,6 +876,7 @@ func _sync_enemies() -> void:
 		var vis := _enemy_pool[i]
 		vis.sprite.visible = false
 		vis.shadow.visible = false
+		vis.elite_ring.visible = false
 		vis.hp_bg.visible = false
 		vis.hp_fill.visible = false
 		vis.bottle.visible = false
@@ -867,6 +897,10 @@ func _get_enemy_vis(idx: int) -> EnemyVis3D:
 
 		v.shadow = _make_shadow_disc(1.0)
 		_entity_root.add_child(v.shadow)
+
+		v.elite_ring = _make_elite_ring_disc(1.0)
+		v.elite_ring.visible = false
+		_entity_root.add_child(v.elite_ring)
 
 		v.hp_bg = _make_billboard_bar(0.48, 0.07, Color(0.12, 0.12, 0.16, 0.85))
 		v.hp_fill = _make_billboard_bar(0.46, 0.05, Color(0.95, 0.30, 0.28, 0.96))
@@ -1222,6 +1256,21 @@ func _eval_cloud_press(world_pos: Vector2, base_y: float, dents: PackedVector4Ar
 
 
 # ---------------------------------------------------------------- Shared visual helpers
+
+func _make_elite_ring_disc(size_units: float) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(size_units, size_units)
+	mi.mesh = pm
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat.albedo_texture = EnemyStageVisuals.get_elite_aura_texture()
+	mat.render_priority = 1
+	mi.material_override = mat
+	return mi
+
 
 func _make_shadow_disc(size_units: float) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
