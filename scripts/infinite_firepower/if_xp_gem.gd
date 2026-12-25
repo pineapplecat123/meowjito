@@ -55,7 +55,7 @@ func step_toward_player(player_pos: Vector2, delta: float) -> bool:
 		if global_position.distance_to(player_pos) <= pickup_radius:
 			collected = true
 			return true
-	queue_redraw()
+		queue_redraw()
 	return false
 
 

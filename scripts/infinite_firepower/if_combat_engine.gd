@@ -49,6 +49,14 @@ var _scheduled: Array[Dictionary] = []
 
 ## 敌方元素与附着状态：enemy_instance_id -> {elements: Dictionary, components: Array, hooks: Array, stun_timer: float, armor_shred: float, fragile_mult: float, heavy_timer: float}
 var _enemy_states: Dictionary = {}
+var liquid_field: BulletLiquidField = null
+var _enemy_grid: Dictionary = {} ## Vector2i -> Array[Enemy] (128px spatial hash for #15)
+const GRID_CELL_SIZE := 128.0
+var _last_cast_hit_or_killed: bool = false
+var _this_cast_hit_or_killed: bool = false
+var _reflect_shield_timer: float = 0.0
+var _reflect_shield_pulse: float = 0.0
+var _splash_budget_frame: int = 0
 
 ## 轻量 2D 视觉特效（射线、冲击波、链雷、地面法阵等）：{kind, pos, pos2, radius, color, life, age, width}
 var _fx_list: Array[Dictionary] = []
@@ -114,6 +122,39 @@ func clear_all() -> void:
 	queue_redraw()
 
 
+func get_active_fx() -> Array[Dictionary]:
+	return _fx_list
+
+
+func _rebuild_enemy_grid(enemies: Array) -> void:
+	_enemy_grid.clear()
+	for e in enemies:
+		if not is_instance_valid(e) or not (e as Enemy).is_alive():
+			continue
+		var ep: Vector2 = (e as Enemy).global_position
+		var cell := Vector2i(int(floor(ep.x / GRID_CELL_SIZE)), int(floor(ep.y / GRID_CELL_SIZE)))
+		if not _enemy_grid.has(cell):
+			_enemy_grid[cell] = []
+		(_enemy_grid[cell] as Array).append(e)
+
+
+func _query_enemies_in_radius(center: Vector2, radius: float, fallback_enemies: Array) -> Array:
+	if _enemy_grid.is_empty():
+		return fallback_enemies
+	var r_pad := radius + 48.0
+	var min_x := int(floor((center.x - r_pad) / GRID_CELL_SIZE))
+	var max_x := int(floor((center.x + r_pad) / GRID_CELL_SIZE))
+	var min_y := int(floor((center.y - r_pad) / GRID_CELL_SIZE))
+	var max_y := int(floor((center.y + r_pad) / GRID_CELL_SIZE))
+	var out: Array = []
+	for cx in range(min_x, max_x + 1):
+		for cy in range(min_y, max_y + 1):
+			var key := Vector2i(cx, cy)
+			if _enemy_grid.has(key):
+				out.append_array(_enemy_grid[key] as Array)
+	return out
+
+
 func _physics_process(delta: float) -> void:
 	if not enabled or catalog == null or runtime == null:
 		return
@@ -121,12 +162,22 @@ func _physics_process(delta: float) -> void:
 		return
 
 	_sim_time += delta
+	_splash_budget_frame = 0
 	var bucket := int(floor(_sim_time))
 	if bucket != _event_sec_bucket:
 		_event_sec_bucket = bucket
 		_events_this_sec = 0
 
 	var enemies := _get_alive_enemies()
+	_rebuild_enemy_grid(enemies)
+	if _reflect_shield_timer > 0.0:
+		_reflect_shield_timer = maxf(0.0, _reflect_shield_timer - delta)
+		_reflect_shield_pulse -= delta
+		if _reflect_shield_pulse <= 0.0:
+			_reflect_shield_pulse = 0.42
+			var near_shield := _query_enemies_in_radius(player.global_position, 130.0, enemies)
+			if not near_shield.is_empty():
+				_trigger_aoe_damage(player.global_position, 130.0, 26.0, 260.0, Color.html("#73D7FF"), {}, enemies)
 
 	# 1. 自动射击计时器
 	_cast_timer -= delta
@@ -147,6 +198,8 @@ func _physics_process(delta: float) -> void:
 
 
 func _perform_shaker_cast(enemies: Array) -> void:
+	_last_cast_hit_or_killed = _this_cast_hit_or_killed
+	_this_cast_hit_or_killed = false
 	var nearest := _find_nearest_enemy(player.global_position, enemies)
 	var aim_dir := Vector2.RIGHT
 	if nearest != null:
@@ -422,11 +475,26 @@ func fire_combo(
 				if hooks.size() >= max_hooks_per_host:
 					hooks.pop_front()
 				hooks.append(hb.duplicate(true))
-			# 立即应用直接修饰卡
+			# 立即应用直接修饰卡（meta_mutate / meta_if_hit_or_kill 先在连招级生效）
+			var applied_cards: Array[String] = immediate_cards.duplicate()
+			if applied_cards.has("meta_mutate") and catalog.item_order.size() > 0:
+				var rand_cid := catalog.item_order[_rng.randi() % catalog.item_order.size()]
+				if catalog.item_category(rand_cid) != "carrier":
+					applied_cards.append(rand_cid)
+			if applied_cards.has("meta_if_hit_or_kill") and _last_cast_hit_or_killed:
+				ent["damage_mult"] = minf(max_damage_mult, float(ent["damage_mult"]) * 1.6)
+				_trigger_aoe_damage(ent["pos"], 120.0, 28.0, 140.0, Color.html("#CDB6FF"), ent, enemies)
 			var targets := _resolve_hosts(immediate_host, ent, null, null, immediate_random_host, enemies)
-			_apply_cards_to_hosts(immediate_cards, targets, ent, enemies, depth)
+			_apply_cards_to_hosts(applied_cards, targets, ent, enemies, depth)
 			# 触发 on_spawn 钩子
 			_fire_entity_hooks(ent, "on_spawn", null, null, enemies)
+			# #6: 瞬发射线在所有钩子与元素/修饰卡挂载完毕后再统一结算伤害与命中钩子
+			if bool(ent.get("pending_ray", false)):
+				_resolve_ray_entity(ent, enemies)
+			# #4: hook_echo 绑定后自动排程 0.35s 延迟回响触发 on_echo
+			for hb in ent.get("hooks", []):
+				if str((hb as Dictionary).get("event", "")) == "on_echo" and _scheduled.size() < 64:
+					_scheduled.append({"time": _sim_time + 0.35, "kind": "echo_hook", "hb": hb, "source": ent})
 	return spawned
 
 
@@ -461,19 +529,15 @@ func _spawn_carrier(
 	var kind := "projectile"
 
 	if car_id == "car_ray":
-		# 瞬发射线：立刻沿直线穿透命中的所有敌人，并在终点留下一颗极短液滴用于触发 on_land/on_hit
+		# 瞬发射线：先建实体并记录端点，待 fire_combo 挂载完所有修饰/元素/钩子后再由 _resolve_ray_entity 结算
 		var ray_len := float(p.get("range", 520.0))
 		var end_pos := origin + dir * ray_len
 		_add_fx("beam", origin, end_pos, radius * 0.7, tint, 0.22, 7.0)
 		var ent := _make_entity_dict("ray", null, end_pos, Vector2.ZERO, radius, base_dmg, 0.12, car_id, fx, tint, depth, source_slots)
+		ent["pending_ray"] = true
+		ent["ray_origin"] = origin
+		ent["ray_end"] = end_pos
 		_entities.append(ent)
-		var hit_any := false
-		for e in enemies:
-			if _point_to_segment_dist(e.global_position, origin, end_pos) <= e.radius + radius:
-				hit_any = true
-				_deal_damage_to_enemy(e, base_dmg * float(ent["damage_mult"]), ent, enemies)
-		if hit_any:
-			_fire_entity_hooks(ent, "on_land", null, null, enemies)
 		return ent
 
 	if car_id == "car_sky_drop":
@@ -510,7 +574,7 @@ func _spawn_carrier(
 		b_node.muzzle_speed_mul = 1.0
 		b_node.end_speed_mul = 1.0
 		b_node.landing_seconds = 0.25
-		b_node.setup(pos, dir, maxf(1.0, vel.length()), 0.0, lifetime + 1.0, radius * mb_scale, tint, "liquid", car_id)
+		b_node.setup(pos, dir, maxf(1.0, vel.length()), 0.0, lifetime + 1.0, radius, tint, "liquid", car_id)
 		# 关闭 Bullet 自身的碰撞伤害（由本 ECS 引擎统一结算伤害、元素与钩子）
 		b_node.set_physics_process(false)
 		b_node.monitoring = false
@@ -806,9 +870,17 @@ func _attach_card_to_target(target: Dictionary, cid: String, power_mult: float, 
 						var bonus := float(elems.size()) * float(p.get("damage_per_status", 34.0)) * power_mult
 						elems.clear()
 						_deal_damage_to_enemy(e, bonus, source, enemies)
+		"dmg_reflect_shield":
+			_reflect_shield_timer = maxf(_reflect_shield_timer, 3.0 * power_mult)
+			_add_fx("ring", player.global_position if player != null else tpos, player.global_position if player != null else tpos, 110.0, Color.html("#73D7FF"), 0.35, 4.0)
+		"meta_contagion":
+			if ttype == "enemy" and target.get("ref") != null:
+				_spread_contagion(target["ref"] as Enemy, source, enemies)
 		"fin_meteor_storm":
 			var cnt := mini(8, int(round(float(p.get("count", 6)) * power_mult)))
 			for k in range(cnt):
+				if _scheduled.size() >= 64:
+					break
 				var off := Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(40.0, 260.0)
 				_scheduled.append({
 					"time": _sim_time + 0.08 * float(k),
@@ -1001,30 +1073,69 @@ func _step_entity_components(ent: Dictionary, delta: float, enemies: Array) -> v
 		match cid:
 			"force_attract":
 				var r := float(p.get("radius", 200.0))
+				var r2 := r * r
 				var pull := float(p.get("strength", 240.0)) * pm * delta
-				for e in enemies:
+				for e in _query_enemies_in_radius(pos, r, enemies):
 					var d: Vector2 = pos - (e as Enemy).global_position
-					var dist: float = d.length()
-					if dist > 8.0 and dist <= r:
+					var d2: float = d.length_squared()
+					if d2 > 64.0 and d2 <= r2:
+						var dist: float = sqrt(d2)
 						e.global_position += (d / dist) * minf(dist - 8.0, pull)
 			"force_repel":
 				var r := float(p.get("radius", 170.0))
+				var r2 := r * r
 				var push := float(p.get("strength", 260.0)) * pm * delta
-				for e in enemies:
+				for e in _query_enemies_in_radius(pos, r, enemies):
 					var d: Vector2 = (e as Enemy).global_position - pos
-					var dist: float = d.length()
-					if dist > 1.0 and dist <= r:
-						e.global_position += (d / dist) * push
+					var d2: float = d.length_squared()
+					if d2 > 1.0 and d2 <= r2:
+						e.global_position += (d / sqrt(d2)) * push
 			"force_vortex":
 				var r := float(p.get("radius", 210.0))
+				var r2 := r * r
 				var pull := 160.0 * pm * delta
-				for e in enemies:
+				for e in _query_enemies_in_radius(pos, r, enemies):
 					var d: Vector2 = pos - (e as Enemy).global_position
-					var dist: float = d.length()
-					if dist > 8.0 and dist <= r:
-						var n: Vector2 = d / dist
+					var d2: float = d.length_squared()
+					if d2 > 64.0 and d2 <= r2:
+						var n: Vector2 = d / sqrt(d2)
 						var tang := Vector2(-n.y, n.x)
 						e.global_position += (n * 0.55 + tang * 0.85) * pull
+			"kin_devour":
+				# 吞噬周围友方弹药，每吞一颗增伤 +35%、体积 +12%
+				for other in _entities:
+					if other == ent or not bool(other["alive"]):
+						continue
+					if (other["pos"] as Vector2).distance_squared_to(pos) <= 90.0 * 90.0:
+						other["alive"] = false
+						ent["damage_mult"] = minf(max_damage_mult, float(ent["damage_mult"]) * 1.35)
+						ent["scale"] = minf(2.6, float(ent["scale"]) + 0.12)
+						ent["radius"] = float(ent["base_radius"]) * float(ent["scale"])
+						break
+			"dmg_trail_paint":
+				ent["trail_timer"] = float(ent["trail_timer"]) - delta
+				if float(ent["trail_timer"]) <= 0.0:
+					ent["trail_timer"] = 0.18
+					_trigger_aoe_damage(pos, float(p.get("radius", 68.0)), float(p.get("damage", 16.0)) * pm, 0.0, ent["tint"], ent, enemies)
+			"dmg_tether_cut":
+				ent["grind_timer"] = float(ent["grind_timer"]) - delta
+				if float(ent["grind_timer"]) <= 0.0:
+					ent["grind_timer"] = 0.16
+					var partner: Dictionary = {}
+					var best_d2 := 340.0 * 340.0
+					for other in _entities:
+						if other == ent or not bool(other["alive"]):
+							continue
+						var od2: float = (other["pos"] as Vector2).distance_squared_to(pos)
+						if od2 < best_d2:
+							best_d2 = od2
+							partner = other
+					if not partner.is_empty():
+						var p2: Vector2 = partner["pos"]
+						_add_fx("beam", pos, p2, 6.0, Color.html("#FF73C6"), 0.16, 4.0)
+						for e in _query_enemies_in_radius((pos + p2) * 0.5, sqrt(best_d2) * 0.5 + 32.0, enemies):
+							if _point_to_segment_dist((e as Enemy).global_position, pos, p2) <= (e as Enemy).radius + 14.0:
+								_deal_damage_to_enemy(e, float(p.get("damage", 20.0)) * pm, ent, enemies)
 			"geo_grow":
 				ent["scale"] = minf(2.8, float(ent["scale"]) + 0.9 * pm * delta)
 				ent["radius"] = float(ent["base_radius"]) * float(ent["scale"])
@@ -1034,8 +1145,9 @@ func _step_entity_components(ent: Dictionary, delta: float, enemies: Array) -> v
 					ent["grind_timer"] = 0.14
 					var r := float(p.get("radius", 110.0))
 					_add_fx("ring", pos, pos, r, Color.html("#B15CFF"), 0.14, 2.5)
-					for e in enemies:
-						if e.global_position.distance_to(pos) <= r + e.radius:
+					for e in _query_enemies_in_radius(pos, r, enemies):
+						var sum_r: float = r + (e as Enemy).radius
+						if (e as Enemy).global_position.distance_squared_to(pos) <= sum_r * sum_r:
 							_deal_damage_to_enemy(e, float(p.get("damage_per_tick", 14.0)) * pm, ent, enemies)
 			"dmg_delayed_detonate":
 				if not bool(ent["bomb_exploded"]):
@@ -1064,35 +1176,89 @@ func _step_entity_components(ent: Dictionary, delta: float, enemies: Array) -> v
 					_spawn_carrier("car_linear", pos, a, int(ent["depth"]) + 1, ent["source_slots"], [], enemies)
 
 
+func _resolve_ray_entity(ent: Dictionary, enemies: Array) -> void:
+	ent["pending_ray"] = false
+	var origin: Vector2 = ent.get("ray_origin", ent["pos"])
+	var end_pos: Vector2 = ent.get("ray_end", ent["pos"])
+	var r: float = float(ent["radius"])
+	var dmg := float(ent["damage"]) * float(ent["damage_mult"])
+	var hit_any := false
+	for e in enemies:
+		if not is_instance_valid(e) or not (e as Enemy).is_alive():
+			continue
+		if _point_to_segment_dist((e as Enemy).global_position, origin, end_pos) <= (e as Enemy).radius + r:
+			hit_any = true
+			_deal_damage_to_enemy(e, dmg, ent, enemies)
+			for elem in ent["elements"]:
+				_apply_element_to_enemy(e, str(elem), ent, enemies)
+			_fire_entity_hooks(ent, "on_hit", e, null, enemies)
+			_emit_liquid_splash((e as Enemy).global_position, (end_pos - origin).normalized(), 650.0, r, ent, e)
+	if hit_any:
+		_fire_entity_hooks(ent, "on_land", null, null, enemies)
+
+
+func _emit_liquid_splash(hit_pos: Vector2, dir: Vector2, speed: float, radius: float, source: Dictionary, enemy: Enemy = null) -> void:
+	if liquid_field == null or not is_instance_valid(liquid_field):
+		return
+	if _splash_budget_frame >= 6:
+		return
+	_splash_budget_frame += 1
+	var fx_src: Dictionary = source.get("liquid_fx", {}) if not source.is_empty() else {}
+	var col: Color = source.get("tint", Color(0.5, 0.85, 1.0, 1.0)) if not source.is_empty() else Color(0.5, 0.85, 1.0, 1.0)
+	var fx_call := {
+		"tint": col,
+		"splash_style": str(fx_src.get("splash_style", "droplet_splash")),
+		"splash_droplet_mul": float(fx_src.get("metaball_scale", 1.0)),
+		"crown_scale": float(fx_src.get("metaball_scale", 1.0)),
+		"crown_color": col,
+	}
+	var epos := enemy.global_position if enemy != null and is_instance_valid(enemy) else Vector2.ZERO
+	var er := enemy.radius if enemy != null and is_instance_valid(enemy) else 0.0
+	liquid_field.spawn_fx_splash(hit_pos, dir if dir.length_squared() > 0.01 else Vector2.RIGHT, speed, radius, fx_call, epos, er)
+
+
 func _check_entity_hits(ent: Dictionary, enemies: Array) -> void:
 	var pos: Vector2 = ent["pos"]
 	var r: float = float(ent["radius"])
 	var hit_ids: Dictionary = ent["hit_ids"]
+	var near_candidates := _query_enemies_in_radius(pos, r + 75.0, enemies)
 
-	# 近敌感应钩子
+	# #4: 近敌感应钩子（同时派发 JSON 里的 on_near_enemy 与兼容别名 on_proximity）
 	if not bool(ent["proximity_fired"]):
-		for e in enemies:
-			if e.global_position.distance_to(pos) <= r + e.radius + 70.0:
+		for e in near_candidates:
+			if not is_instance_valid(e) or not (e as Enemy).is_alive():
+				continue
+			var pr: float = r + (e as Enemy).radius + 70.0
+			if (e as Enemy).global_position.distance_squared_to(pos) <= pr * pr:
 				ent["proximity_fired"] = true
+				_fire_entity_hooks(ent, "on_near_enemy", e, null, enemies)
 				_fire_entity_hooks(ent, "on_proximity", e, null, enemies)
 				break
 
-	for e in enemies:
-		if not is_instance_valid(e) or not e.is_alive():
+	var is_satellite := str(ent["carrier_id"]) == "car_satellite"
+	for e in near_candidates:
+		if not is_instance_valid(e) or not (e as Enemy).is_alive():
 			continue
 		var eid: int = (e as Enemy).get_instance_id()
 		if hit_ids.has(eid):
-			continue
-		if e.global_position.distance_to(pos) > r + e.radius:
+			if is_satellite and (_sim_time - float(hit_ids[eid])) >= 0.4:
+				pass
+			else:
+				continue
+		var hr: float = r + (e as Enemy).radius
+		if (e as Enemy).global_position.distance_squared_to(pos) > hr * hr:
 			continue
 
-		hit_ids[eid] = true
+		hit_ids[eid] = _sim_time
 		var dmg := float(ent["damage"]) * float(ent["damage_mult"])
 		if _entity_has_comp(ent, "dmg_drill"):
 			dmg *= 1.75
 		_deal_damage_to_enemy(e, dmg, ent, enemies)
 		for elem in ent["elements"]:
 			_apply_element_to_enemy(e, str(elem), ent, enemies)
+		if _entity_has_comp(ent, "meta_contagion"):
+			_spread_contagion(e, ent, enemies)
+		_emit_liquid_splash(pos, (ent["vel"] as Vector2).normalized(), (ent["vel"] as Vector2).length(), r, ent, e)
 
 		_fire_entity_hooks(ent, "on_hit", e, null, enemies)
 
@@ -1117,12 +1283,15 @@ func _deal_damage_to_enemy(e: Enemy, amount: float, source: Dictionary, enemies:
 	var st := _get_enemy_state(e)
 	var mult := float(st.get("fragile_mult", 1.0)) * (1.0 + float(st.get("armor_shred", 0.0)))
 	var final_dmg := maxf(1.0, amount * mult)
+	_this_cast_hit_or_killed = true
 	var was_alive := e.is_alive()
 	e.receive_hit(final_dmg)
 	if was_alive and not e.is_alive():
 		_fire_entity_hooks(source, "on_kill", e, e, enemies)
-		if _enemy_has_comp(st, "dmg_corpse_spread"):
+		if _enemy_has_comp(st, "dmg_corpse_spread") or (not source.is_empty() and _entity_has_comp(source, "dmg_corpse_spread")):
 			_trigger_aoe_damage(e.global_position, 135.0, 32.0, 180.0, Color.html("#7CFF6B"), source, enemies)
+		if _enemy_has_comp(st, "meta_contagion") or (not source.is_empty() and _entity_has_comp(source, "meta_contagion")):
+			_spread_contagion(e, source, enemies)
 
 
 func _apply_element_to_enemy(e: Enemy, elem: String, source: Dictionary, enemies: Array) -> void:
@@ -1183,7 +1352,7 @@ func _fire_entity_hooks(ent: Dictionary, event: String, hit_enemy: Enemy, killed
 		if _events_this_sec >= max_events_per_sec:
 			return
 		_events_this_sec += 1
-		if str(hb.get("hook_id", "")) == "hook_echo":
+		if str(hb.get("hook_id", "")) == "hook_echo" and _scheduled.size() < 64:
 			_scheduled.append({"time": _sim_time + 0.65, "kind": "echo_hook", "hb": hb, "source": ent})
 		_execute_hook_binding(hb, ent, hit_enemy, killed_enemy, enemies)
 
@@ -1200,40 +1369,72 @@ func _execute_hook_binding(hb: Dictionary, source: Dictionary, hit_enemy: Enemy,
 	_apply_cards_to_hosts(payload, targets, source, enemies, depth + 1)
 
 
+func _spread_contagion(origin_enemy: Enemy, source: Dictionary, enemies: Array) -> void:
+	if origin_enemy == null or not is_instance_valid(origin_enemy):
+		return
+	var st := _get_enemy_state(origin_enemy)
+	var elems: Dictionary = st.get("elements", {})
+	var comps: Array = st.get("components", [])
+	if elems.is_empty() and comps.is_empty():
+		return
+	var oid := origin_enemy.get_instance_id()
+	var spread_count := 0
+	for other in _query_enemies_in_radius(origin_enemy.global_position, 180.0, enemies):
+		if spread_count >= 3:
+			break
+		if not is_instance_valid(other) or not (other as Enemy).is_alive() or (other as Enemy).get_instance_id() == oid:
+			continue
+		if (other as Enemy).global_position.distance_squared_to(origin_enemy.global_position) > 180.0 * 180.0:
+			continue
+		spread_count += 1
+		for ek in elems.keys():
+			_apply_element_to_enemy(other, str(ek), source, enemies)
+		var ost := _get_enemy_state(other)
+		var ocomps: Array = ost["components"]
+		for c in comps:
+			if ocomps.size() < max_attached_components_per_host:
+				ocomps.append((c as Dictionary).duplicate(true))
+
+
 func _trigger_aoe_damage(center: Vector2, radius: float, damage: float, knockback: float, color: Color, source: Dictionary, enemies: Array) -> void:
 	_add_fx("ring", center, center, radius, color, 0.28, 4.0)
-	for e in enemies:
-		if not is_instance_valid(e) or not e.is_alive():
+	_emit_liquid_splash(center, Vector2.RIGHT, 320.0, clampf(radius * 0.22, 10.0, 28.0), source, null)
+	for e in _query_enemies_in_radius(center, radius, enemies):
+		if not is_instance_valid(e) or not (e as Enemy).is_alive():
 			continue
 		var d: Vector2 = (e as Enemy).global_position - center
-		var dist: float = d.length()
-		if dist <= radius + e.radius:
-			if knockback > 0.0 and dist > 0.5:
-				e.global_position += (d / dist) * minf(64.0, knockback * 0.14)
+		var sum_r: float = radius + (e as Enemy).radius
+		var d2: float = d.length_squared()
+		if d2 <= sum_r * sum_r:
+			if knockback > 0.0 and d2 > 0.25:
+				e.global_position += (d / sqrt(d2)) * minf(64.0, knockback * 0.14)
 			_deal_damage_to_enemy(e, damage, source, enemies)
 
 
 func _trigger_chain_jump(origin: Vector2, jumps: int, max_range: float, damage: float, source: Dictionary, enemies: Array) -> void:
 	var visited: Dictionary = {}
 	var cur := origin
+	var max_r2 := max_range * max_range
 	for _j in range(jumps):
 		var best: Enemy = null
-		var best_d := max_range
-		for e in enemies:
-			if not is_instance_valid(e) or not e.is_alive():
+		var best_d2 := max_r2
+		for e in _query_enemies_in_radius(cur, max_range, enemies):
+			if not is_instance_valid(e) or not (e as Enemy).is_alive():
 				continue
 			var eid: int = (e as Enemy).get_instance_id()
 			if visited.has(eid):
 				continue
-			var dist: float = (e as Enemy).global_position.distance_to(cur)
-			if dist <= best_d:
-				best_d = dist
+			var d2: float = (e as Enemy).global_position.distance_squared_to(cur)
+			if d2 <= best_d2:
+				best_d2 = d2
 				best = e
 		if best == null:
 			break
 		visited[best.get_instance_id()] = true
 		_add_fx("beam", cur, best.global_position, 4.0, Color.html("#73D7FF"), 0.2, 3.0)
 		_deal_damage_to_enemy(best, damage, source, enemies)
+		# #4: 链式跳跃触发 hook_relay (on_chain_relay)
+		_fire_entity_hooks(source, "on_chain_relay", best, null, enemies)
 		cur = best.global_position
 
 
@@ -1262,6 +1463,78 @@ func _step_enemy_states(delta: float, enemies: Array) -> void:
 				expired_e.append(ek)
 		for ek in expired_e:
 			elems.erase(ek)
+
+		# #3: 每帧结算附着在敌人身上的组件（活体黑洞、绞肉力场、延时引爆、留痕等）并清理过期组件
+		var comps: Array = st["components"]
+		if not comps.is_empty():
+			var host_pos := e.global_position
+			var host_id := e.get_instance_id()
+			var kept_comps: Array = []
+			for comp in comps:
+				var cdict: Dictionary = comp
+				var life := float(cdict.get("life", 3.0)) - delta
+				cdict["life"] = life
+				var cid := str(cdict.get("id", ""))
+				var cp: Dictionary = cdict.get("params", {})
+				var pm := float(cdict.get("power_mult", 1.0))
+				match cid:
+					"force_attract":
+						var r := float(cp.get("radius", 200.0))
+						var r2 := r * r
+						var pull := float(cp.get("strength", 240.0)) * pm * delta
+						for oe in _query_enemies_in_radius(host_pos, r, enemies):
+							if not is_instance_valid(oe) or not (oe as Enemy).is_alive() or (oe as Enemy).get_instance_id() == host_id:
+								continue
+							var d: Vector2 = host_pos - (oe as Enemy).global_position
+							var d2: float = d.length_squared()
+							if d2 > 64.0 and d2 <= r2:
+								var dist: float = sqrt(d2)
+								(oe as Enemy).global_position += (d / dist) * minf(dist - 8.0, pull)
+					"force_repel":
+						var r := float(cp.get("radius", 170.0))
+						var r2 := r * r
+						var push := float(cp.get("strength", 260.0)) * pm * delta
+						for oe in _query_enemies_in_radius(host_pos, r, enemies):
+							if not is_instance_valid(oe) or not (oe as Enemy).is_alive() or (oe as Enemy).get_instance_id() == host_id:
+								continue
+							var d: Vector2 = (oe as Enemy).global_position - host_pos
+							var d2: float = d.length_squared()
+							if d2 > 1.0 and d2 <= r2:
+								(oe as Enemy).global_position += (d / sqrt(d2)) * push
+					"force_vortex":
+						var r := float(cp.get("radius", 210.0))
+						var r2 := r * r
+						var pull := 160.0 * pm * delta
+						for oe in _query_enemies_in_radius(host_pos, r, enemies):
+							if not is_instance_valid(oe) or not (oe as Enemy).is_alive() or (oe as Enemy).get_instance_id() == host_id:
+								continue
+							var d: Vector2 = host_pos - (oe as Enemy).global_position
+							var d2: float = d.length_squared()
+							if d2 > 64.0 and d2 <= r2:
+								var n: Vector2 = d / sqrt(d2)
+								var tang := Vector2(-n.y, n.x)
+								(oe as Enemy).global_position += (n * 0.55 + tang * 0.85) * pull
+					"dmg_grind_field":
+						cdict["timer"] = float(cdict.get("timer", 0.2)) - delta
+						if float(cdict["timer"]) <= 0.0:
+							cdict["timer"] = 0.2
+							var r := float(cp.get("radius", 110.0))
+							_add_fx("ring", host_pos, host_pos, r, Color.html("#B15CFF"), 0.16, 2.5)
+							for oe in _query_enemies_in_radius(host_pos, r, enemies):
+								var sum_r: float = r + (oe as Enemy).radius
+								if (oe as Enemy).global_position.distance_squared_to(host_pos) <= sum_r * sum_r:
+									_deal_damage_to_enemy(oe, float(cp.get("damage_per_tick", 14.0)) * pm, {}, enemies)
+					"dmg_delayed_detonate":
+						if life <= 0.0:
+							_trigger_aoe_damage(host_pos, float(cp.get("radius", 150.0)), float(cp.get("damage", 58.0)) * pm, 280.0, Color.html("#FFB199"), {}, enemies)
+					"dmg_trail_paint":
+						cdict["timer"] = float(cdict.get("timer", 0.25)) - delta
+						if float(cdict["timer"]) <= 0.0:
+							cdict["timer"] = 0.25
+							_trigger_aoe_damage(host_pos, float(cp.get("radius", 64.0)), float(cp.get("damage", 14.0)) * pm, 0.0, Color.html("#FFB199"), {}, enemies)
+				if life > 0.0:
+					kept_comps.append(cdict)
+			st["components"] = kept_comps
 
 
 func _get_enemy_state(e: Enemy) -> Dictionary:

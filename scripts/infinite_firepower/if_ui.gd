@@ -650,3 +650,13 @@ func _format_card_meta(item: Dictionary) -> String:
 	if parts.is_empty():
 		return "无额外冷却修正 · 无次数限制"
 	return " · ".join(parts)
+
+
+func hide_all() -> void:
+	level_up_open = false
+	backpack_open = false
+	if _level_up_overlay != null:
+		_level_up_overlay.visible = false
+	if _bag_overlay != null:
+		_bag_overlay.visible = false
+	visible = false

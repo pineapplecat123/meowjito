@@ -269,8 +269,6 @@ func _draw() -> void:
 	match visual_kind:
 		"liquid", "drink", "splash":
 			_draw_liquid()
-		"orange_slice":
-			_draw_liquid()
 		_:
 			_draw_liquid()
 

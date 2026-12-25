@@ -161,8 +161,9 @@ func _is_modifier_like(cid: String) -> bool:
 		return true
 	if cid in [
 		"res_fast_shake", "cond_near_enemy", "cond_low_hp_boost",
-		"ptr_divide_3", "meta_copy_prev", "meta_reverse",
-		"meta_loop_2x", "meta_chaos_dice", "meta_random_host"
+		"ptr_mu", "ptr_divide_3", "meta_copy_prev", "meta_reverse",
+		"meta_loop_2x", "meta_chaos_dice", "meta_random_host",
+		"meta_mutate", "meta_if_hit_or_kill", "meta_contagion"
 	]:
 		return true
 	return false
@@ -323,8 +324,8 @@ func cast_once(has_near_enemy: bool = true, is_low_hp: bool = false) -> Dictiona
 		var cid := str(slot["card_id"])
 
 		if cid == "ptr_refresh":
-			if int(slot["slot_index"]) == 0 and effective_cards.is_empty():
-				# 保底：第 1 张是截断重置时不卡杯，跳过继续抽
+			if effective_cards.is_empty():
+				# 保底：截断重置前没有任何产出卡时不卡杯，跳过继续抽
 				skipped_cards.append(cid)
 				continue
 			if not bool(outer["refreshed"]):
@@ -387,12 +388,19 @@ func cast_once(has_near_enemy: bool = true, is_low_hp: bool = false) -> Dictiona
 					var p2: Array[String] = draw_trigger_payload.call(str((hsl as Dictionary)["card_id"]))
 					effective_cards.append_array(p2)
 
-	# 整杯无任何载体保底：自动补 1 张直线弹，让修饰/元素也能打出，绝不空杯卡手
+	# 整杯无任何载体保底（先展开 ptr_alpha/gamma/phi/omega 指向的目标判断是否已有载体）
 	var has_carrier := false
 	for ec in effective_cards:
 		if catalog.item_category(ec) == "carrier":
 			has_carrier = true
 			break
+		if ec in ["ptr_alpha", "ptr_gamma", "ptr_phi", "ptr_omega"]:
+			for s in current_cup:
+				if catalog.item_category(str(s["card_id"])) == "carrier":
+					has_carrier = true
+					break
+			if has_carrier:
+				break
 	if not has_carrier:
 		effective_cards.append("car_linear")
 
@@ -405,11 +413,12 @@ func cast_once(has_near_enemy: bool = true, is_low_hp: bool = false) -> Dictiona
 	var cup_finished := false
 
 	if bool(outer["refreshed"]):
-		deck.clear()
-		for i in range(current_cup.size()):
-			deck.append(i)
 		hand.clear()
 		discard.clear()
+		deck.clear()
+		if not reshuffle_after_cast:
+			for i in range(current_cup.size()):
+				deck.append(i)
 		cycle_recharge_delta = 0.0
 		recharge_wait = 0.0
 		cup_finished = true

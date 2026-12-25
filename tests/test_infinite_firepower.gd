@@ -196,3 +196,87 @@ func test_combat_run_infinite_firepower_xp_levelup_full_heal_and_backpack_ui() -
 	assert_true(found_bullet.has_meta("liquid_fx"), "子弹应携带 liquid_fx 元数据供 3D 水滴融合")
 	assert_true(found_bullet.has_meta("liquid_fx_cards"), "子弹应携带 liquid_fx_cards 元数据供 Cylinder 3D 水滴融合")
 	assert_true(found_bullet.has_meta("card_id"), "子弹应携带 card_id 元数据")
+
+
+func test_round1_ptr_refresh_unlocks_new_cup() -> void:
+	var cat := InfiniteFirepowerCatalog.new()
+	cat.reload()
+	var rt := InfiniteFirepowerShakerRuntime.new()
+	rt.setup(cat, 101)
+	rt.current_cup = [
+		{"slot_index": 0, "uid": 1, "card_id": "elem_fire", "charges_left": null, "executed": false},
+		{"slot_index": 1, "uid": 2, "card_id": "ptr_refresh", "charges_left": null, "executed": false},
+		{"slot_index": 2, "uid": 3, "card_id": "car_linear", "charges_left": null, "executed": false},
+	]
+	rt.deck.assign([0, 1, 2])
+	rt.discard.clear()
+	var r1 := rt.cast_once()
+	assert_true(bool(r1["refreshed"]), "ptr_refresh 应触发杯子重置")
+	assert_true(rt.deck.is_empty() and rt.discard.is_empty(), "reshuffle_after_cast 为真时应清空 deck/discard，以便下一次发新杯")
+
+
+func test_round1_ptr_mu_modifier_and_carrier_resolution() -> void:
+	var cat := InfiniteFirepowerCatalog.new()
+	cat.reload()
+	var rt := InfiniteFirepowerShakerRuntime.new()
+	rt.setup(cat, 202)
+	rt.current_cup = [
+		{"slot_index": 0, "uid": 1, "card_id": "ptr_mu", "charges_left": null, "executed": false},
+		{"slot_index": 1, "uid": 2, "card_id": "car_scatter", "charges_left": null, "executed": false},
+		{"slot_index": 2, "uid": 3, "card_id": "dmg_shockwave", "charges_left": null, "executed": false},
+	]
+	rt.deck.assign([0, 1, 2])
+	rt.discard.clear()
+	var res := rt.cast_once()
+	var eff: Array = res["effective_cards"]
+	assert_true(eff.has("car_scatter"), "ptr_mu 不应提前截断后续载体 car_scatter")
+
+
+func test_round1_enemy_attached_black_hole_ticks() -> void:
+	var cr := CombatRun.new()
+	add_child_autofree(cr)
+	cr.enter_infinite_firepower(303)
+	await get_tree().process_frame
+	var e1 := cr.if_spawner.spawn_one_for_level(1, "", 0)
+	var e2 := cr.if_spawner.spawn_one_for_level(1, "", 0)
+	e1.global_position = Vector2(300, 0)
+	e2.global_position = Vector2(420, 0)
+	var init_dist := e1.global_position.distance_to(e2.global_position)
+	var st := cr.if_engine._get_enemy_state(e1)
+	(st["components"] as Array).append({"id": "force_attract", "params": {"radius": 240.0, "strength": 300.0}, "power_mult": 1.0, "timer": 0.2, "life": 3.0})
+	cr.if_engine._rebuild_enemy_grid([e1, e2])
+	cr.if_engine._step_enemy_states(0.2, [e1, e2])
+	var after_dist := e1.global_position.distance_to(e2.global_position)
+	assert_lt(after_dist, init_dist - 10.0, "附着在敌人身上的 force_attract 必须每帧把周围怪吸近")
+
+
+func test_round1_car_ray_attaches_elements_before_hit() -> void:
+	var cr := CombatRun.new()
+	add_child_autofree(cr)
+	cr.enter_infinite_firepower(404)
+	await get_tree().process_frame
+	var e := cr.if_spawner.spawn_one_for_level(5, "", 0)
+	e.global_position = cr._player.global_position + Vector2(180, 0)
+	var hp_before := e.hp
+	cr.if_engine.fire_combo(["car_ray", "elem_fire"], cr._player.global_position, 0.0, 0, [], [e])
+	assert_lt(e.hp, hp_before, "car_ray 应命中直线上的敌人")
+	var st := cr.if_engine._get_enemy_state(e)
+	assert_true((st["elements"] as Dictionary).has("fire"), "car_ray 命中时应已挂载 elem_fire 元素")
+
+
+func test_round1_satellite_multi_hit_and_spawner_clamp_and_hp_growth() -> void:
+	var cr := CombatRun.new()
+	add_child_autofree(cr)
+	cr.enter_infinite_firepower(505)
+	await get_tree().process_frame
+	# 开局 t=0 应已有 5 只怪
+	assert_gte(cr.if_spawner.alive_count(), 5, "开局应立刻刷出初始波次 5 只怪")
+	# 升级应加 +10 max_hp
+	var hp0 := cr._player.max_hp
+	cr.grant_if_xp(cr.if_catalog.xp_to_next(1))
+	assert_eq(cr._player.max_hp, hp0 + 10.0, "每次升级应给玩家 +10 max_hp")
+	# 远距怪 >1500px 应自动重定位回玩家附近
+	var e := cr.if_spawner.get_alive_enemies()[0] as Enemy
+	e.global_position = cr._player.global_position + Vector2(2200, 0)
+	cr.if_spawner._relocate_far_enemies()
+	assert_lt(e.global_position.distance_to(cr._player.global_position), 700.0, "超过 1500px 的非 Boss 怪应被重定位到玩家前进圈")

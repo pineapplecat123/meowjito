@@ -86,12 +86,47 @@ func _physics_process(delta: float) -> void:
 	var max_alive := maxi(1, int(dens.get("max_alive", 10)))
 	var burst := maxi(1, int(dens.get("burst_size", 1)))
 
-	_timer += delta
-	while _timer >= interval and alive_count() < max_alive:
-		_timer -= interval
-		var to_spawn := mini(burst, max_alive - alive_count())
-		for _i in range(to_spawn):
-			spawn_one_for_level(current_level)
+	_relocate_far_enemies()
+
+	if alive_count() >= max_alive:
+		_timer = minf(_timer + delta, interval)
+	else:
+		_timer += delta
+		while _timer >= interval and alive_count() < max_alive:
+			_timer -= interval
+			var to_spawn := mini(burst, max_alive - alive_count())
+			for _i in range(to_spawn):
+				spawn_one_for_level(current_level)
+
+
+func spawn_initial_wave(count: int = 5) -> void:
+	if catalog == null or enemy_catalog == null or player == null:
+		return
+	for i in range(count):
+		var e := spawn_one_for_level(current_level, "", 0)
+		if e != null:
+			var ang := (float(i) / float(maxi(1, count))) * TAU + _rng.randf_range(-0.35, 0.35)
+			e.global_position = player.global_position + Vector2.from_angle(ang) * _rng.randf_range(340.0, 480.0)
+
+
+func _relocate_far_enemies() -> void:
+	if player == null or not is_instance_valid(player):
+		return
+	const MAX_DIST_SQ := 1500.0 * 1500.0
+	var ppos: Vector2 = player.global_position
+	var move_dir := Vector2.ZERO
+	if player is CharacterBody2D:
+		var v := (player as CharacterBody2D).velocity
+		if v.length_squared() > 25.0:
+			move_dir = v.normalized()
+	_prune()
+	for e in _alive:
+		if bool(e.get_meta("is_boss_event", false)) or e.enemy_id == "boss_day7_archdemon":
+			continue
+		if e.global_position.distance_squared_to(ppos) > MAX_DIST_SQ:
+			var base_ang := move_dir.angle() if move_dir.length_squared() > 0.1 else _rng.randf() * TAU
+			var ang := base_ang + _rng.randf_range(-0.95, 0.95)
+			e.global_position = ppos + Vector2.from_angle(ang) * _rng.randf_range(480.0, 620.0)
 
 
 func eligible_roster_for_level(level: int) -> Array[Dictionary]:
@@ -157,9 +192,20 @@ func spawn_one_for_level(level: int, forced_id: String = "", force_elite: int = 
 	def["max_hp"] = maxf(1.0, round(scaled_hp))
 	def["contact_damage"] = maxf(1.0, scaled_dmg)
 
-	var view := _view_rect()
+	# 无限火力无营地/吧台：修正果鼠逃离原点与偷酒怪直奔原点占位的问题，统一主动追击玩家
+	var beh_raw: Variant = def.get("behavior", {})
+	if typeof(beh_raw) == TYPE_DICTIONARY:
+		var beh: Dictionary = (beh_raw as Dictionary).duplicate(true)
+		var btype := str(beh.get("type", ""))
+		if btype == "flee_away_from_bar" or btype == "steal_wine" or btype == "zigzag_hop_steal":
+			beh["type"] = "wander_chase"
+			beh["aggro_radius"] = 9999.0
+		if str(beh.get("target_priority", "")) == "bar_wine":
+			beh["target_priority"] = "player"
+		def["behavior"] = beh
+
 	var angle := _rng.randf() * TAU
-	var pos := SpawnMath.point_outside_view(player.global_position, view, 420.0, 90.0, angle)
+	var pos := player.global_position + Vector2.from_angle(angle) * _rng.randf_range(480.0, 620.0)
 	var enemy := Enemy.new()
 	enemy.setup_from_catalog(def, player, pos, null, Vector2.ZERO, effect_container)
 	enemy.set_meta("xp_value", xp_val)

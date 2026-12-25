@@ -951,6 +951,8 @@ func _on_player_died() -> void:
 			if_spawner.stop()
 		if if_engine:
 			if_engine.enabled = false
+		if if_ui != null:
+			if_ui.hide_all()
 		_game_over_kind = "dead_waiting_restart"
 		_overlay.visible = true
 		_overlay.text = "无限火力结束 · Lv.%d · 击杀 %d\n点摇杆外任意处或按 R 重开" % [if_level, _kills]
@@ -2188,10 +2190,12 @@ func enter_infinite_firepower(seed_value: int = -1) -> void:
 	if_spawner.boss_spawned.connect(_on_if_boss_spawned)
 	add_child(if_spawner)
 	if_spawner.enabled = true
+	if_spawner.spawn_initial_wave(5)
 
 	if_engine = InfiniteFirepowerCombatEngine.new()
 	if_engine.name = "InfiniteFirepowerCombatEngine"
 	if_engine.setup(if_catalog, if_runtime, _player, _bullets, func() -> Array: return if_spawner.get_alive_enemies(), seed_value)
+	if_engine.liquid_field = _bullets.get_node_or_null("LiquidField") as BulletLiquidField
 	if_engine.cup_cast_completed.connect(_on_if_cup_cast)
 	_world.add_child(if_engine)
 	if_engine.enabled = true
@@ -2239,6 +2243,15 @@ func _on_if_enemy_died(enemy: Enemy) -> void:
 func spawn_xp_gem(pos: Vector2, xp_val: int, is_elite: bool = false) -> XpGem:
 	if _ground_layer == null or if_catalog == null:
 		return null
+	var existing := xp_gems()
+	if existing.size() >= 120:
+		var oldest: XpGem = existing[0] as XpGem
+		oldest.xp_value += maxi(1, xp_val)
+		if is_elite:
+			oldest.is_elite_gem = true
+			oldest.gem_color = Color.html("#FFD24A")
+		oldest.queue_redraw()
+		return oldest
 	var gem := XpGem.new()
 	gem.setup(
 		pos,
@@ -2275,8 +2288,10 @@ func grant_if_xp(amount: int) -> void:
 		if_level += 1
 		if_pending_level_ups += 1
 		leveled = true
-		if if_catalog.full_heal_on_level_up() and _player != null and is_instance_valid(_player) and _player.is_alive():
-			_player.hp = _player.max_hp
+		if _player != null and is_instance_valid(_player) and _player.is_alive():
+			_player.max_hp += 10.0
+			if if_catalog.full_heal_on_level_up():
+				_player.hp = _player.max_hp
 			_player.stats_changed.emit()
 		if if_spawner != null:
 			if_spawner.set_level(if_level)

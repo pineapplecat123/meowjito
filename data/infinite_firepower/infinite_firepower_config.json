@@ -1198,9 +1198,9 @@
     "elite_hp_mult": 3.2,
     "elite_scale": 1.38,
     "elite_xp_mult": 4.0,
-    "elite_speed_mult": 1.12,
+    "elite_speed_mult": 1.05,
     "elite_aura_hex": "#FFD24A",
-    "elite_contact_damage_mult": 1.5,
+    "elite_contact_damage_mult": 1.25,
     "guaranteed_bonus_drop": {
       "min_rarity": "rare",
       "kind": "xp_or_card",
