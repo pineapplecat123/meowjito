@@ -1118,7 +1118,7 @@ func _deal_damage_to_enemy(e: Enemy, amount: float, source: Dictionary, enemies:
 	var mult := float(st.get("fragile_mult", 1.0)) * (1.0 + float(st.get("armor_shred", 0.0)))
 	var final_dmg := maxf(1.0, amount * mult)
 	var was_alive := e.is_alive()
-	e.take_damage(final_dmg)
+	e.receive_hit(final_dmg)
 	if was_alive and not e.is_alive():
 		_fire_entity_hooks(source, "on_kill", e, e, enemies)
 		if _enemy_has_comp(st, "dmg_corpse_spread"):
