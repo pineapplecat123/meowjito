@@ -152,26 +152,229 @@ func all_card_ids() -> PackedStringArray:
 ##   bullet.set_meta("liquid_fx_cards", ["car_linear", "elem_fire", "ult_meteor"])
 ## or:
 ##   bullet.set_meta("liquid_fx", {"tint_hex": "#FF6A2A", "surface_style": "boiling", ...})
-static func resolve_bullet(bullet: Node) -> Dictionary:
+## Compiles an entire 10-slot cup's ordered card list into one unified cup_liquid_fx profile.
+## Every shot fired from this cup shares this primary liquid color, surface style, and splash style;
+## changing card order or drawing a new cup produces a visibly distinct cocktail profile.
+static func compile_cup(cup_card_ids: Array, cup_id: int = 0, base_color: Color = DEFAULT_TINT) -> Dictionary:
+	return shared().compile_cup_profile(cup_card_ids, cup_id, base_color)
+
+
+static func resolve_bullet(bullet: Node, active_cup_fx: Dictionary = {}) -> Dictionary:
 	var base_col := DEFAULT_TINT
+	var bullet_fx := default_profile(base_col)
+	var cup_raw: Dictionary = active_cup_fx
 	if bullet != null:
 		var c: Variant = bullet.get("color")
 		if c is Color:
 			base_col = c
+			bullet_fx = default_profile(base_col)
+		if bullet.has_meta("cup_liquid_fx"):
+			var meta_cup: Variant = bullet.get_meta("cup_liquid_fx")
+			if meta_cup is Dictionary and not (meta_cup as Dictionary).is_empty():
+				cup_raw = meta_cup as Dictionary
 		if bullet.has_meta("liquid_fx_cards"):
 			var raw_cards: Variant = bullet.get_meta("liquid_fx_cards")
 			if raw_cards is Array and not (raw_cards as Array).is_empty():
-				return shared().resolve_cards(raw_cards as Array, base_col)
-			if raw_cards is PackedStringArray and not (raw_cards as PackedStringArray).is_empty():
+				bullet_fx = shared().resolve_cards(raw_cards as Array, base_col)
+			elif raw_cards is PackedStringArray and not (raw_cards as PackedStringArray).is_empty():
 				var arr: Array = []
 				for s in (raw_cards as PackedStringArray):
 					arr.append(s)
-				return shared().resolve_cards(arr, base_col)
-		if bullet.has_meta("liquid_fx"):
+				bullet_fx = shared().resolve_cards(arr, base_col)
+		elif bullet.has_meta("liquid_fx"):
 			var raw_fx: Variant = bullet.get_meta("liquid_fx")
 			if raw_fx is Dictionary and not (raw_fx as Dictionary).is_empty():
-				return shared().resolve_fx_dict(raw_fx as Dictionary, base_col)
-	return default_profile(base_col)
+				bullet_fx = shared().resolve_fx_dict(raw_fx as Dictionary, base_col)
+	if not cup_raw.is_empty():
+		var cup_fx := shared().normalize_cup_fx(cup_raw, base_col)
+		if bool(cup_fx.get("has_fx", false)):
+			return merge_with_cup(bullet_fx, cup_fx)
+	return bullet_fx
+
+
+func normalize_cup_fx(cup_raw: Dictionary, base_color: Color = DEFAULT_TINT) -> Dictionary:
+	if cup_raw.is_empty():
+		return default_profile(base_color)
+	if bool(cup_raw.get("is_cup_profile", false)) and cup_raw.has("tint") and (cup_raw["tint"] is Color):
+		return cup_raw
+	var raw_cards: Variant = cup_raw.get("cup_card_ids", cup_raw.get("card_ids", []))
+	if raw_cards is Array and not (raw_cards as Array).is_empty():
+		return compile_cup_profile(raw_cards as Array, int(cup_raw.get("cup_id", 0)), base_color)
+	var prof := resolve_fx_dict(cup_raw, base_color)
+	prof["is_cup_profile"] = true
+	prof["cup_id"] = int(cup_raw.get("cup_id", 0))
+	prof["cup_signature"] = str(cup_raw.get("cup_signature", prof["tint"].to_html(false) + ":" + str(prof["surface_style"]) + ":" + str(prof["splash_style"])))
+	prof["tint_hex"] = "#" + (prof["tint"] as Color).to_html(false)
+	return prof
+
+
+func compile_cup_profile(cup_card_ids: Array, cup_id: int = 0, base_color: Color = DEFAULT_TINT) -> Dictionary:
+	if cup_card_ids.is_empty():
+		var empty_p := default_profile(base_color)
+		empty_p["is_cup_profile"] = true
+		empty_p["cup_id"] = cup_id
+		empty_p["cup_signature"] = ""
+		empty_p["cup_card_ids"] = []
+		empty_p["tint_hex"] = "#" + base_color.to_html(false)
+		empty_p["accent_color"] = base_color.lightened(0.35)
+		return empty_p
+
+	var resolved_entries: Array = []
+	var resolved_ids: Array = []
+	for item in cup_card_ids:
+		var cid := str(item)
+		if cid.is_empty():
+			continue
+		var card: Dictionary = _cards.get(cid, {})
+		if card.is_empty():
+			continue
+		resolved_ids.append(cid)
+		resolved_entries.append({"id": cid, "card": card})
+
+	if resolved_entries.is_empty():
+		var fallback_p := default_profile(base_color)
+		fallback_p["is_cup_profile"] = true
+		fallback_p["cup_id"] = cup_id
+		fallback_p["cup_signature"] = ""
+		fallback_p["cup_card_ids"] = []
+		fallback_p["tint_hex"] = "#" + base_color.to_html(false)
+		fallback_p["accent_color"] = base_color.lightened(0.35)
+		return fallback_p
+
+	var r_sum := 0.0
+	var g_sum := 0.0
+	var b_sum := 0.0
+	var w_sum := 0.0
+	var best_style := "glossy"
+	var best_style_pri := -1
+	var best_splash := "droplet_splash"
+	var best_splash_pri := 0
+	var best_rarity := "common"
+	var best_rarity_ord := 0
+	var scale_log_sum := 0.0
+	var scale_w_sum := 0.0
+	var special: Array = []
+	var dom_color := base_color
+	var dom_weight := -1.0
+	var weighted_colors: Array = []
+
+	var n := resolved_entries.size()
+	for idx in n:
+		var entry: Dictionary = resolved_entries[idx]
+		var card: Dictionary = entry["card"]
+		var fx: Dictionary = card.get("liquid_fx", {})
+		var cat := str(card.get("category", ""))
+		var rarity := str(card.get("rarity", "common"))
+		var style := str(fx.get("surface_style", "glossy"))
+		var splash := str(fx.get("splash_style", "droplet_splash"))
+		var mscale := clampf(float(fx.get("metaball_scale", 1.0)), 0.65, 2.35)
+		var tint := _parse_hex(str(fx.get("tint_hex", "")), base_color)
+
+		# Slot order matters: later finishing slots carry slightly higher flavor weight.
+		var t_pos := float(idx) / maxf(1.0, float(n - 1)) if n > 1 else 0.5
+		var order_w := lerpf(0.75, 1.35, t_pos)
+		var w := _color_weight(cat, style, rarity) * order_w
+		r_sum += tint.r * w
+		g_sum += tint.g * w
+		b_sum += tint.b * w
+		w_sum += w
+		weighted_colors.append({"col": tint, "w": w})
+		if w > dom_weight:
+			dom_weight = w
+			dom_color = tint
+
+		var s_pri := int(STYLE_PRIORITY.get(style, 0))
+		if s_pri > best_style_pri or (s_pri == best_style_pri and idx == n - 1):
+			best_style_pri = s_pri
+			best_style = style
+
+		var sp_pri := int(SPLASH_PRIORITY.get(splash, 1))
+		if sp_pri > best_splash_pri:
+			best_splash_pri = sp_pri
+			best_splash = splash
+
+		var r_ord := int(RARITY_ORDER.get(rarity, 0))
+		if r_ord > best_rarity_ord:
+			best_rarity_ord = r_ord
+			best_rarity = rarity
+
+		scale_log_sum += log(maxf(mscale, 0.2)) * order_w
+		scale_w_sum += order_w
+		_append_derived_special_fx(special, style, splash, cat, rarity)
+
+	var final_tint := Color(r_sum / w_sum, g_sum / w_sum, b_sum / w_sum, 1.0) if w_sum > 0.0001 else base_color
+	# Keep mixed cocktails vibrant rather than muddy grey-brown when opposite hues mix.
+	if final_tint.s < 0.36 and dom_color.s >= 0.42:
+		final_tint = final_tint.lerp(dom_color, 0.38)
+
+	# Pick secondary accent color from the strongest ingredient with a distinct hue.
+	var accent_col := final_tint.lightened(0.45)
+	var best_accent_score := -1.0
+	for wc in weighted_colors:
+		var c2: Color = wc["col"]
+		var w2: float = float(wc["w"])
+		var dh := absf(c2.h - final_tint.h)
+		if dh > 0.5:
+			dh = 1.0 - dh
+		var score := w2 * (0.25 + dh * 2.5) * (0.3 + c2.s)
+		if dh >= 0.06 and score > best_accent_score:
+			best_accent_score = score
+			accent_col = c2
+
+	var cup_scale := clampf(exp(scale_log_sum / maxf(scale_w_sum, 0.001)), 0.85, 1.65)
+	var prof := _finalize_profile(final_tint, best_style, cup_scale, best_splash, best_rarity, special, resolved_ids)
+	prof["rim_color"] = (prof["rim_color"] as Color).lerp(accent_col.lightened(0.25), 0.45)
+	prof["accent_color"] = accent_col
+	prof["is_cup_profile"] = true
+	prof["cup_id"] = cup_id
+	var sig_parts := PackedStringArray()
+	for cid in resolved_ids:
+		sig_parts.append(str(cid))
+	prof["cup_signature"] = ",".join(sig_parts)
+	prof["cup_card_ids"] = resolved_ids
+	prof["tint_hex"] = "#" + final_tint.to_html(false)
+	return prof
+
+
+## Unifies a bullet's per-segment profile into the active cup's cocktail identity.
+## Same cup -> unified liquid color, surface style, and splash style across every shot.
+static func merge_with_cup(bullet_fx: Dictionary, cup_fx: Dictionary) -> Dictionary:
+	if cup_fx.is_empty() or not bool(cup_fx.get("has_fx", false)):
+		return bullet_fx
+	var cup_tint: Color = cup_fx.get("tint", DEFAULT_TINT)
+	var b_has := bool(bullet_fx.get("has_fx", false))
+	var b_tint: Color = bullet_fx.get("tint", cup_tint)
+	var unified_tint := cup_tint.lerp(b_tint, 0.14) if b_has else cup_tint
+	var unified_style := str(cup_fx.get("surface_style", "glossy"))
+	var unified_splash := str(cup_fx.get("splash_style", "droplet_splash"))
+	var b_scale := float(bullet_fx.get("metaball_scale", 1.0))
+	var c_scale := float(cup_fx.get("metaball_scale", 1.0))
+	var unified_scale := clampf(b_scale * lerpf(1.0, c_scale, 0.35), 0.65, 2.35)
+
+	var b_rar := str(bullet_fx.get("rarity_max", "common"))
+	var c_rar := str(cup_fx.get("rarity_max", "common"))
+	var unified_rar := c_rar if int(RARITY_ORDER.get(c_rar, 0)) >= int(RARITY_ORDER.get(b_rar, 0)) else b_rar
+
+	var special: Array = []
+	for src_arr in [cup_fx.get("special_fx", []), bullet_fx.get("special_fx", [])]:
+		if src_arr is Array:
+			for tag in (src_arr as Array):
+				var st := str(tag)
+				if not st.is_empty() and not special.has(st):
+					special.append(st)
+
+	var card_ids: Array = bullet_fx.get("card_ids", []) if b_has else cup_fx.get("cup_card_ids", cup_fx.get("card_ids", []))
+	var out := _finalize_profile(unified_tint, unified_style, unified_scale, unified_splash, unified_rar, special, card_ids)
+	if cup_fx.has("accent_color") and (cup_fx["accent_color"] is Color):
+		var acc: Color = cup_fx["accent_color"]
+		out["accent_color"] = acc
+		out["rim_color"] = (out["rim_color"] as Color).lerp(acc.lightened(0.25), 0.45)
+	out["is_cup_profile"] = true
+	out["cup_id"] = int(cup_fx.get("cup_id", 0))
+	out["cup_signature"] = str(cup_fx.get("cup_signature", ""))
+	out["cup_card_ids"] = cup_fx.get("cup_card_ids", [])
+	out["tint_hex"] = "#" + unified_tint.to_html(false)
+	return out
 
 
 static func default_profile(base_color: Color = DEFAULT_TINT) -> Dictionary:

@@ -271,3 +271,71 @@ func test_perspective_stage_colors_xp_gems_and_highlights_elite_gems() -> void:
 	assert_eq(s2.modulate, g_elite.gem_color, "Elite gem should use its gold gem_color")
 	assert_gt(s2.scale.x, s0.scale.x * 1.3, "Elite gem should render noticeably larger than normal gem")
 	assert_ne(s2.texture, s0.texture, "Elite gem should use dedicated halo texture")
+
+
+func test_compile_cup_profile_unifies_shots_and_reflects_order_and_swap() -> void:
+	var prof := LiquidFxProfile.shared()
+	assert_eq(prof.card_count(), 95)
+
+	# 1. Compile two different orders of the same ingredients -> distinct signature & shifted tint
+	var cup_fire_last := LiquidFxProfile.compile_cup(
+		["elem_frost", "car_linear", "geo_fan5", "elem_fire"], 1
+	)
+	var cup_frost_last := LiquidFxProfile.compile_cup(
+		["elem_fire", "car_linear", "geo_fan5", "elem_frost"], 2
+	)
+	assert_true(bool(cup_fire_last["is_cup_profile"]))
+	assert_true(bool(cup_fire_last["has_fx"]))
+	assert_ne(str(cup_fire_last["cup_signature"]), str(cup_frost_last["cup_signature"]),
+		"Reordering cup ingredients must produce a distinct cup_signature")
+	var t_fl: Color = cup_fire_last["tint"]
+	var t_frl: Color = cup_frost_last["tint"]
+	assert_gt(t_fl.r - t_fl.b, t_frl.r - t_frl.b,
+		"Later finishing element slot should shift cocktail tint noticeably")
+
+	# 2. Same cup unifies bullets with different segment cards
+	var cup_void := LiquidFxProfile.compile_cup(
+		["car_linear", "elem_poison", "ult_blackhole", "geo_fan5"], 3
+	)
+	var b_seg_a := Bullet.new()
+	b_seg_a.set_meta("liquid_fx_cards", ["car_linear", "elem_fire"])
+	b_seg_a.set_meta("cup_liquid_fx", cup_void)
+	var b_seg_b := Bullet.new()
+	b_seg_b.set_meta("liquid_fx_cards", ["car_orbital", "elem_frost"])
+	b_seg_b.set_meta("cup_liquid_fx", cup_void)
+	add_child_autofree(b_seg_a)
+	add_child_autofree(b_seg_b)
+
+	var fx_a := LiquidFxProfile.resolve_bullet(b_seg_a)
+	var fx_b := LiquidFxProfile.resolve_bullet(b_seg_b)
+	assert_eq(str(fx_a["surface_style"]), str(cup_void["surface_style"]),
+		"All segments in the same cup share the cup surface_style")
+	assert_eq(str(fx_b["surface_style"]), str(cup_void["surface_style"]))
+	assert_eq(str(fx_a["splash_style"]), str(cup_void["splash_style"]),
+		"All segments in the same cup share the cup splash_style")
+	assert_eq(str(fx_b["splash_style"]), str(cup_void["splash_style"]))
+	var ca: Color = fx_a["tint"]
+	var cb: Color = fx_b["tint"]
+	var rgb_dist := Vector3(ca.r - cb.r, ca.g - cb.g, ca.b - cb.b).length()
+	assert_lt(rgb_dist, 0.30, "Bullets from the same cup should share a unified liquid hue")
+
+	# 3. BulletLiquidField cup swap refreshes active cup and enemy splash style
+	var root := Node2D.new()
+	add_child_autofree(root)
+	var field := BulletLiquidField.new()
+	root.add_child(field)
+
+	var cup_a := field.set_cup_cards(["car_linear", "elem_fire", "ult_meteor"], 10)
+	assert_eq(field._cup_swap_count, 1)
+	assert_gt(field._cup_flash_timer, 0.0)
+	field.spawn_enemy_splash(Vector2.ZERO, Vector2.RIGHT, 400.0, 12.0, Color.WHITE, Vector2(20, 0), 14.0)
+	assert_gt(field._splash_rings.size(), 0)
+	assert_eq(str(field._splash_rings[field._splash_rings.size() - 1].get("style", "")),
+		str(cup_a["splash_style"]), "Enemy splash should adopt Cup A splash_style")
+
+	var cup_b := field.set_cup_cards(["car_linear", "elem_frost", "ult_blackhole"], 11)
+	assert_eq(field._cup_swap_count, 2, "Swapping to a new cup should increment _cup_swap_count")
+	assert_ne(str(cup_a["surface_style"]), str(cup_b["surface_style"]))
+	field.spawn_enemy_splash(Vector2(10, 0), Vector2.RIGHT, 400.0, 12.0, Color.WHITE, Vector2(30, 0), 14.0)
+	assert_eq(str(field._splash_rings[field._splash_rings.size() - 1].get("style", "")),
+		str(cup_b["splash_style"]), "After cup swap, enemy splash should immediately use Cup B style")

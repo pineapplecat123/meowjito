@@ -186,6 +186,8 @@ func _sync_walls_to_blobs() -> void:
 
 func _sync_field(delta: float) -> void:
 	_fx_time += maxf(delta, 0.0)
+	if _cup_flash_timer > 0.0:
+		_cup_flash_timer = maxf(_cup_flash_timer - maxf(delta, 0.0), 0.0)
 	var bullets: Array[Bullet] = []
 	var parent := get_parent()
 	if parent != null:
@@ -340,12 +342,13 @@ func _sync_field(delta: float) -> void:
 	var lod_r: float = float(_last_density_lod["radius_mul"])
 	var lod_a: float = float(_last_density_lod["opacity_mul"])
 	var slot := 0
+	var active_cup_2d := _resolve_active_cup_fx()
 	var n_bullets := mini(bullet_vis.size(), MAX_BULLETS)
 	for i in n_bullets:
 		var entry: Dictionary = bullet_vis[i]
 		var b2: Bullet = entry["b"]
 		var dir2: Vector2 = entry["dir"]
-		var fx2 := LiquidFxProfile.resolve_bullet(b2)
+		var fx2 := LiquidFxProfile.resolve_bullet(b2, active_cup_2d)
 		var skin: PackedFloat32Array = _apply_fx_skin(entry["skin"], fx2, b2.get_instance_id())
 		var vis_r := b2.liquid_visual_radius()
 		# Prefer soft-blob approx radius so fused mass reads larger.
@@ -1811,6 +1814,13 @@ func spawn_fx_splash(
 	enemy_pos: Vector2 = Vector2.ZERO,
 	enemy_r: float = 0.0
 ) -> void:
+	var resolved_fx := fx
+	var cup_fx := _resolve_active_cup_fx()
+	if resolved_fx.is_empty():
+		resolved_fx = cup_fx
+	elif not bool(resolved_fx.get("is_cup_profile", false)) and bool(cup_fx.get("has_fx", false)):
+		resolved_fx = LiquidFxProfile.merge_with_cup(resolved_fx, cup_fx)
+	fx = resolved_fx
 	var col: Color = fx.get("tint", Color(0.50, 0.85, 1.0, 1.0))
 	var style := str(fx.get("splash_style", "droplet_splash"))
 	var lod_mul := float(_last_density_lod.get("splash_mul", 1.0))
@@ -1925,6 +1935,11 @@ func spawn_wall_splash(impact: Vector2, wn: Vector2, wd: float, speed: float, ra
 ## Enemy hit: forward-deflected spray carrying the bullet momentum around the
 ## target, radial splash droplets and a crisp expanding crown ring.
 func spawn_enemy_splash(hit_pos: Vector2, dir: Vector2, speed: float, radius: float, col: Color, enemy_pos: Vector2, enemy_r: float) -> void:
+	var cup_fx := _resolve_active_cup_fx()
+	if bool(cup_fx.get("has_fx", false)):
+		spawn_fx_splash(hit_pos, dir, speed, radius, cup_fx, enemy_pos, enemy_r)
+		splash_enemy_events += 1
+		return
 	if dir.length_squared() < 0.0001:
 		dir = Vector2.RIGHT
 	dir = dir.normalized()
@@ -2188,6 +2203,11 @@ const MAX_OVERLAY_ENGINE_FX := 32 ## cap for projected InfiniteFirepowerCombatEn
 
 var _pstage: Node = null
 var _if_engine: Node = null
+var _active_cup_fx: Dictionary = {}
+var _active_cup_sig: String = ""
+var _active_cup_id: int = -1
+var _cup_swap_count: int = 0
+var _cup_flash_timer: float = 0.0
 var _ov_layer: CanvasLayer = null
 var _ov_root: Node2D = null
 var _ov_rect: ColorRect = null
@@ -2213,6 +2233,63 @@ func set_perspective_stage(stage: Node) -> void:
 
 func set_if_engine(engine: Node) -> void:
 	_if_engine = engine
+
+
+## Sets the unified liquid FX profile for the currently active cocktail cup.
+## Automatically triggers a brief visual refresh shimmer when swapping to a new cup.
+func set_cup_liquid_fx(cup_fx: Dictionary, trigger_transition: bool = true) -> void:
+	if cup_fx.is_empty():
+		clear_cup_liquid_fx()
+		return
+	var norm := LiquidFxProfile.shared().normalize_cup_fx(cup_fx)
+	var new_sig := str(norm.get("cup_signature", ""))
+	var new_id := int(norm.get("cup_id", -1))
+	var changed := _active_cup_fx.is_empty() or new_sig != _active_cup_sig or (new_id >= 0 and new_id != _active_cup_id)
+	_active_cup_fx = norm
+	_active_cup_sig = new_sig
+	_active_cup_id = new_id
+	if changed and trigger_transition:
+		_cup_swap_count += 1
+		_cup_flash_timer = 0.45
+
+
+## Compiles a 10-slot cup's ordered card IDs into a unified cup_liquid_fx profile and activates it.
+func set_cup_cards(card_ids: Array, cup_id: int = 0, trigger_transition: bool = true) -> Dictionary:
+	var compiled := LiquidFxProfile.compile_cup(card_ids, cup_id)
+	set_cup_liquid_fx(compiled, trigger_transition)
+	return compiled
+
+
+func get_active_cup_fx() -> Dictionary:
+	return _resolve_active_cup_fx()
+
+
+func clear_cup_liquid_fx() -> void:
+	_active_cup_fx = {}
+	_active_cup_sig = ""
+	_active_cup_id = -1
+	_cup_flash_timer = 0.0
+
+
+func _resolve_active_cup_fx() -> Dictionary:
+	var eng := _resolve_if_engine()
+	if eng != null:
+		var raw_cup: Variant = null
+		if eng.has_method("get_cup_liquid_fx"):
+			raw_cup = eng.call("get_cup_liquid_fx")
+		else:
+			raw_cup = eng.get("cup_liquid_fx")
+			if not (raw_cup is Dictionary) or (raw_cup as Dictionary).is_empty():
+				var prod: Variant = eng.get("current_product")
+				if prod is Dictionary and (prod as Dictionary).has("cup_liquid_fx"):
+					raw_cup = (prod as Dictionary).get("cup_liquid_fx")
+		if raw_cup is Dictionary and not (raw_cup as Dictionary).is_empty():
+			var d := raw_cup as Dictionary
+			var sig := str(d.get("cup_signature", ""))
+			var cid := int(d.get("cup_id", -1))
+			if _active_cup_fx.is_empty() or (not sig.is_empty() and sig != _active_cup_sig) or (cid >= 0 and cid != _active_cup_id):
+				set_cup_liquid_fx(d, true)
+	return _active_cup_fx
 
 
 func _resolve_if_engine() -> Node:
@@ -2529,6 +2606,7 @@ func _update_perspective_overlay() -> void:
 	var items: Array = []
 	_overlay_fx_auras = []
 	_overlay_fx_tethers = []
+	var active_cup_3d := _resolve_active_cup_fx()
 	var candidates: Array = []
 	var parent := get_parent()
 	if parent != null:
@@ -2542,7 +2620,7 @@ func _update_perspective_overlay() -> void:
 			var pr := project_world_to_overlay(wp)
 			if not bool(pr["ok"]):
 				continue
-			var fx := LiquidFxProfile.resolve_bullet(b)
+			var fx := LiquidFxProfile.resolve_bullet(b, active_cup_3d)
 			var pri := float(fx["metaball_scale"])
 			var sfx: Array = fx["special_fx"]
 			if sfx.has("ultimate"):
