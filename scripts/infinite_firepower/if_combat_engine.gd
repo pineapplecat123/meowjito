@@ -334,11 +334,6 @@ func fire_combo(
 		if cid == "cond_low_hp_boost":
 			var ratio := float(catalog.get_item(cid).get("params", {}).get("hp_ratio", 0.5))
 			var low := player != null and player.hp < player.max_hp * ratio
-			if not low:
-				for e in enemies:
-					if e.hp < e.max_hp * ratio:
-						low = true
-						break
 			if low:
 				expanded.append("geo_overload")
 			i += 1

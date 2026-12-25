@@ -242,8 +242,13 @@ func compile_cup(slots: Array[Dictionary], consume_charges: bool = true) -> Dict
 	var mod_cats := ["force_kinematics", "geometry_expansion", "damage_field", "element_status"]
 
 	# Phase 1: 从左到右编译期展开指针、累加资源/冷却与 ptr_refresh 续杯增益
-	for i in range(slots.size()):
-		var slot: Dictionary = slots[i]
+	var compile_slots: Array[Dictionary] = []
+	for s in slots:
+		compile_slots.append(s)
+	var i := 0
+	while i < compile_slots.size():
+		var slot: Dictionary = compile_slots[i]
+		i += 1
 		var cid := str(slot.get("card_id", ""))
 		if cid.is_empty():
 			continue
@@ -251,8 +256,16 @@ func compile_cup(slots: Array[Dictionary], consume_charges: bool = true) -> Dict
 		cast_delay_sum += float(item.get("cast_delay_delta", 0.0))
 		recharge_sum += float(item.get("recharge_delta", 0.0))
 
-		# 有限次数大招：每杯最多纳入 1 张同类大招（并扣除 1 次充能，防卡帧）
-		if slot.get("charges_left", null) != null:
+		# v3.6 终结大招：charges_scope == "per_cup" 按杯独立生效，不跨杯永久耗尽；每杯最多纳入 1 张同类防卡帧
+		var charges_scope := str(item.get("charges_scope", ""))
+		if charges_scope == "per_cup":
+			if ultimate_seen.has(cid):
+				continue
+			ultimate_seen[cid] = true
+			_append_capped(expanded, cid, 1)
+			divide_pending = 1
+			continue
+		elif slot.get("charges_left", null) != null:
 			var left := int(slot["charges_left"])
 			if left <= 0:
 				skipped_cards.append(cid)
@@ -304,37 +317,47 @@ func compile_cup(slots: Array[Dictionary], consume_charges: bool = true) -> Dict
 		if cid == "ptr_alpha":
 			if not raw_slots.is_empty():
 				var target := raw_slots[0]
-				if not _is_pointer_or_refresh(target):
+				if target != "ptr_alpha" and not _is_pointer_or_refresh(target):
 					_append_capped(expanded, target, divide_pending)
 			divide_pending = 1
 			continue
 
 		if cid == "ptr_omega":
-			if not raw_slots.is_empty():
-				var target := raw_slots[raw_slots.size() - 1]
-				if not _is_pointer_or_refresh(target):
-					_append_capped(expanded, target, divide_pending)
+			# 复制 raw_slots 中除自己外的所有非指针/非截断卡（遵守 MAX_COMPILE_EXPANSION=24 上限，含被 ptr_refresh 截断的隐藏料仓）
+			for _k in range(divide_pending):
+				for rc in raw_slots:
+					if rc == "ptr_omega" or _is_pointer_or_refresh(rc):
+						continue
+					if expanded.size() >= MAX_COMPILE_EXPANSION:
+						break
+					expanded.append(rc)
 			divide_pending = 1
 			continue
 
 		if cid == "ptr_gamma":
+			# 复制 raw_slots 最后 1 张非自身卡（可读取被 ptr_refresh 截断藏在尾部的隐藏料仓）
 			var target := ""
-			if i > 0:
-				var prev_raw := str(slots[i - 1].get("card_id", ""))
-				if catalog.has_item(prev_raw) and not _is_pointer_or_refresh(prev_raw):
-					target = prev_raw
-			if target.is_empty() and not expanded.is_empty():
-				target = expanded[expanded.size() - 1]
+			for ri in range(raw_slots.size() - 1, -1, -1):
+				var rc := raw_slots[ri]
+				if rc != "ptr_gamma" and not _is_pointer_or_refresh(rc):
+					target = rc
+					break
 			if not target.is_empty():
 				_append_capped(expanded, target, divide_pending)
 			divide_pending = 1
 			continue
 
 		if cid == "ptr_phi":
-			if i + 1 < slots.size():
-				var next_raw := str(slots[i + 1].get("card_id", ""))
-				if catalog.has_item(next_raw) and not _is_pointer_or_refresh(next_raw):
-					_append_capped(expanded, next_raw, divide_pending)
+			# 复制整杯中所有 carrier 载体卡（遵守 24 展开上限）
+			var carriers: Array[String] = []
+			for rc in raw_slots:
+				if catalog != null and catalog.item_category(rc) == "carrier":
+					carriers.append(rc)
+			for _k in range(divide_pending):
+				for c_id in carriers:
+					if expanded.size() >= MAX_COMPILE_EXPANSION:
+						break
+					expanded.append(c_id)
 			divide_pending = 1
 			continue
 
@@ -358,16 +381,20 @@ func compile_cup(slots: Array[Dictionary], consume_charges: bool = true) -> Dict
 			continue
 
 		if cid == "meta_reverse":
+			# 仅倒序当前槽位之后的剩余槽位，并开启 180° 镜像发射
 			reverse_order = not reverse_order
 			mirror_180 = true
+			if i < compile_slots.size():
+				var tail: Array[Dictionary] = []
+				for ti in range(compile_slots.size() - 1, i - 1, -1):
+					tail.append(compile_slots[ti])
+				for ti in range(tail.size()):
+					compile_slots[i + ti] = tail[ti]
 			divide_pending = 1
 			continue
 
 		_append_capped(expanded, cid, divide_pending)
 		divide_pending = 1
-
-	if reverse_order:
-		expanded.reverse()
 
 	# Phase 2: 从左到右按段编译（前缀修饰绑定到紧随其后的载体；末尾悬空修饰回挂到最后一段载体）
 	var segments: Array[Dictionary] = []

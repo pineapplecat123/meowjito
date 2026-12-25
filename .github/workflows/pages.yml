@@ -96,6 +96,8 @@ idx.write_text(html, encoding="utf-8")
 js_path = Path("build/web/index.js")
 if js_path.exists():
     js = js_path.read_text(encoding="utf-8")
+    js = js.replace('`${loadPath}.wasm`', f'`${{loadPath}}.wasm?v={tag}`')
+    js = js.replace('`${loadPath}.pck`', f'`${{loadPath}}.pck?v={tag}`')
     js = js.replace('`${executable}.wasm`', f'`${{executable}}.wasm?v={tag}`')
     js = js.replace('`${executable}.pck`', f'`${{executable}}.pck?v={tag}`')
     js_path.write_text(js, encoding="utf-8")

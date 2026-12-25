@@ -92,7 +92,7 @@ func test_shaker_10_slot_random_draw_refresh_floor_empty_fallback_and_finisher_c
 	assert_true(bool(refresh_res.get("fired", false)), "ptr_refresh 在首槽不得死循环")
 	assert_gte((refresh_res.get("executed_slots", []) as Array).size(), 1, "ptr_refresh 在首槽应有执行槽位")
 
-	# 4. v3.6 终结大招按杯消耗（per_cup）：1 次充能在第 1 杯整杯生效，第 2 杯耗尽跳过
+	# 4. v3.6 终结大招 charges_scope=per_cup：按杯独立生效，第 1 杯整杯生效且第 2 杯摇到仍可生效（不跨杯永久耗尽）
 	rt.backpack_entries.clear()
 	rt.add_card_to_backpack("fin_super_nuke")
 	rt.add_card_to_backpack("car_linear")
@@ -103,8 +103,7 @@ func test_shaker_10_slot_random_draw_refresh_floor_empty_fallback_and_finisher_c
 	assert_true((c1b.get("effective_cards", []) as Array).has("fin_super_nuke"), "同杯第 2 发也应统一带核弹")
 	rt.draw_new_cup()
 	var c2: Dictionary = rt.consume_cup_shot()
-	assert_false((c2.get("effective_cards", []) as Array).has("fin_super_nuke"), "核弹 1 次充能按杯耗尽后，第 2 杯不再生效")
-	assert_true((c2.get("skipped_cards", []) as Array).has("fin_super_nuke"), "核弹耗尽后应在后续抽取中记入 skipped_cards")
+	assert_true((c2.get("effective_cards", []) as Array).has("fin_super_nuke"), "per_cup 终结技第 2 杯摇到仍应正常生效")
 
 
 func test_19_enemy_spawner_scaling_elite_and_lv18_boss() -> void:
@@ -571,7 +570,7 @@ func test_whole_cup_v36_ptr_refresh_truncate_hidden_pantry_and_pointer_cap() -> 
 	assert_lte((p_cap["expanded_cards"] as Array).size(), InfiniteFirepowerShakerRuntime.MAX_COMPILE_EXPANSION, "指针展开不得超过 24 项硬上限")
 	# v3.6 ptr_refresh 截断浓缩：+4 发、射速×0.75、前段威力×1.6，后段不直接混入但可被 ptr_omega 作为隐藏料仓引用
 	var p_base := rt.compile_card_sequence(["car_linear", "elem_fire"])
-	var p_ref := rt.compile_card_sequence(["ptr_omega", "car_linear", "ptr_refresh", "car_satellite", "elem_ice"])
+	var p_ref := rt.compile_card_sequence(["ptr_gamma", "car_linear", "ptr_refresh", "car_satellite", "elem_ice"])
 	assert_true(bool(p_ref["truncated"]), "ptr_refresh 应触发截断编译")
 	assert_eq(int(p_ref["shots_max"]), int(p_base["shots_max"]) + 4, "v3.6 ptr_refresh 应 +4 发容量")
 	assert_almost_eq(float(p_ref["prefix_power_mult"]), 1.6, 0.01, "v3.6 ptr_refresh 前段威力应 ×1.6")
@@ -603,3 +602,52 @@ func test_whole_cup_auto_swap_on_6s_timeout_and_cylinder_liquid_fx() -> void:
 	var lfx: Dictionary = rt.current_product.get("cup_liquid_fx", {})
 	assert_true(bool(lfx.get("is_cup_profile", false)), "整杯产物应联动 LiquidFxProfile.compile_cup 生成 cup_liquid_fx")
 	assert_true(str(lfx.get("tint_hex", "")).begins_with("#"), "cup_liquid_fx 应包含主液色 tint_hex")
+
+
+func test_whole_cup_qa_7_fixes_pointers_reverse_low_hp_and_per_cup() -> void:
+	var cat := InfiniteFirepowerCatalog.new()
+	cat.reload()
+	var rt := InfiniteFirepowerShakerRuntime.new()
+	rt.setup(cat, 777)
+
+	# 1. ptr_gamma 读取 raw_slots 最后 1 张非自身卡（含 ptr_refresh 截断后的隐藏料仓）
+	var p_gamma := rt.compile_card_sequence(["car_linear", "ptr_gamma", "ptr_refresh", "elem_fire"])
+	assert_true((p_gamma["expanded_cards"] as Array).has("elem_fire"), "ptr_gamma 应读取 raw_slots 尾部隐藏料仓 elem_fire")
+
+	# 2. ptr_phi 复制整杯中所有 carrier 载体卡
+	var p_phi := rt.compile_card_sequence(["ptr_phi", "car_linear", "elem_ice", "car_satellite"])
+	var phi_exp: Array = p_phi["expanded_cards"]
+	assert_eq(phi_exp.count("car_linear"), 2, "ptr_phi 应复制 car_linear")
+	assert_eq(phi_exp.count("car_satellite"), 2, "ptr_phi 应复制 car_satellite")
+
+	# 3. ptr_omega 复制 raw_slots 中除自己外的所有卡（排在末尾也生效，遵守 24 上限）
+	var p_omega := rt.compile_card_sequence(["car_linear", "elem_fire", "ptr_omega"])
+	var om_exp: Array = p_omega["expanded_cards"]
+	assert_eq(om_exp.count("car_linear"), 2, "ptr_omega 排在末尾也应复制整杯非自身卡 car_linear")
+	assert_eq(om_exp.count("elem_fire"), 2, "ptr_omega 排在末尾也应复制整杯非自身卡 elem_fire")
+
+	# 4. meta_reverse 仅倒序其后的剩余槽位，前段不变
+	var p_rev := rt.compile_card_sequence(["elem_ice", "meta_reverse", "car_linear", "elem_fire"])
+	assert_eq(p_rev["expanded_cards"], ["elem_ice", "elem_fire", "car_linear"], "meta_reverse 应只倒序其后余槽，保持前段 elem_ice 不变")
+	assert_true(bool(p_rev["mirror_180"]), "meta_reverse 应开启 180° 镜像射出")
+
+	# 5. cond_low_hp_boost 仅判定玩家自身血量 <50%，不因场上残血敌人误触发
+	var cr := CombatRun.new()
+	add_child_autofree(cr)
+	cr.enter_infinite_firepower(778)
+	cr.if_engine.enabled = false
+	await get_tree().process_frame
+	cr._player.hp = cr._player.max_hp
+	var low_enemy := cr.if_spawner.spawn_one_for_level(10, "", 0)
+	low_enemy.global_position = cr._player.global_position + Vector2(60, 0)
+	low_enemy.max_hp = 5000.0
+	low_enemy.hp = 1000.0 # 20% 残血敌人
+	var hp_before_full := low_enemy.hp
+	cr.if_engine.fire_combo(["cond_low_hp_boost", "dmg_shockwave", "car_linear"], cr._player.global_position, 0.0, 0, ["cond_low_hp_boost", "dmg_shockwave", "car_linear"], [low_enemy])
+	var dealt_full := hp_before_full - low_enemy.hp
+	cr._player.hp = cr._player.max_hp * 0.3
+	var hp_before_low := low_enemy.hp
+	cr.if_engine.fire_combo(["cond_low_hp_boost", "dmg_shockwave", "car_linear"], cr._player.global_position, 0.0, 0, ["cond_low_hp_boost", "dmg_shockwave", "car_linear"], [low_enemy])
+	var dealt_low := hp_before_low - low_enemy.hp
+	assert_gt(dealt_full, 0.0, "满血冲击波应造成基础伤害")
+	assert_gt(dealt_low, dealt_full * 1.5, "cond_low_hp_boost 应仅在玩家自身血量 <50% 时注入 geo_overload 翻倍伤害，不被残血敌人误触发")
