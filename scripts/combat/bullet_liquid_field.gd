@@ -203,6 +203,9 @@ func _sync_field(delta: float) -> void:
 	var dt := clampf(delta, 0.0, 0.05)
 	_merge_cooldown = maxf(_merge_cooldown - dt, 0.0)
 
+	var high_density := bullets.size() > 28
+	var soft_budget := MAX_BULLETS if high_density else bullets.size()
+	var soft_used := 0
 	for b in bullets:
 		live_ids[b.get_instance_id()] = true
 		var speed := b.velocity.length()
@@ -213,19 +216,30 @@ func _sync_field(delta: float) -> void:
 			dir = Vector2.from_angle(b.rotation)
 		else:
 			dir = dir.normalized()
-		var st := _soft_state(b, dir, speed, dt)
-		dir = st["dir"]
-		bullet_vis.append({
-			"b": b,
-			"dir": dir,
-			"speed": speed,
-			"skin": st["skin"],
-			"st": st,
-		})
+		if soft_used < soft_budget:
+			soft_used += 1
+			var st := _soft_state(b, dir, speed, dt)
+			dir = st["dir"]
+			bullet_vis.append({
+				"b": b,
+				"dir": dir,
+				"speed": speed,
+				"skin": st["skin"],
+				"st": st,
+			})
+		else:
+			bullet_vis.append({
+				"b": b,
+				"dir": dir,
+				"speed": speed,
+				"skin": _circle_skin(),
+				"st": {},
+			})
 
-	_soft_contacts(bullet_vis)
-	if _merge_cooldown <= 0.0:
-		_try_bullet_merges(bullet_vis)
+	if not high_density:
+		_soft_contacts(bullet_vis)
+		if _merge_cooldown <= 0.0:
+			_try_bullet_merges(bullet_vis)
 
 	# Rebuild live list after possible absorbs.
 	bullets.clear()
@@ -259,6 +273,15 @@ func _sync_field(delta: float) -> void:
 			_rect.visible = false
 		_mat.set_shader_parameter("bullet_count", 0)
 		_prune_vis([])
+		return
+
+	if perspective_overlay_active():
+		if _rect != null:
+			_rect.visible = false
+		var keep_ids_ov: Array = []
+		for b_ov in bullets:
+			keep_ids_ov.append(b_ov.get_instance_id())
+		_prune_vis(keep_ids_ov)
 		return
 
 	var min_p := Vector2(INF, INF)
@@ -330,7 +353,7 @@ func _sync_field(delta: float) -> void:
 			var blob2: SlimeBlobSim = _vis[b2.get_instance_id()].get("blob")
 			if blob2 != null and is_instance_valid(blob2):
 				vis_r = maxf(vis_r, blob2.approx_radius() * 0.92)
-		vis_r *= float(fx2["metaball_scale"]) * lod_r
+		vis_r = clampf(vis_r * float(fx2["metaball_scale"]) * lod_r, 3.0, MAX_VISUAL_RADIUS)
 		var op2 := clampf(b2.liquid_opacity() * float(fx2["opacity_mul"]) * lod_a, 0.08, 1.0)
 		var local := to_local(b2.global_position) - local_min
 		pos_r[slot] = Vector4(local.x, local.y, vis_r, op2)
@@ -1742,6 +1765,7 @@ func get_fx_stats() -> Dictionary:
 		"ring_count": _splash_rings.size(),
 		"tether_count": _overlay_fx_tethers.size(),
 		"aura_count": _overlay_fx_auras.size(),
+		"engine_fx_count": overlay_engine_fx_count,
 		"density_lod": _last_density_lod.duplicate(),
 	}
 
@@ -2042,6 +2066,9 @@ func _splash_skin(dir: Vector2, stretch: float) -> PackedFloat32Array:
 func _upload_splash_layer() -> void:
 	if _splash_rect == null:
 		return
+	if perspective_overlay_active():
+		_splash_rect.visible = false
+		return
 	if _splashes.is_empty() and _splash_cores.is_empty():
 		_splash_rect.visible = false
 		_splash_mat.set_shader_parameter("bullet_count", 0)
@@ -2156,8 +2183,11 @@ class _SplashFx extends Node2D:
 const OVERLAY_LAYER := 2
 const OVERLAY_HEIGHT := 0.28 ## matches the 3D bullet billboard height in PerspectiveStage3D
 const OVERLAY_JAC_EPS := 4.0 ## world px step for the local projection Jacobian
+const MAX_VISUAL_RADIUS := 44.0 ## hard ceiling so stacked metaball_scale never bloats bullets
+const MAX_OVERLAY_ENGINE_FX := 32 ## cap for projected InfiniteFirepowerCombatEngine beams/rings
 
 var _pstage: Node = null
+var _if_engine: Node = null
 var _ov_layer: CanvasLayer = null
 var _ov_root: Node2D = null
 var _ov_rect: ColorRect = null
@@ -2169,6 +2199,7 @@ var _ov_fx: Node2D = null
 var overlay_bullets: Array = [] ## {screen, radius, nose, id}
 var overlay_splash_count: int = 0
 var overlay_ring_count: int = 0
+var overlay_engine_fx_count: int = 0
 
 
 func set_perspective_stage(stage: Node) -> void:
@@ -2178,6 +2209,51 @@ func set_perspective_stage(stage: Node) -> void:
 			_ov_layer.visible = false
 		return
 	_ensure_overlay()
+
+
+func set_if_engine(engine: Node) -> void:
+	_if_engine = engine
+
+
+func _resolve_if_engine() -> Node:
+	if _if_engine != null and is_instance_valid(_if_engine):
+		return _if_engine
+	_if_engine = null
+	var p := get_parent()
+	var gp := p.get_parent() if p != null else null
+	if gp != null:
+		var eng := gp.get_node_or_null("InfiniteFirepowerCombatEngine")
+		if eng != null and is_instance_valid(eng):
+			_if_engine = eng
+			return _if_engine
+	if p != null:
+		var eng2 := p.get_node_or_null("InfiniteFirepowerCombatEngine")
+		if eng2 != null and is_instance_valid(eng2):
+			_if_engine = eng2
+			return _if_engine
+	return null
+
+
+func _active_if_engine_fx() -> Array:
+	var eng := _resolve_if_engine()
+	if eng == null:
+		return []
+	if eng.has_method("get_active_fx"):
+		var res: Variant = eng.call("get_active_fx")
+		if typeof(res) == TYPE_ARRAY:
+			return res as Array
+	var raw: Variant = eng.get("_fx_list")
+	if typeof(raw) == TYPE_ARRAY:
+		return raw as Array
+	return []
+
+
+func _overlay_engine_fx_cap() -> int:
+	if _last_active_bullets > 60:
+		return mini(MAX_OVERLAY_ENGINE_FX, 16)
+	if _last_active_bullets > 36:
+		return mini(MAX_OVERLAY_ENGINE_FX, 24)
+	return MAX_OVERLAY_ENGINE_FX
 
 
 func perspective_overlay_active() -> bool:
@@ -2480,6 +2556,17 @@ func _update_perspective_overlay() -> void:
 	_last_density_lod = density_lod(_last_active_bullets)
 	var lod_r: float = float(_last_density_lod["radius_mul"])
 	var lod_a: float = float(_last_density_lod["opacity_mul"])
+	var aura_cap := maxi(1, max_active_fx_auras)
+	var tether_cap := maxi(0, max_active_tethers)
+	var splash_cap := SPLASH_SLOTS
+	if _last_active_bullets > 60:
+		aura_cap = mini(aura_cap, 12)
+		tether_cap = mini(tether_cap, 8)
+		splash_cap = mini(splash_cap, 24)
+	elif _last_active_bullets > 36:
+		aura_cap = mini(aura_cap, 18)
+		tether_cap = mini(tether_cap, 12)
+		splash_cap = mini(splash_cap, 36)
 	if candidates.size() > MAX_BULLETS:
 		candidates.sort_custom(func(a: Dictionary, d: Dictionary) -> bool:
 			return float(a["pri"]) > float(d["pri"]))
@@ -2505,7 +2592,7 @@ func _update_perspective_overlay() -> void:
 			var blob: SlimeBlobSim = _vis[b.get_instance_id()].get("blob")
 			if blob != null and is_instance_valid(blob):
 				vis_r = maxf(vis_r, blob.approx_radius() * 0.92)
-		vis_r *= float(fx["metaball_scale"]) * lod_r
+		vis_r = clampf(vis_r * float(fx["metaball_scale"]) * lod_r, 3.0, MAX_VISUAL_RADIUS)
 		var j := overlay_jacobian(wp)
 		var ps := _project_skin(wp, vis_r, skin, j)
 		var sdir := _screen_dir(j, dir)
@@ -2517,7 +2604,7 @@ func _update_perspective_overlay() -> void:
 		if bool(fx["has_fx"]):
 			var sfx2: Array = fx["special_fx"]
 			var st_name := str(fx["surface_style"])
-			if _overlay_fx_auras.size() < maxi(1, max_active_fx_auras):
+			if _overlay_fx_auras.size() < aura_cap:
 				if not sfx2.is_empty() or st_name != "glossy":
 					_overlay_fx_auras.append({
 						"world": wp,
@@ -2536,7 +2623,7 @@ func _update_perspective_overlay() -> void:
 				tether_nodes.append({"world": wp, "screen": pr["screen"], "color": fx["rim_color"], "core": fx["core_color"]})
 	_last_rendered_metaballs = items.size()
 	# Build capped plasma/electric tether pairs between nearby tether-enabled bullets
-	var max_teth := maxi(0, max_active_tethers)
+	var max_teth := tether_cap
 	var max_d2 := tether_max_dist * tether_max_dist
 	for i in tether_nodes.size():
 		if _overlay_fx_tethers.size() >= max_teth:
@@ -2592,7 +2679,10 @@ func _update_perspective_overlay() -> void:
 		var psc := _project_skin(cp, rad, _splash_skin(cd, 1.6 if bool(c["wall"]) else 1.0), jc)
 		sitems.append({"screen": prc["screen"], "radius": psc["radius"], "opacity": 1.0 - t * 0.6,
 			"dir": _screen_dir(jc, cd), "skin": psc["skin"], "color": c["color"], "core": true})
+	var max_splash_candidates := splash_cap * 2
 	for d2 in _splashes:
+		if sitems.size() >= max_splash_candidates:
+			break
 		var sp: Vector2 = d2["pos"]
 		var prs := project_world_to_overlay(sp)
 		if not bool(prs["ok"]):
@@ -2609,9 +2699,10 @@ func _update_perspective_overlay() -> void:
 		if ca != cb:
 			return ca
 		return float(a["radius"]) > float(b["radius"]))
-	overlay_splash_count = sitems.size()
-	_upload_overlay_items(_ov_splash_rect, _ov_splash_mat, sitems, SPLASH_SLOTS)
+	overlay_splash_count = mini(sitems.size(), splash_cap)
+	_upload_overlay_items(_ov_splash_rect, _ov_splash_mat, sitems, splash_cap)
 	overlay_ring_count = _splash_rings.size()
+	overlay_engine_fx_count = mini(_active_if_engine_fx().size(), _overlay_engine_fx_cap())
 	if _ov_fx != null:
 		_ov_fx.queue_redraw()
 	_hide_stage_bullet_sprites()
@@ -2625,6 +2716,7 @@ class _OverlaySplashFx extends Node2D:
 		if field == null or not field.perspective_overlay_active():
 			return
 		_draw_enemy_hazards()
+		_draw_if_engine_fx()
 		_draw_fx_tethers()
 		_draw_fx_auras()
 		_draw_enemy_projectiles()
@@ -2787,3 +2879,51 @@ class _OverlaySplashFx extends Node2D:
 			draw_circle(sp, sr * 1.25, Color(col.r, col.g, col.b, 0.32))
 			draw_circle(sp, sr, col)
 			draw_circle(sp, sr * 0.45, Color(1.0, 0.98, 0.90, 0.90))
+
+	func _draw_if_engine_fx() -> void:
+		var fx_list: Array = field._active_if_engine_fx()
+		if fx_list.is_empty():
+			return
+		var fx_alpha: float = float(field._last_density_lod.get("fx_alpha", 1.0))
+		var cap: int = field._overlay_engine_fx_cap()
+		var segs := 18 if int(field._last_active_bullets) > 36 else 28
+		var drawn := 0
+		for raw in fx_list:
+			if drawn >= cap:
+				break
+			if typeof(raw) != TYPE_DICTIONARY:
+				continue
+			var fx: Dictionary = raw
+			var life := maxf(0.01, float(fx.get("life", 0.25)))
+			var age := float(fx.get("age", 0.0))
+			var t := clampf(age / life, 0.0, 1.0)
+			var base_col: Color = fx.get("color", Color(0.5, 0.85, 1.0, 1.0))
+			var alpha := (1.0 - t) * 0.88 * fx_alpha
+			if alpha <= 0.02:
+				continue
+			var kind := str(fx.get("kind", ""))
+			var p1: Vector2 = fx.get("pos", Vector2.ZERO)
+			var base_w := maxf(1.0, float(fx.get("width", 3.0)))
+			if kind == "ring":
+				var r := float(fx.get("radius", 32.0)) * lerpf(0.35, 1.05, t)
+				var j: Transform2D = field.overlay_jacobian(p1)
+				var wscale := sqrt(absf(j.x.x * j.y.y - j.y.x * j.x.y))
+				var w := maxf(1.2, base_w * maxf(wscale, 0.35))
+				var c_out := Color(base_col.r, base_col.g, base_col.b, alpha)
+				var c_in := Color(lerpf(base_col.r, 1.0, 0.55), lerpf(base_col.g, 1.0, 0.55), lerpf(base_col.b, 1.0, 0.55), alpha * 0.55)
+				_arc(p1, r, 0.0, TAU, segs, c_out, w)
+				_arc(p1, r * 0.84, 0.0, TAU, maxi(12, segs - 6), c_in, maxf(0.9, w * 0.55))
+				drawn += 1
+			elif kind == "beam":
+				var p2: Vector2 = fx.get("pos2", p1)
+				var pr1: Dictionary = field.project_world_to_overlay(p1)
+				var pr2: Dictionary = field.project_world_to_overlay(p2)
+				if not bool(pr1["ok"]) or not bool(pr2["ok"]):
+					continue
+				var sp1: Vector2 = pr1["screen"]
+				var sp2: Vector2 = pr2["screen"]
+				var w_beam := maxf(1.4, base_w * (1.0 - 0.45 * t))
+				draw_line(sp1, sp2, Color(base_col.r, base_col.g, base_col.b, alpha * 0.35), w_beam * 1.8, true)
+				draw_line(sp1, sp2, Color(base_col.r, base_col.g, base_col.b, alpha), w_beam, true)
+				draw_line(sp1, sp2, Color(lerpf(base_col.r, 1.0, 0.72), lerpf(base_col.g, 1.0, 0.72), lerpf(base_col.b, 1.0, 0.72), minf(1.0, alpha * 1.05)), maxf(1.0, w_beam * 0.42), true)
+				drawn += 1

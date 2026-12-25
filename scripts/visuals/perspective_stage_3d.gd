@@ -117,6 +117,8 @@ var _turret_preview_mat: StandardMaterial3D
 static var _tex_enemy: Texture2D
 static var _tex_turret: Texture2D
 static var _tex_pickup: Texture2D
+static var _tex_xp_gem: Texture2D
+static var _tex_xp_gem_elite: Texture2D
 static var _tex_loot: Texture2D
 static var _tex_bottle: Texture2D
 static var _tex_bullet: Texture2D
@@ -963,11 +965,23 @@ func _sync_pickups_and_drops() -> void:
 				continue
 			var spr := _get_pooled_sprite(_pickup_pool, idx, _tex_pickup, 22.0)
 			idx += 1
-			spr.texture = _tex_pickup
 			spr.visible = true
 			var p2 := (n as Node2D).global_position
-			spr.global_position = Vector3(p2.x * WORLD_SCALE, 0.02 + bob, p2.y * WORLD_SCALE)
-			spr.modulate = Color(1.0, 0.94, 0.72, 1.0)
+			var gcol: Variant = n.get("gem_color")
+			if gcol is Color:
+				var is_el := bool(n.get("is_elite_gem"))
+				var xp_v := int(n.get("xp_value"))
+				spr.texture = _tex_xp_gem_elite if is_el else _tex_xp_gem
+				spr.modulate = gcol as Color
+				var gs := (1.38 + 0.08 * sin(_cloud_time * 6.5)) if is_el else (1.16 if xp_v >= 8 else (1.02 if xp_v >= 4 else 0.88))
+				spr.scale = Vector3(gs, gs, 1.0)
+				var gy := (0.05 + bob * 1.35) if is_el else (0.025 + bob)
+				spr.global_position = Vector3(p2.x * WORLD_SCALE, gy, p2.y * WORLD_SCALE)
+			else:
+				spr.texture = _tex_pickup
+				spr.scale = Vector3.ONE
+				spr.global_position = Vector3(p2.x * WORLD_SCALE, 0.02 + bob, p2.y * WORLD_SCALE)
+				spr.modulate = Color(1.0, 0.94, 0.72, 1.0)
 	if loot_layer != null and is_instance_valid(loot_layer):
 		for n in loot_layer.get_children():
 			if not (n is Node2D) or not (n as Node2D).visible:
@@ -975,6 +989,7 @@ func _sync_pickups_and_drops() -> void:
 			var spr := _get_pooled_sprite(_pickup_pool, idx, _tex_loot, 22.0)
 			idx += 1
 			spr.texture = _tex_loot
+			spr.scale = Vector3.ONE
 			spr.visible = true
 			var p2 := (n as Node2D).global_position
 			spr.global_position = Vector3(p2.x * WORLD_SCALE, 0.02 + bob, p2.y * WORLD_SCALE)
@@ -986,6 +1001,7 @@ func _sync_pickups_and_drops() -> void:
 			var spr := _get_pooled_sprite(_pickup_pool, idx, _tex_bottle, 22.0)
 			idx += 1
 			spr.texture = _tex_bottle
+			spr.scale = Vector3.ONE
 			spr.visible = true
 			var p2 := (n as Node2D).global_position
 			spr.global_position = Vector3(p2.x * WORLD_SCALE, 0.02 + bob, p2.y * WORLD_SCALE)
@@ -1310,6 +1326,8 @@ static func _ensure_shared_textures() -> void:
 	_tex_enemy = _bake_enemy_tex()
 	_tex_turret = _bake_turret_tex()
 	_tex_pickup = _bake_pickup_tex()
+	_tex_xp_gem = _bake_xp_gem_tex(false)
+	_tex_xp_gem_elite = _bake_xp_gem_tex(true)
 	_tex_loot = _bake_loot_tex()
 	_tex_bottle = _bake_bottle_tex()
 	_tex_bullet = _bake_bullet_tex()
@@ -1383,6 +1401,37 @@ static func _bake_pickup_tex() -> Texture2D:
 				var a := clampf(glow + core, 0.0, 1.0)
 				var col := Color(1.0, 0.92, 0.52, a).lerp(Color(1.0, 0.98, 0.88, a), core * 0.65)
 				img.set_pixel(x, y, col)
+	return ImageTexture.create_from_image(img)
+
+
+static func _bake_xp_gem_tex(elite: bool) -> Texture2D:
+	var sz := 48
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var c := 24.0
+	for y in sz:
+		for x in sz:
+			var dx := float(x) + 0.5 - c
+			var dy := float(y) + 0.5 - c
+			var r := sqrt(dx * dx + dy * dy)
+			var diamond := absf(dx) / 11.5 + absf(dy) / 15.0
+			var a := 0.0
+			var shade := 0.85
+			if diamond <= 1.0:
+				a = 0.98
+				# Bright top-left facet highlight + crisp white rim
+				var rim := clampf((diamond - 0.78) / 0.22, 0.0, 1.0)
+				var facet := 1.0 if (dx - dy * 0.45) < 0.0 else 0.78
+				shade = clampf(facet + rim * 0.25, 0.72, 1.0)
+			else:
+				var glow_r := 22.0 if elite else 19.0
+				if r <= glow_r:
+					a = clampf(1.0 - r / glow_r, 0.0, 1.0) * (0.48 if elite else 0.30)
+					shade = 1.0
+			if elite and absf(r - 19.0) <= 1.7:
+				a = maxf(a, 0.92)
+				shade = 1.0
+			if a > 0.005:
+				img.set_pixel(x, y, Color(shade, shade, shade, a))
 	return ImageTexture.create_from_image(img)
 
 

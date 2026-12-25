@@ -2,15 +2,14 @@ extends RefCounted
 class_name LiquidFxProfile
 
 ## Data-driven visual fusion resolver for the 95 Infinite Firepower cards x BulletLiquidField.
-## Loads items_95_with_rarity.json (from res://data/design/ or fallback path, or injected dict)
+## Loads items_95_with_rarity.json (from res://data/infinite_firepower/ or injected dict)
 ## and composes any bullet's active card IDs or raw liquid_fx dict into a unified visual profile:
 ##   - priority-weighted liquid tint + core/rim accents (elements & ultimates never washed out)
 ##   - soft-body scale & deformation mode
 ##   - splash burst style, droplet multiplier & crown ring styling
 ##   - special 3D/2D overlay FX tags (vortex, tether, nova, ultimate, host_ring, trigger_flash)
 
-const DEFAULT_JSON_PATH := "res://data/design/items_95_with_rarity.json"
-const FALLBACK_JSON_PATH := "/workspace/noita-demos-v3/infinite-firepower/items_95_with_rarity.json"
+const DEFAULT_JSON_PATH := "res://data/infinite_firepower/items_95_with_rarity.json"
 
 const DEFAULT_TINT := Color(0.50, 0.85, 1.0, 1.0)
 
@@ -85,11 +84,7 @@ static func reset_shared() -> void:
 
 
 func load_default() -> bool:
-	if load_from_file(DEFAULT_JSON_PATH):
-		return true
-	if load_from_file(FALLBACK_JSON_PATH):
-		return true
-	return false
+	return load_from_file(DEFAULT_JSON_PATH)
 
 
 func load_from_file(path: String) -> bool:

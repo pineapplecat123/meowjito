@@ -7,6 +7,7 @@ extends GutTest
 func test_all_95_cards_parse_with_valid_liquid_fx() -> void:
 	var prof := LiquidFxProfile.new()
 	assert_true(prof.load_default(), "items_95_with_rarity.json should load")
+	assert_eq(prof._loaded_path, "res://data/infinite_firepower/items_95_with_rarity.json", "Must load from res://data/infinite_firepower/ for Web export")
 	assert_eq(prof.card_count(), 95, "Expected all 95 Infinite Firepower cards")
 	var valid_styles := ["glossy", "plasma", "radiant", "void", "boiling", "frosted", "toxic", "oil", "acid"]
 	for cid in prof.all_card_ids():
@@ -187,3 +188,86 @@ func test_all_19_enemies_and_elite_textures_in_perspective_stage_3d() -> void:
 	assert_ne(v0.sprite.texture, v1.sprite.texture, "Different enemy IDs must get distinct 3D textures")
 	assert_false(v0.elite_ring.visible, "Normal enemy should not show elite ring")
 	assert_true(v1.elite_ring.visible, "Elite enemy must show golden elite ring")
+
+
+func test_overlay_projects_if_engine_beams_and_rings_and_caps_under_load() -> void:
+	var world := Node2D.new()
+	add_child_autofree(world)
+	var bullets_node := Node2D.new()
+	world.add_child(bullets_node)
+
+	var eng := InfiniteFirepowerCombatEngine.new()
+	eng.name = "InfiniteFirepowerCombatEngine"
+	world.add_child(eng)
+	eng._add_fx("beam", Vector2(-120, 0), Vector2(180, 40), 0.0, Color.html("#FFE45E"), 0.4, 8.0)
+	eng._add_fx("ring", Vector2(40, -20), Vector2.ZERO, 160.0, Color.html("#FF4D4D"), 0.5, 6.0)
+
+	var stage := PerspectiveStage3D.new()
+	add_child_autofree(stage)
+	var cam := Camera2D.new()
+	world.add_child(cam)
+	stage.setup(null, null, null, null, null, world, bullets_node, null, null, null, cam, true)
+	stage.set_cloud_effect_enabled(false)
+
+	var field := BulletLiquidField.new()
+	bullets_node.add_child(field)
+	field.set_perspective_stage(stage)
+	field._sync_field(0.016)
+	field._update_perspective_overlay()
+
+	assert_eq(field.overlay_engine_fx_count, 2, "Auto-discovered IF engine beam & ring should project to layer 2 overlay")
+	assert_eq(int(field.get_fx_stats()["engine_fx_count"]), 2)
+
+	# Heavy load cap: add 40 FX + 70 bullets -> engine FX cap tightens to 16
+	for k in 40:
+		eng._add_fx("ring", Vector2(float(k) * 5.0, 0.0), Vector2.ZERO, 80.0, Color.CYAN, 0.5, 4.0)
+	for i in 70:
+		var b := Bullet.new()
+		b.global_position = Vector2(float(i % 10) * 20.0, float(i / 10) * 20.0)
+		b.velocity = Vector2(300.0, 0.0)
+		b.radius = 12.0
+		b.lifetime = 3.0
+		b.set_meta("liquid_fx_cards", ["car_linear", "elem_volt", "dmg_tether_cut"])
+		bullets_node.add_child(b)
+	field._sync_field(0.016)
+	field._update_perspective_overlay()
+	assert_lte(field.overlay_engine_fx_count, 16, "Heavy LOD should cap projected engine FX to 16")
+	assert_lte(int(field.get_fx_stats()["aura_count"]), 12, "Heavy LOD should cap auras to 12")
+	assert_lte(int(field.get_fx_stats()["tether_count"]), 8, "Heavy LOD should cap tethers to 8")
+
+
+func test_perspective_stage_colors_xp_gems_and_highlights_elite_gems() -> void:
+	var root := Node2D.new()
+	add_child_autofree(root)
+	var ground := Node2D.new()
+	root.add_child(ground)
+	var cam := Camera2D.new()
+	root.add_child(cam)
+
+	var g_small := XpGem.new()
+	g_small.setup(Vector2(-40, 0), 1, false)
+	ground.add_child(g_small)
+
+	var g_blue := XpGem.new()
+	g_blue.setup(Vector2(0, 0), 5, false)
+	ground.add_child(g_blue)
+
+	var g_elite := XpGem.new()
+	g_elite.setup(Vector2(40, 0), 12, true)
+	ground.add_child(g_elite)
+
+	var stage := PerspectiveStage3D.new()
+	add_child_autofree(stage)
+	stage.setup(null, null, null, null, null, root, root, ground, null, null, cam, true)
+	stage.set_cloud_effect_enabled(false)
+	stage._sync_pickups_and_drops()
+
+	assert_gte(stage._pickup_pool.size(), 3, "Three XP gem sprites should be pooled")
+	var s0: Sprite3D = stage._pickup_pool[0]
+	var s1: Sprite3D = stage._pickup_pool[1]
+	var s2: Sprite3D = stage._pickup_pool[2]
+	assert_eq(s0.modulate, g_small.gem_color, "Small gem should use its mint gem_color")
+	assert_eq(s1.modulate, g_blue.gem_color, "Mid gem should use its blue gem_color")
+	assert_eq(s2.modulate, g_elite.gem_color, "Elite gem should use its gold gem_color")
+	assert_gt(s2.scale.x, s0.scale.x * 1.3, "Elite gem should render noticeably larger than normal gem")
+	assert_ne(s2.texture, s0.texture, "Elite gem should use dedicated halo texture")
