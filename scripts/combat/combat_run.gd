@@ -26,6 +26,7 @@ var _drop_rng := RandomNumberGenerator.new()
 ## 开局三选一（rules.start_shaker_pick）
 var _pick_layer: Control
 var awaiting_start_pick: bool = false
+var awaiting_mode_select: bool = false
 ## 局内掉到的杯子（解锁记录；v0 不中途换杯）
 var unlocked_shakers: Array[String] = []
 ## Ground drops (walk over to pick up) and the pickup close-up.
@@ -997,16 +998,17 @@ func _unhandled_input(event: InputEvent) -> void:
 ## ---- 开局调酒器三选一 ----
 
 func _begin_start_pick_if_needed() -> void:
-	if design == null or not design.start_pick_enabled():
-		return
-	var choices := design.start_pick_choices()
-	if choices.is_empty():
-		return
-	awaiting_start_pick = true
+	var choices := PackedStringArray()
+	if design != null and design.start_pick_enabled():
+		choices = design.start_pick_choices()
+	awaiting_start_pick = not choices.is_empty()
+	awaiting_mode_select = choices.is_empty()
 	if _player:
 		_player.combat_locked = true
 	if _spawner:
 		_spawner.enabled = false
+	if phase_spawner:
+		phase_spawner.enabled = false
 	_build_start_pick_ui(choices)
 
 
@@ -1039,14 +1041,14 @@ func _build_start_pick_ui(choices: PackedStringArray) -> void:
 	root.add_child(box)
 
 	var title := Label.new()
-	title.text = "开局调酒器三选一"
+	title.text = "开局调酒器三选一" if not choices.is_empty() else "喵吉托 · 选择模式"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	UiFont.apply_to_control(title, 44)
 	box.add_child(title)
 
 	var if_btn := Button.new()
 	if_btn.name = "InfiniteFirepowerButton"
-	if_btn.text = "无限火力（95 卡 · 10 槽随机 · 19 怪）"
+	if_btn.text = "开始无限火力（95 卡 · 10 槽随机 · 19 怪）"
 	if_btn.focus_mode = Control.FOCUS_NONE
 	if_btn.custom_minimum_size = Vector2(560, 108)
 	var ifsb := StyleBoxFlat.new()
@@ -1064,8 +1066,29 @@ func _build_start_pick_ui(choices: PackedStringArray) -> void:
 	if_btn.pressed.connect(func() -> void: enter_infinite_firepower())
 	box.add_child(if_btn)
 
-	for id in choices:
-		box.add_child(_make_pick_card(str(id)))
+	if not choices.is_empty():
+		for id in choices:
+			box.add_child(_make_pick_card(str(id)))
+	else:
+		var classic_btn := Button.new()
+		classic_btn.name = "ClassicModeButton"
+		classic_btn.text = "经典常规模式"
+		classic_btn.focus_mode = Control.FOCUS_NONE
+		classic_btn.custom_minimum_size = Vector2(560, 96)
+		var csb := StyleBoxFlat.new()
+		csb.bg_color = Color(0.16, 0.17, 0.24, 0.96)
+		csb.border_color = Color(0.75, 0.82, 0.96, 0.88)
+		csb.set_border_width_all(3)
+		csb.set_corner_radius_all(22)
+		var csb_h := csb.duplicate() as StyleBoxFlat
+		csb_h.bg_color = Color(0.22, 0.24, 0.34, 0.98)
+		classic_btn.add_theme_stylebox_override("normal", csb)
+		classic_btn.add_theme_stylebox_override("hover", csb_h)
+		classic_btn.add_theme_stylebox_override("pressed", csb_h)
+		classic_btn.add_theme_stylebox_override("focus", csb)
+		UiFont.apply_to_control(classic_btn, 36)
+		classic_btn.pressed.connect(enter_classic_mode)
+		box.add_child(classic_btn)
 
 	var sandbox_btn := Button.new()
 	sandbox_btn.name = "SandboxButton"
@@ -1211,6 +1234,20 @@ func enter_sandbox() -> void:
 	_close_start_pick_layer()
 	_spawn_sandbox_layout()
 	_refresh_hud()
+
+
+func enter_classic_mode() -> void:
+	if not awaiting_start_pick and not awaiting_mode_select:
+		return
+	awaiting_start_pick = false
+	awaiting_mode_select = false
+	_close_start_pick_layer()
+	if _player:
+		_player.combat_locked = false
+	if phase_spawner:
+		phase_spawner.enabled = true
+	elif _spawner:
+		_spawner.enabled = true
 
 
 func _close_start_pick_layer() -> void:
@@ -2127,6 +2164,7 @@ func enter_infinite_firepower(seed_value: int = -1) -> void:
 		return
 	infinite_firepower_mode = true
 	awaiting_start_pick = false
+	awaiting_mode_select = false
 	_close_start_pick_layer()
 	if seed_value >= 0:
 		_if_rng.seed = seed_value

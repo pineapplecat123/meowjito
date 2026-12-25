@@ -494,3 +494,27 @@ func test_round3_meta_mutate_replaces_component_and_excludes_res_ptr_meta() -> v
 	var mto := str(sp[0].get("mutated_to", ""))
 	assert_false(mto.begins_with("res_") or mto.begins_with("ptr_") or mto.begins_with("meta_"), "变异池应排除 res_/ptr_/meta_ 卡")
 	assert_true(cr.if_catalog.item_category(mto) in ["force_kinematics", "geometry_expansion", "damage_field", "element_status"], "变异目标应属于有效物理/几何/伤害/元素组件")
+
+
+func test_main_scene_shows_infinite_firepower_entry_and_enters() -> void:
+	var main: Node = load("res://scenes/main.tscn").instantiate()
+	add_child_autofree(main)
+	for _f in range(6):
+		await get_tree().process_frame
+	var run: CombatRun = null
+	for c in main.get_children():
+		if c is CombatRun:
+			run = c
+	assert_not_null(run, "main.tscn 应挂载 CombatRun")
+	assert_true(run.awaiting_mode_select, "启动后应先展示模式选择入口屏")
+	var btn := run.find_child("InfiniteFirepowerButton", true, false) as Button
+	assert_not_null(btn, "启动入口屏必须渲染 InfiniteFirepowerButton")
+	assert_true(btn.is_visible_in_tree(), "无限火力入口按钮必须真实可见")
+	btn.pressed.emit()
+	await get_tree().process_frame
+	assert_true(run.infinite_firepower_mode, "点击入口按钮后应进入无限火力模式")
+	assert_false(run.awaiting_mode_select, "进入无限火力后应关闭模式选择入口屏")
+	assert_not_null(run.if_engine, "进入无限火力后应初始化战斗引擎")
+	assert_not_null(run.if_spawner, "进入无限火力后应初始化刷怪器")
+	assert_not_null(run.if_ui, "进入无限火力后应挂载专属 UI")
+	assert_true(run.if_ui.visible, "无限火力专属 UI 应可见")

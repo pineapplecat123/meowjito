@@ -13,6 +13,8 @@ func test_start_pick_flow() -> void:
 	assert_not_null(run)
 	assert_false(run.design.start_pick_enabled(), "start cup pick is closed")
 	assert_false(run.awaiting_start_pick, "opening does not show the three-cup pick")
+	assert_true(run.awaiting_mode_select, "opening shows mode select with Infinite Firepower")
+	run.enter_classic_mode()
 	assert_false(run._player.combat_locked)
 	assert_eq(run._player.equipped_shaker_id, "tin")
 	# 主玩法刷怪由 PhaseSpawner 接管，原持续刷怪器关闭。
