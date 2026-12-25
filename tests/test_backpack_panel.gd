@@ -9,6 +9,7 @@ func _run() -> CombatRun:
 	add_child_autofree(main)
 	for c in main.get_children():
 		if c is CombatRun:
+			(c as CombatRun).enter_classic_mode()
 			return c
 	return null
 

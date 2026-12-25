@@ -8,6 +8,7 @@ class_name InfiniteFirepowerUI
 
 signal level_up_picked(card_id: String)
 signal backpack_toggled(open: bool)
+signal sandbox_requested()
 
 const FILTER_TAGS := ["全部", "载体", "宿主", "触发", "力场", "黑洞", "形态", "伤害", "元素", "黑科技", "指针", "寿命", "终结"]
 
@@ -26,11 +27,16 @@ var _hp_label: Label
 var _stats_label: Label
 var _cup_strip: HBoxContainer
 var _cup_chips: Array[Dictionary] = []
+var _product_summary_label: Label
+var _cup_progress_label: Label
 var _last_xp_text: String = ""
 var _last_hp_text: String = ""
 var _last_stats_text: String = ""
 var _last_bag_text: String = ""
+var _last_product_text: String = ""
+var _last_progress_text: String = ""
 var _bag_btn: Button
+var _sandbox_btn: Button
 var _toast_label: Label
 var _toast_timer: float = 0.0
 
@@ -60,6 +66,8 @@ func _process(delta: float) -> void:
 		_toast_timer -= delta
 		if _toast_timer <= 0.0 and _toast_label != null:
 			_toast_label.visible = false
+	if runtime != null and not level_up_open and not backpack_open:
+		_refresh_cup_progress()
 
 
 func show_toast(msg: String, duration: float = 2.4) -> void:
@@ -239,31 +247,76 @@ func _build_hud() -> void:
 	_bag_btn.pressed.connect(toggle_backpack)
 	info_row.add_child(_bag_btn)
 
-	# 第三行：当前杯 10 张卡条（抽到顺序，高亮实际执行的卡）
+	_sandbox_btn = Button.new()
+	_sandbox_btn.name = "InfiniteSandboxButton"
+	_sandbox_btn.text = "沙盘"
+	_sandbox_btn.focus_mode = Control.FOCUS_NONE
+	_sandbox_btn.custom_minimum_size = Vector2(92, 48)
+	var sbsb := StyleBoxFlat.new()
+	sbsb.bg_color = Color(0.14, 0.17, 0.25, 0.88)
+	sbsb.border_color = Color(0.75, 0.78, 0.92, 0.75)
+	sbsb.set_border_width_all(2)
+	sbsb.set_corner_radius_all(14)
+	_sandbox_btn.add_theme_stylebox_override("normal", sbsb)
+	_sandbox_btn.add_theme_stylebox_override("hover", sbsb)
+	_sandbox_btn.add_theme_stylebox_override("pressed", sbsb)
+	UiFont.apply_to_control(_sandbox_btn, 20)
+	_sandbox_btn.pressed.connect(func() -> void: sandbox_requested.emit())
+	info_row.add_child(_sandbox_btn)
+
+	# 第三行：整杯酒产物摘要 + 换杯进度 + 当前杯 10 张原料（无逐槽高亮）
 	var cup_panel := PanelContainer.new()
 	cup_panel.name = "CupStripPanel"
 	cup_panel.anchor_left = 0.0
 	cup_panel.anchor_right = 1.0
 	cup_panel.offset_left = 14
 	cup_panel.offset_right = -14
-	cup_panel.offset_top = 98
-	cup_panel.offset_bottom = 166
+	cup_panel.offset_top = 96
+	cup_panel.offset_bottom = 194
 	cup_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var csb := StyleBoxFlat.new()
-	csb.bg_color = Color(0.06, 0.07, 0.11, 0.72)
+	csb.bg_color = Color(0.06, 0.07, 0.11, 0.78)
 	csb.set_corner_radius_all(12)
-	csb.content_margin_left = 8
-	csb.content_margin_right = 8
+	csb.content_margin_left = 10
+	csb.content_margin_right = 10
 	csb.content_margin_top = 6
 	csb.content_margin_bottom = 6
 	cup_panel.add_theme_stylebox_override("panel", csb)
 	_root.add_child(cup_panel)
 
+	var cup_vbox := VBoxContainer.new()
+	cup_vbox.add_theme_constant_override("separation", 5)
+	cup_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cup_panel.add_child(cup_vbox)
+
+	var prod_row := HBoxContainer.new()
+	prod_row.add_theme_constant_override("separation", 10)
+	prod_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cup_vbox.add_child(prod_row)
+
+	_product_summary_label = Label.new()
+	_product_summary_label.name = "ProductSummaryLabel"
+	_product_summary_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_product_summary_label.clip_text = true
+	_product_summary_label.text = "产物：直线弹"
+	_product_summary_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UiFont.apply_to_control(_product_summary_label, 18)
+	prod_row.add_child(_product_summary_label)
+
+	_cup_progress_label = Label.new()
+	_cup_progress_label.name = "CupProgressLabel"
+	_cup_progress_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_cup_progress_label.text = "剩余 8/8 发 · 6.0s"
+	_cup_progress_label.modulate = Color.html("#FFD24A")
+	_cup_progress_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UiFont.apply_to_control(_cup_progress_label, 18)
+	prod_row.add_child(_cup_progress_label)
+
 	_cup_strip = HBoxContainer.new()
 	_cup_strip.name = "CupStrip"
 	_cup_strip.add_theme_constant_override("separation", 6)
 	_cup_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	cup_panel.add_child(_cup_strip)
+	cup_vbox.add_child(_cup_strip)
 	_cup_chips.clear()
 	for _i in range(10):
 		var chip := PanelContainer.new()
@@ -293,8 +346,8 @@ func _build_hud() -> void:
 	_toast_label.name = "ToastLabel"
 	_toast_label.anchor_left = 0.1
 	_toast_label.anchor_right = 0.9
-	_toast_label.offset_top = 178
-	_toast_label.offset_bottom = 220
+	_toast_label.offset_top = 204
+	_toast_label.offset_bottom = 246
 	_toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_toast_label.modulate = Color.html("#FFD24A")
 	_toast_label.visible = false
@@ -302,9 +355,32 @@ func _build_hud() -> void:
 	_root.add_child(_toast_label)
 
 
-func _refresh_cup_strip(executed_slots: Array) -> void:
+func _refresh_cup_progress() -> void:
+	if _cup_progress_label == null or runtime == null:
+		return
+	var prog_txt := "剩余 %d/%d 发 · %.1fs" % [
+		runtime.cup_shots_remaining(),
+		runtime.cup_shots_max,
+		runtime.cup_time_remaining()
+	]
+	if prog_txt != _last_progress_text:
+		_last_progress_text = prog_txt
+		_cup_progress_label.text = prog_txt
+
+
+func _refresh_cup_strip(_executed_slots: Array) -> void:
 	if _cup_strip == null or catalog == null or runtime == null:
 		return
+	var prod: Dictionary = runtime.current_product
+	if _product_summary_label != null:
+		var sum_txt := str(prod.get("summary", "产物：直线弹"))
+		if sum_txt != _last_product_text:
+			_last_product_text = sum_txt
+			_product_summary_label.text = sum_txt
+			var lfx: Dictionary = prod.get("cup_liquid_fx", {})
+			var accent: Color = lfx.get("accent_color", Color.html("#8CE6FF"))
+			_product_summary_label.modulate = accent
+	_refresh_cup_progress()
 	var cup := runtime.current_cup
 	var cup_n := cup.size()
 	for idx in range(_cup_chips.size()):
@@ -318,21 +394,16 @@ func _refresh_cup_strip(executed_slots: Array) -> void:
 			chip.visible = true
 		var s: Dictionary = cup[idx]
 		var cid := str(s["card_id"])
-		var si := int(s["slot_index"])
-		var is_exec := bool(s.get("executed", false)) or executed_slots.has(si)
-		var exec_flag := 1 if is_exec else 0
 		var cid_changed := cid != str(slot["last_cid"])
 		if cid_changed:
 			slot["last_cid"] = cid
 			var lbl: Label = slot["label"]
 			lbl.text = "%s\n%s" % [catalog.item_grid_tag(cid), catalog.item_name(cid)]
-		if cid_changed or exec_flag != int(slot["last_exec"]):
-			slot["last_exec"] = exec_flag
 			var sb: StyleBoxFlat = slot["style"]
 			var rar_col := catalog.rarity_color(catalog.item_rarity(cid))
-			sb.bg_color = Color(0.18, 0.22, 0.34, 0.96) if is_exec else Color(0.1, 0.11, 0.16, 0.82)
-			sb.border_color = Color(1.0, 0.95, 0.55, 1.0) if is_exec else rar_col
-			sb.set_border_width_all(3 if is_exec else 2)
+			sb.bg_color = Color(0.11, 0.13, 0.20, 0.90)
+			sb.border_color = rar_col
+			sb.set_border_width_all(2)
 
 
 func _build_level_up_modal() -> void:

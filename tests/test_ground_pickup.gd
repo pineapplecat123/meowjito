@@ -30,8 +30,8 @@ func _run() -> CombatRun:
 	for c in main.get_children():
 		if c is CombatRun:
 			run = c
-	if run and run.awaiting_start_pick:
-		run.choose_start_shaker("tin")
+	if run:
+		run.enter_classic_mode()
 	return run
 
 

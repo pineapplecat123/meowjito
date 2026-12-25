@@ -73,6 +73,34 @@ jobs:
             echo "branch=${GITHUB_REF_NAME}"
             echo "version=${VER}"
           } > build/web/version.txt
+          CACHE_TAG="${VER}-${HASH}"
+          python3 - "$CACHE_TAG" <<'PYEOF'
+import re, sys
+from pathlib import Path
+
+tag = sys.argv[1]
+idx = Path("build/web/index.html")
+html = idx.read_text(encoding="utf-8")
+# 1. Bust index.js script tag
+html = re.sub(r'src="index\.js(\?[^"]*)?"', f'src="index.js?v={tag}"', html)
+# 2. Inject mainPack with ?v=<tag> into GODOT_CONFIG so index.pck never serves stale cache
+if '"mainPack"' not in html:
+    html = re.sub(
+        r'("executable"\s*:\s*"index")',
+        rf'\1,"mainPack":"index.pck?v={tag}"',
+        html,
+        count=1,
+    )
+# 3. Also bust fetch() requests for index.pck / index.wasm inside index.html / index.js
+idx.write_text(html, encoding="utf-8")
+js_path = Path("build/web/index.js")
+if js_path.exists():
+    js = js_path.read_text(encoding="utf-8")
+    js = js.replace('`${executable}.wasm`', f'`${{executable}}.wasm?v={tag}`')
+    js = js.replace('`${executable}.pck`', f'`${{executable}}.pck?v={tag}`')
+    js_path.write_text(js, encoding="utf-8")
+print(f"Injected Web cache-busting tag ?v={tag}")
+PYEOF
           mkdir -p build/web/props
           cp companion/props-table/index.html companion/props-table/data.json build/web/props/
           touch build/web/.nojekyll

@@ -34,6 +34,7 @@ var _events_this_sec: int = 0
 var _event_sec_bucket: int = 0
 var _spawns_this_cast: int = 0
 var _last_cast_result: Dictionary = {}
+var _active_cup_liquid_fx: Dictionary = {}
 
 ## 活跃投射物/实体状态：Array[Dictionary]
 ## {kind, node(Bullet or null), pos, vel, radius, base_radius, damage, damage_mult, lifetime, age,
@@ -115,6 +116,20 @@ func last_cast_result() -> Dictionary:
 	return _last_cast_result
 
 
+func get_cup_liquid_fx() -> Dictionary:
+	if not _active_cup_liquid_fx.is_empty():
+		return _active_cup_liquid_fx
+	if runtime != null and not runtime.current_product.is_empty():
+		return runtime.current_product.get("cup_liquid_fx", {})
+	return {}
+
+
+func _sync_liquid_field_cup_fx(cup_fx: Dictionary) -> void:
+	_active_cup_liquid_fx = cup_fx
+	if liquid_field != null and is_instance_valid(liquid_field) and liquid_field.has_method("set_cup_liquid_fx"):
+		liquid_field.set_cup_liquid_fx(cup_fx)
+
+
 func active_entity_count() -> int:
 	return _entities.size()
 
@@ -192,7 +207,17 @@ func _physics_process(delta: float) -> void:
 			if not near_shield.is_empty():
 				_trigger_aoe_damage(player.global_position, 130.0, 26.0, 260.0, Color.html("#73D7FF"), {}, enemies)
 
-	# 1. 自动射击计时器
+	# 1. 推进整杯计时（6.0s 到期自动重摇新一杯）+ 自动射击计时器
+	if runtime.tick_cup(delta):
+		_sync_liquid_field_cup_fx(runtime.current_product.get("cup_liquid_fx", {}))
+		cup_cast_completed.emit({
+			"fired": false,
+			"cup_swapped": true,
+			"product": runtime.current_product,
+			"shots_remaining": runtime.cup_shots_remaining(),
+			"shots_max": runtime.cup_shots_max,
+			"cup_time_remaining": runtime.cup_time_remaining(),
+		})
 	_cast_timer -= delta
 	if _cast_timer <= 0.0:
 		_perform_shaker_cast(enemies)
@@ -222,27 +247,55 @@ func _perform_shaker_cast(enemies: Array) -> void:
 	elif player.move_intent.length_squared() > 0.01:
 		aim_dir = player.move_intent.normalized()
 
-	var has_near := nearest != null and nearest.global_position.distance_to(player.global_position) <= 160.0
-	var is_low_hp := player.hp < player.max_hp * 0.5
-	if not is_low_hp:
-		for e in enemies:
-			if e.hp < e.max_hp * 0.5:
-				is_low_hp = true
-				break
-
-	var res := runtime.cast_once(has_near, is_low_hp)
+	var res := runtime.consume_cup_shot()
 	_last_cast_result = res
-	_cast_timer = float(res.get("wait_time", 0.22))
+	_cast_timer = float(res.get("wait_time", 0.45))
 	_spawns_this_cast = 0
 
 	if bool(res.get("fired", false)):
-		var eff: Array = res.get("effective_cards", [])
-		var slots: Array = res.get("source_slots", [])
-		fire_combo(eff, player.global_position, aim_dir.angle(), 0, slots, enemies)
-		cup_cast_completed.emit(res)
+		var product: Dictionary = res.get("product", runtime.current_product)
+		_sync_liquid_field_cup_fx(product.get("cup_liquid_fx", {}))
+		fire_product(product, player.global_position, aim_dir.angle(), enemies)
 
 	if bool(res.get("cup_finished", false)) and runtime.reshuffle_after_cast:
 		runtime.draw_new_cup()
+		_sync_liquid_field_cup_fx(runtime.current_product.get("cup_liquid_fx", {}))
+		res["cup_swapped"] = true
+		res["next_product"] = runtime.current_product
+
+	if bool(res.get("fired", false)):
+		cup_cast_completed.emit(res)
+
+
+## 发射一份编译好的 CocktailProduct：每一枪同时打出全部 segments（各自携带本段修饰与钩子）。
+func fire_product(product: Dictionary, origin: Vector2, aim_angle: float, enemies: Array) -> Array[Dictionary]:
+	if product.is_empty():
+		return []
+	_sync_liquid_field_cup_fx(product.get("cup_liquid_fx", {}))
+	var segments: Array = product.get("segments", [])
+	var raw_slots: Array = product.get("raw_slots", [])
+	var spawned_all: Array[Dictionary] = []
+	var seg_n := segments.size()
+	var pmult := clampf(float(product.get("prefix_power_mult", 1.0)), 1.0, max_damage_mult)
+	var mirror_180 := bool(product.get("mirror_180", false))
+	var fire_angles: Array[float] = [aim_angle]
+	if mirror_180:
+		fire_angles.append(aim_angle + PI)
+	for base_ang in fire_angles:
+		for si in range(seg_n):
+			var seg: Dictionary = segments[si]
+			var seg_cards: Array = seg.get("cards", [])
+			if seg_cards.is_empty():
+				continue
+			var angle_off := 0.0
+			if seg_n > 1:
+				angle_off = (float(si) - float(seg_n - 1) * 0.5) * 0.06
+			var seg_ents := fire_combo(seg_cards, origin, base_ang + angle_off, 0, raw_slots, enemies)
+			if pmult > 1.001:
+				for e in seg_ents:
+					e["damage_mult"] = minf(max_damage_mult, float(e.get("damage_mult", 1.0)) * pmult)
+			spawned_all.append_array(seg_ents)
+	return spawned_all
 
 
 func fire_combo(
@@ -619,6 +672,7 @@ func _spawn_carrier(
 			if not fx_cards.has(ic):
 				fx_cards.append(ic)
 		b_node.set_meta("liquid_fx", fx)
+		b_node.set_meta("cup_liquid_fx", _active_cup_liquid_fx)
 		b_node.set_meta("liquid_fx_cards", fx_cards)
 		b_node.set_meta("card_id", car_id)
 		bullet_container.add_child(b_node)
@@ -719,6 +773,14 @@ func _compute_merged_liquid_fx(car_id: String, immediate_cards: Array[String]) -
 			fx["surface_style"] = str(cfx.get("surface_style", fx["surface_style"]))
 			fx["splash_style"] = str(cfx.get("splash_style", fx["splash_style"]))
 	fx["metaball_scale"] = clampf(scale_mul, 0.6, 2.4)
+	if not _active_cup_liquid_fx.is_empty():
+		var cup_col: Color = _active_cup_liquid_fx.get("color", Color.html(str(fx.get("tint_hex", "#7FD8FF"))))
+		var base_col := Color.html(str(fx.get("tint_hex", "#7FD8FF")))
+		var unified := base_col.lerp(cup_col, 0.72)
+		fx["tint_hex"] = "#" + unified.to_html(false)
+		fx["cup_id"] = int(_active_cup_liquid_fx.get("cup_id", 0))
+		fx["cup_color_hex"] = str(_active_cup_liquid_fx.get("color_hex", fx["tint_hex"]))
+		fx["cup_splash_style"] = str(_active_cup_liquid_fx.get("splash_style", "cocktail"))
 	return fx
 
 

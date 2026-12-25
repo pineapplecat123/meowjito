@@ -1001,8 +1001,14 @@ func _begin_start_pick_if_needed() -> void:
 	var choices := PackedStringArray()
 	if design != null and design.start_pick_enabled():
 		choices = design.start_pick_choices()
-	awaiting_start_pick = not choices.is_empty()
-	awaiting_mode_select = choices.is_empty()
+	if choices.is_empty():
+		# 打开网页默认直接进入无限火力模式（顶部保留「沙盘」入口）
+		awaiting_start_pick = false
+		awaiting_mode_select = false
+		enter_infinite_firepower()
+		return
+	awaiting_start_pick = true
+	awaiting_mode_select = false
 	if _player:
 		_player.combat_locked = true
 	if _spawner:
@@ -1193,6 +1199,8 @@ func choose_start_shaker(id: String) -> void:
 func enter_sandbox() -> void:
 	if sandbox_mode:
 		return
+	if infinite_firepower_mode:
+		_teardown_infinite_firepower()
 	if not awaiting_start_pick and _sandbox_dummy != null:
 		return
 	sandbox_mode = true
@@ -1236,9 +1244,57 @@ func enter_sandbox() -> void:
 	_refresh_hud()
 
 
-func enter_classic_mode() -> void:
-	if not awaiting_start_pick and not awaiting_mode_select:
+func _teardown_infinite_firepower() -> void:
+	if not infinite_firepower_mode:
 		return
+	infinite_firepower_mode = false
+	if if_engine != null and is_instance_valid(if_engine):
+		if_engine.enabled = false
+		if_engine.clear_all()
+		if_engine.queue_free()
+	if_engine = null
+	if if_spawner != null and is_instance_valid(if_spawner):
+		if_spawner.enabled = false
+		for e in if_spawner.get_alive_enemies():
+			if is_instance_valid(e):
+				(e as Node).queue_free()
+		if_spawner.queue_free()
+	if_spawner = null
+	if if_ui != null and is_instance_valid(if_ui):
+		if_ui.queue_free()
+	if_ui = null
+	for g in xp_gems():
+		if is_instance_valid(g):
+			(g as Node).queue_free()
+	_set_day_night_ui_visible(true)
+	if _hud_label:
+		_hud_label.visible = true
+	if _hud_backdrop:
+		_hud_backdrop.visible = true
+	if _bag_button:
+		_bag_button.visible = true
+	if _bag_panel:
+		_bag_panel.visible = true
+	if turret_system:
+		turret_system.visible = true
+	if camp_layout:
+		camp_layout.visible = true
+	if _bar_marker:
+		_bar_marker.visible = true
+	if cloud_ground:
+		cloud_ground.sandbox_mode = false
+	if perspective_stage:
+		perspective_stage.sandbox_mode = false
+
+
+func exit_infinite_firepower_to_sandbox() -> void:
+	_teardown_infinite_firepower()
+	enter_sandbox()
+
+
+func enter_classic_mode() -> void:
+	if infinite_firepower_mode:
+		_teardown_infinite_firepower()
 	awaiting_start_pick = false
 	awaiting_mode_select = false
 	_close_start_pick_layer()
@@ -1248,6 +1304,8 @@ func enter_classic_mode() -> void:
 		phase_spawner.enabled = true
 	elif _spawner:
 		_spawner.enabled = true
+	_refresh_hud()
+	refresh_backpack_panel()
 
 
 func _close_start_pick_layer() -> void:
@@ -2243,6 +2301,7 @@ func enter_infinite_firepower(seed_value: int = -1) -> void:
 	if_ui.setup(if_catalog, if_runtime)
 	if_ui.level_up_picked.connect(_on_if_level_up_picked)
 	if_ui.backpack_toggled.connect(func(_open: bool) -> void: _sync_pause())
+	if_ui.sandbox_requested.connect(exit_infinite_firepower_to_sandbox)
 	add_child(if_ui)
 	_refresh_if_hud()
 

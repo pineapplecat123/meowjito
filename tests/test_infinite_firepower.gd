@@ -92,22 +92,19 @@ func test_shaker_10_slot_random_draw_refresh_floor_empty_fallback_and_finisher_c
 	assert_true(bool(refresh_res.get("fired", false)), "ptr_refresh 在首槽不得死循环")
 	assert_gte((refresh_res.get("executed_slots", []) as Array).size(), 1, "ptr_refresh 在首槽应有执行槽位")
 
-	# 4. 终结大招次数耗尽后自动跳过（跨多杯连打验证：1 次充能只生效 1 次，后续全跳过）
+	# 4. v3.6 终结大招按杯消耗（per_cup）：1 次充能在第 1 杯整杯生效，第 2 杯耗尽跳过
 	rt.backpack_entries.clear()
-	rt.deck.clear()
-	rt.discard.clear()
 	rt.add_card_to_backpack("fin_super_nuke")
 	rt.add_card_to_backpack("car_linear")
-	var nuke_fired := 0
-	var nuke_skipped := 0
-	for _k in range(6):
-		var c: Dictionary = rt.cast_once()
-		if (c.get("effective_cards", []) as Array).has("fin_super_nuke"):
-			nuke_fired += 1
-		if (c.get("skipped_cards", []) as Array).has("fin_super_nuke"):
-			nuke_skipped += 1
-	assert_eq(nuke_fired, 1, "核弹仅有 1 次充能，跨多杯只能生效 1 次")
-	assert_gte(nuke_skipped, 1, "核弹耗尽后应在后续抽取中记入 skipped_cards")
+	rt.draw_new_cup()
+	var c1: Dictionary = rt.consume_cup_shot()
+	var c1b: Dictionary = rt.consume_cup_shot()
+	assert_true((c1.get("effective_cards", []) as Array).has("fin_super_nuke"), "第 1 杯第 1 发应带核弹")
+	assert_true((c1b.get("effective_cards", []) as Array).has("fin_super_nuke"), "同杯第 2 发也应统一带核弹")
+	rt.draw_new_cup()
+	var c2: Dictionary = rt.consume_cup_shot()
+	assert_false((c2.get("effective_cards", []) as Array).has("fin_super_nuke"), "核弹 1 次充能按杯耗尽后，第 2 杯不再生效")
+	assert_true((c2.get("skipped_cards", []) as Array).has("fin_super_nuke"), "核弹耗尽后应在后续抽取中记入 skipped_cards")
 
 
 func test_19_enemy_spawner_scaling_elite_and_lv18_boss() -> void:
@@ -211,8 +208,9 @@ func test_round1_ptr_refresh_unlocks_new_cup() -> void:
 	rt.deck.assign([0, 1, 2])
 	rt.discard.clear()
 	var r1 := rt.cast_once()
-	assert_true(bool(r1["refreshed"]), "ptr_refresh 应触发杯子重置")
-	assert_true(rt.deck.is_empty() and rt.discard.is_empty(), "reshuffle_after_cast 为真时应清空 deck/discard，以便下一次发新杯")
+	assert_true(bool(r1["refreshed"]), "v3.6 ptr_refresh 应触发截断浓缩与续杯增益")
+	assert_true(bool(r1["product"]["truncated"]), "v3.6 ptr_refresh 应截断后段编译")
+	assert_eq(int(r1["shots_max"]), 12, "v3.6 ptr_refresh 应将本杯弹容从 8 提升到 12")
 
 
 func test_round1_ptr_mu_modifier_and_carrier_resolution() -> void:
@@ -254,6 +252,7 @@ func test_round1_car_ray_attaches_elements_before_hit() -> void:
 	var cr := CombatRun.new()
 	add_child_autofree(cr)
 	cr.enter_infinite_firepower(404)
+	cr.if_engine.enabled = false
 	await get_tree().process_frame
 	var e := cr.if_spawner.spawn_one_for_level(5, "", 0)
 	e.global_position = cr._player.global_position + Vector2(180, 0)
@@ -496,7 +495,7 @@ func test_round3_meta_mutate_replaces_component_and_excludes_res_ptr_meta() -> v
 	assert_true(cr.if_catalog.item_category(mto) in ["force_kinematics", "geometry_expansion", "damage_field", "element_status"], "变异目标应属于有效物理/几何/伤害/元素组件")
 
 
-func test_main_scene_shows_infinite_firepower_entry_and_enters() -> void:
+func test_main_scene_defaults_directly_to_infinite_firepower() -> void:
 	var main: Node = load("res://scenes/main.tscn").instantiate()
 	add_child_autofree(main)
 	for _f in range(6):
@@ -506,15 +505,101 @@ func test_main_scene_shows_infinite_firepower_entry_and_enters() -> void:
 		if c is CombatRun:
 			run = c
 	assert_not_null(run, "main.tscn 应挂载 CombatRun")
-	assert_true(run.awaiting_mode_select, "启动后应先展示模式选择入口屏")
-	var btn := run.find_child("InfiniteFirepowerButton", true, false) as Button
-	assert_not_null(btn, "启动入口屏必须渲染 InfiniteFirepowerButton")
-	assert_true(btn.is_visible_in_tree(), "无限火力入口按钮必须真实可见")
-	btn.pressed.emit()
-	await get_tree().process_frame
-	assert_true(run.infinite_firepower_mode, "点击入口按钮后应进入无限火力模式")
-	assert_false(run.awaiting_mode_select, "进入无限火力后应关闭模式选择入口屏")
-	assert_not_null(run.if_engine, "进入无限火力后应初始化战斗引擎")
-	assert_not_null(run.if_spawner, "进入无限火力后应初始化刷怪器")
-	assert_not_null(run.if_ui, "进入无限火力后应挂载专属 UI")
+	assert_true(run.infinite_firepower_mode, "打开网页默认应直接进入无限火力模式")
+	assert_not_null(run.if_engine, "默认进入无限火力后应初始化战斗引擎")
+	assert_not_null(run.if_spawner, "默认进入无限火力后应初始化刷怪器")
+	assert_not_null(run.if_ui, "默认进入无限火力后应挂载专属 UI")
 	assert_true(run.if_ui.visible, "无限火力专属 UI 应可见")
+	var sum_lbl := run.if_ui.find_child("ProductSummaryLabel", true, false) as Label
+	var prog_lbl := run.if_ui.find_child("CupProgressLabel", true, false) as Label
+	var sb_btn := run.if_ui.find_child("InfiniteSandboxButton", true, false) as Button
+	assert_not_null(sum_lbl, "HUD 应显示整杯产物摘要")
+	assert_true(sum_lbl.text.begins_with("产物："), "产物摘要应以「产物：」开头")
+	assert_not_null(prog_lbl, "HUD 应显示换杯进度")
+	assert_true(prog_lbl.text.contains("剩余"), "换杯进度应显示剩余发数与时间")
+	assert_not_null(sb_btn, "HUD 应保留沙盘切换按钮")
+	assert_true(sb_btn.is_visible_in_tree(), "沙盘按钮应真实可见")
+	sb_btn.pressed.emit()
+	await get_tree().process_frame
+	assert_true(run.sandbox_mode, "点击沙盘按钮应切换到沙盘模式")
+	assert_false(run.infinite_firepower_mode, "切到沙盘后应退出无限火力模式")
+
+
+func test_whole_cup_every_shot_identical_and_swaps_after_8_shots() -> void:
+	var cat := InfiniteFirepowerCatalog.new()
+	assert_true(cat.reload())
+	var rt := InfiniteFirepowerShakerRuntime.new()
+	rt.setup(cat, 101)
+	var prod := rt.set_cup_cards(["elem_fire", "car_linear", "car_satellite", "hook_on_hit", "dmg_shockwave"])
+	assert_eq(prod["segments"].size(), 2, "同杯双载体应编译出 2 个独立段")
+	assert_eq(int(prod["shots_max"]), 8, "默认每杯容量应为 8 发")
+	var sig := str(prod["signature"])
+	for shot_i in range(8):
+		var res := rt.consume_cup_shot()
+		assert_true(bool(res["fired"]))
+		assert_eq(str(res["product"]["signature"]), sig, "同杯第 %d 发必须发射完全一致的酒产物" % (shot_i + 1))
+		assert_eq(res["segments"].size(), 2, "每一枪都应包含全部 2 个载体段")
+		if shot_i < 7:
+			assert_false(bool(res["cup_finished"]), "前 7 发不应提前结束本杯")
+		else:
+			assert_true(bool(res["cup_finished"]), "第 8 发应触发换杯标志")
+
+
+func test_whole_cup_order_changes_compiled_product() -> void:
+	var cat := InfiniteFirepowerCatalog.new()
+	assert_true(cat.reload())
+	var rt := InfiniteFirepowerShakerRuntime.new()
+	rt.setup(cat, 202)
+	var p1 := rt.compile_card_sequence(["elem_fire", "car_linear", "car_satellite"])
+	var p2 := rt.compile_card_sequence(["car_linear", "elem_fire", "car_satellite"])
+	assert_ne(str(p1["signature"]), str(p2["signature"]), "交换修饰与载体顺序必须产生不同产物签名")
+	assert_true((p1["segments"][0]["modifiers"] as Array).has("elem_fire"), "前缀顺序下火焰绑定到第 1 段直线弹")
+	assert_false((p2["segments"][0]["modifiers"] as Array).has("elem_fire"), "移动顺序后第 1 段直线弹不再带火焰")
+	assert_true((p2["segments"][1]["modifiers"] as Array).has("elem_fire"), "移动顺序后火焰改绑到第 2 段卫星")
+
+
+func test_whole_cup_v36_ptr_refresh_truncate_hidden_pantry_and_pointer_cap() -> void:
+	var cat := InfiniteFirepowerCatalog.new()
+	assert_true(cat.reload())
+	var rt := InfiniteFirepowerShakerRuntime.new()
+	rt.setup(cat, 303)
+	# 指针展开硬上限 <= 24 防死循环
+	var p_cap := rt.compile_card_sequence([
+		"elem_fire", "ptr_divide_3", "ptr_mu", "ptr_divide_3", "ptr_mu",
+		"ptr_divide_3", "ptr_mu", "ptr_alpha", "ptr_omega", "car_linear"
+	])
+	assert_lte((p_cap["expanded_cards"] as Array).size(), InfiniteFirepowerShakerRuntime.MAX_COMPILE_EXPANSION, "指针展开不得超过 24 项硬上限")
+	# v3.6 ptr_refresh 截断浓缩：+4 发、射速×0.75、前段威力×1.6，后段不直接混入但可被 ptr_omega 作为隐藏料仓引用
+	var p_base := rt.compile_card_sequence(["car_linear", "elem_fire"])
+	var p_ref := rt.compile_card_sequence(["ptr_omega", "car_linear", "ptr_refresh", "car_satellite", "elem_ice"])
+	assert_true(bool(p_ref["truncated"]), "ptr_refresh 应触发截断编译")
+	assert_eq(int(p_ref["shots_max"]), int(p_base["shots_max"]) + 4, "v3.6 ptr_refresh 应 +4 发容量")
+	assert_almost_eq(float(p_ref["prefix_power_mult"]), 1.6, 0.01, "v3.6 ptr_refresh 前段威力应 ×1.6")
+	assert_lt(float(p_ref["fire_interval"]), float(p_base["fire_interval"]), "v3.6 ptr_refresh 应加快射速")
+	assert_eq(p_ref["segments"].size(), 1, "截断后后段 car_satellite 不直接混入")
+	assert_true((p_ref["segments"][0]["modifiers"] as Array).has("elem_ice"), "截断前 ptr_omega 仍可引用后段隐藏料仓 elem_ice")
+	# v3.6 res_fast_shake 快摇增容：+2 发 & 降低射击间隔
+	var p_fast := rt.compile_card_sequence(["car_linear", "res_fast_shake"])
+	assert_eq(int(p_fast["shots_max"]), 10, "res_fast_shake 应 +2 发容量（8->10）")
+	assert_lt(float(p_fast["fire_interval"]), float(p_base["fire_interval"]), "res_fast_shake 应缩短射击间隔")
+	# v3.6 meta_reverse：倒序并开启 180° 镜像
+	var p_rev := rt.compile_card_sequence(["car_linear", "meta_reverse", "elem_fire"])
+	assert_true(bool(p_rev["mirror_180"]), "meta_reverse 应开启 180° 镜像齐射")
+	# 无载体自动补 1 个 car_linear 兜底
+	var p_fb := rt.compile_card_sequence(["elem_fire", "elem_ice", "dmg_shockwave"])
+	assert_eq(p_fb["segments"].size(), 1, "无载体杯应兜底生成 1 段")
+	assert_eq(str(p_fb["segments"][0]["carrier"]), "car_linear", "无载体杯兜底载体应为 car_linear")
+
+
+func test_whole_cup_auto_swap_on_6s_timeout_and_cylinder_liquid_fx() -> void:
+	var cat := InfiniteFirepowerCatalog.new()
+	assert_true(cat.reload())
+	var rt := InfiniteFirepowerShakerRuntime.new()
+	rt.setup(cat, 404)
+	var cups_before := rt.total_cups_drawn
+	assert_false(rt.tick_cup(3.0), "3 秒未到 6 秒不应换杯")
+	assert_true(rt.tick_cup(3.1), "累计超过 6.0 秒应自动重摇新一杯")
+	assert_eq(rt.total_cups_drawn, cups_before + 1, "超时换杯后 total_cups_drawn 应 +1")
+	var lfx: Dictionary = rt.current_product.get("cup_liquid_fx", {})
+	assert_true(bool(lfx.get("is_cup_profile", false)), "整杯产物应联动 LiquidFxProfile.compile_cup 生成 cup_liquid_fx")
+	assert_true(str(lfx.get("tint_hex", "")).begins_with("#"), "cup_liquid_fx 应包含主液色 tint_hex")
