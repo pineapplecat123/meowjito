@@ -962,9 +962,11 @@ func _beh_archdemon_3phase(delta: float, spd: float) -> void:
 		archdemon_phase = new_phase
 		if archdemon_phase == 2:
 			_skill_timer = minf(_skill_timer, 0.5)
+	var chase_player := bool(behavior.get("infinite_firepower_chase_player", false)) and _player_alive()
+	var target_pos: Vector2 = _player.global_position if chase_player else bar_center
 	match archdemon_phase:
 		1:
-			_move_in_dir(bar_center - global_position, spd)
+			_move_in_dir(target_pos - global_position, spd)
 			_skill_timer -= delta
 			if _skill_timer <= 0.0:
 				_skill_timer = float(behavior.get("phase1_summon_cooldown", 6.5))
@@ -972,7 +974,7 @@ func _beh_archdemon_3phase(delta: float, spd: float) -> void:
 				var cnt := maxi(1, int(behavior.get("phase1_summon_count", 3)))
 				summon_requested.emit(self, sid, cnt)
 		2:
-			_move_in_dir(bar_center - global_position, spd * 0.9)
+			_move_in_dir(target_pos - global_position, spd * 0.9)
 			_skill_timer -= delta
 			if _skill_timer <= 0.0:
 				_skill_timer = float(behavior.get("phase2_fire_ring_cooldown", 5.5))
@@ -985,20 +987,25 @@ func _beh_archdemon_3phase(delta: float, spd: float) -> void:
 					gap_ang = (_player.global_position - global_position).angle() + PI * 0.65
 				_spawn_fire_ring(global_position, rr, gap, gap_ang, rdps, rdur)
 		3:
-			if not _archdemon_p3_stolen:
-				_archdemon_p3_stolen = true
-				if bool(behavior.get("phase3_steal_all_wine", true)) and day_night != null:
-					while day_night.bar_bottles > 0:
-						if day_night.take_bottle():
-							carried_bottles += 1
-						else:
-							break
-					carrying_bottle = carried_bottles > 0
-				_flee_dir = (global_position - bar_center).normalized()
-				if _flee_dir.length_squared() < 0.01:
-					_flee_dir = Vector2.UP
-			var esc_spd := float(behavior.get("phase3_escape_speed", 118.0)) * _slow_factor
-			_move_in_dir(_flee_dir, esc_spd)
+			if chase_player:
+				# 无限火力三阶段：狂暴追击玩家而非逃离原点
+				var esc_spd := float(behavior.get("phase3_escape_speed", 118.0)) * _slow_factor
+				_move_in_dir(_player.global_position - global_position, esc_spd)
+			else:
+				if not _archdemon_p3_stolen:
+					_archdemon_p3_stolen = true
+					if bool(behavior.get("phase3_steal_all_wine", true)) and day_night != null:
+						while day_night.bar_bottles > 0:
+							if day_night.take_bottle():
+								carried_bottles += 1
+							else:
+								break
+						carrying_bottle = carried_bottles > 0
+					_flee_dir = (global_position - bar_center).normalized()
+					if _flee_dir.length_squared() < 0.01:
+						_flee_dir = Vector2.UP
+				var esc_spd := float(behavior.get("phase3_escape_speed", 118.0)) * _slow_factor
+				_move_in_dir(_flee_dir, esc_spd)
 
 
 func _effect_parent() -> Node:

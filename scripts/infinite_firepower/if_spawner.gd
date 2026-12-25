@@ -120,8 +120,13 @@ func _relocate_far_enemies() -> void:
 		if v.length_squared() > 25.0:
 			move_dir = v.normalized()
 	_prune()
+	const BOSS_LEASH_SQ := 1400.0 * 1400.0
 	for e in _alive:
 		if bool(e.get_meta("is_boss_event", false)) or e.enemy_id == "boss_day7_archdemon":
+			# R3-1: Boss 防走丢保护（距玩家 >1400px 拉回 650px 圈内）
+			if e.global_position.distance_squared_to(ppos) > BOSS_LEASH_SQ:
+				var b_ang := move_dir.angle() if move_dir.length_squared() > 0.1 else _rng.randf() * TAU
+				e.global_position = ppos + Vector2.from_angle(b_ang) * _rng.randf_range(540.0, 650.0)
 			continue
 		if e.global_position.distance_squared_to(ppos) > MAX_DIST_SQ:
 			var base_ang := move_dir.angle() if move_dir.length_squared() > 0.1 else _rng.randf() * TAU
@@ -200,6 +205,8 @@ func spawn_one_for_level(level: int, forced_id: String = "", force_elite: int = 
 		if btype == "flee_away_from_bar" or btype == "steal_wine" or btype == "zigzag_hop_steal":
 			beh["type"] = "wander_chase"
 			beh["aggro_radius"] = 9999.0
+		if btype == "boss_archdemon" or eid == "boss_day7_archdemon":
+			beh["infinite_firepower_chase_player"] = true
 		if str(beh.get("target_priority", "")) == "bar_wine":
 			beh["target_priority"] = "player"
 		def["behavior"] = beh
@@ -225,6 +232,8 @@ func spawn_one_for_level(level: int, forced_id: String = "", force_elite: int = 
 	enemy.died.connect(_on_enemy_died)
 	if enemy.has_signal("escaped"):
 		enemy.escaped.connect(_on_enemy_died)
+	if enemy.has_signal("summon_requested"):
+		enemy.summon_requested.connect(_on_boss_summon_requested)
 	_alive.append(enemy)
 	enemy_container.add_child(enemy)
 	enemy_spawned.emit(enemy)
@@ -285,6 +294,22 @@ func _view_rect() -> Rect2:
 	if camera != null and is_instance_valid(camera):
 		center = camera.get_screen_center_position()
 	return Rect2(center - size * 0.5, size)
+
+
+func _on_boss_summon_requested(boss: Enemy, summon_id: String, count: int) -> void:
+	if boss == null or not is_instance_valid(boss) or catalog == null:
+		return
+	_prune()
+	var dens := catalog.density_for_level(current_level)
+	var cap := maxi(1, int(dens.get("max_alive", 10))) + 4
+	var sid := summon_id if catalog.enemy_roster_by_id.has(summon_id) else ""
+	for i in range(maxi(1, count)):
+		if _alive.size() >= cap:
+			break
+		var m := spawn_one_for_level(current_level, sid, 0)
+		if m != null:
+			var ang := TAU * float(i) / float(maxi(1, count)) + _rng.randf_range(-0.3, 0.3)
+			m.global_position = boss.global_position + Vector2.from_angle(ang) * _rng.randf_range(70.0, 125.0)
 
 
 func _on_enemy_died(enemy: Enemy) -> void:

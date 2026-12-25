@@ -35,7 +35,9 @@ var _toast_label: Label
 var _toast_timer: float = 0.0
 
 var _level_up_overlay: Control
+var _level_up_title_label: Label
 var _level_up_cards_box: HBoxContainer
+var _level_up_slots: Array[Dictionary] = []
 var _level_up_detail_label: Label
 
 var _bag_overlay: Control
@@ -101,15 +103,20 @@ func open_level_up_choices(level: int, choices: Array[String]) -> void:
 	level_up_open = true
 	if _level_up_overlay != null:
 		_level_up_overlay.visible = true
-	for child in _level_up_cards_box.get_children():
-		child.queue_free()
-	var title := _level_up_overlay.find_child("LevelUpTitle", true, false) as Label
-	if title != null:
-		title.text = "升级！Lv.%d（生命已回满）— 三选一" % level
+	if _level_up_title_label != null:
+		_level_up_title_label.text = "升级！Lv.%d（生命已回满）— 三选一" % level
 	if _level_up_detail_label != null:
 		_level_up_detail_label.text = "悬停或长按卡牌查看完整效果与冷却修正"
-	for cid in current_choices:
-		_level_up_cards_box.add_child(_make_level_up_card(cid))
+	# R3-3: 复用预分配的 3 张卡牌槽位，零 queue_free / 零重建，消除升级瞬间 ~215ms 卡顿
+	for idx in range(_level_up_slots.size()):
+		var slot: Dictionary = _level_up_slots[idx]
+		var btn: Button = slot["btn"]
+		if idx >= current_choices.size():
+			btn.visible = false
+			slot["cid"] = ""
+			continue
+		btn.visible = true
+		_bind_level_up_slot(slot, current_choices[idx])
 
 
 func close_level_up_choices() -> void:
@@ -351,12 +358,12 @@ func _build_level_up_modal() -> void:
 	outer.add_theme_constant_override("separation", 20)
 	_level_up_overlay.add_child(outer)
 
-	var title := Label.new()
-	title.name = "LevelUpTitle"
-	title.text = "升级！三选一"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	UiFont.apply_to_control(title, 34)
-	outer.add_child(title)
+	_level_up_title_label = Label.new()
+	_level_up_title_label.name = "LevelUpTitle"
+	_level_up_title_label.text = "升级！三选一"
+	_level_up_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UiFont.apply_to_control(_level_up_title_label, 34)
+	outer.add_child(_level_up_title_label)
 
 	_level_up_cards_box = HBoxContainer.new()
 	_level_up_cards_box.name = "LevelUpCards"
@@ -364,6 +371,11 @@ func _build_level_up_modal() -> void:
 	_level_up_cards_box.add_theme_constant_override("separation", 14)
 	_level_up_cards_box.custom_minimum_size = Vector2(0, 340)
 	outer.add_child(_level_up_cards_box)
+	_level_up_slots.clear()
+	for _si in range(3):
+		var slot := _create_level_up_slot()
+		_level_up_slots.append(slot)
+		_level_up_cards_box.add_child(slot["btn"])
 
 	var detail_panel := PanelContainer.new()
 	var dsb := StyleBoxFlat.new()
@@ -386,20 +398,16 @@ func _build_level_up_modal() -> void:
 	detail_panel.add_child(_level_up_detail_label)
 
 
-func _make_level_up_card(cid: String) -> Button:
-	var item := catalog.get_item(cid)
-	var rar := catalog.item_rarity(cid)
-	var rar_col := catalog.rarity_color(rar)
-
+func _create_level_up_slot() -> Dictionary:
 	var btn := Button.new()
-	btn.name = "PickCard_%s" % cid
 	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn.custom_minimum_size = Vector2(180, 320)
 	btn.focus_mode = Control.FOCUS_NONE
+	btn.visible = false
 
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.12, 0.14, 0.2, 0.97)
-	sb.border_color = rar_col
+	sb.border_color = Color(0.6, 0.7, 0.85, 1.0)
 	sb.set_border_width_all(4)
 	sb.set_corner_radius_all(16)
 	sb.content_margin_left = 12
@@ -427,30 +435,24 @@ func _make_level_up_card(cid: String) -> Button:
 	col.add_child(top_row)
 
 	var tag_l := Label.new()
-	tag_l.text = "[%s]" % catalog.item_grid_tag(cid)
-	tag_l.modulate = rar_col
 	tag_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	UiFont.apply_to_control(tag_l, 16)
 	top_row.add_child(tag_l)
 
 	var rar_l := Label.new()
-	rar_l.text = catalog.rarity_name_zh(rar)
 	rar_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rar_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	rar_l.modulate = rar_col
 	rar_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	UiFont.apply_to_control(rar_l, 16)
 	top_row.add_child(rar_l)
 
 	var name_l := Label.new()
-	name_l.text = catalog.item_name(cid)
 	name_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	name_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	UiFont.apply_to_control(name_l, 24)
 	col.add_child(name_l)
 
 	var short_l := Label.new()
-	short_l.text = catalog.item_short_desc(cid)
 	short_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	short_l.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	short_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -458,15 +460,28 @@ func _make_level_up_card(cid: String) -> Button:
 	col.add_child(short_l)
 
 	var meta_l := Label.new()
-	meta_l.text = _format_card_meta(item)
 	meta_l.modulate = Color(0.75, 0.82, 0.95, 1.0)
 	meta_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	meta_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	UiFont.apply_to_control(meta_l, 14)
 	col.add_child(meta_l)
 
+	var slot := {
+		"btn": btn,
+		"sb": sb,
+		"sb_h": sb_h,
+		"tag_l": tag_l,
+		"rar_l": rar_l,
+		"name_l": name_l,
+		"short_l": short_l,
+		"meta_l": meta_l,
+		"cid": "",
+	}
 	var show_detail := func() -> void:
-		if _level_up_detail_label != null:
+		var cid := str(slot["cid"])
+		if _level_up_detail_label != null and not cid.is_empty() and catalog != null:
+			var item := catalog.get_item(cid)
+			var rar := catalog.item_rarity(cid)
 			_level_up_detail_label.text = "%s（%s · %s）\n%s\n%s" % [
 				catalog.item_name(cid),
 				str(item.get("category_zh", "")),
@@ -478,10 +493,38 @@ func _make_level_up_card(cid: String) -> Button:
 	btn.mouse_entered.connect(show_detail)
 	btn.button_down.connect(show_detail)
 	btn.pressed.connect(func() -> void:
+		var cid := str(slot["cid"])
+		if cid.is_empty():
+			return
 		close_level_up_choices()
 		level_up_picked.emit(cid)
 	)
-	return btn
+	return slot
+
+
+func _bind_level_up_slot(slot: Dictionary, cid: String) -> void:
+	slot["cid"] = cid
+	var item := catalog.get_item(cid)
+	var rar := catalog.item_rarity(cid)
+	var rar_col := catalog.rarity_color(rar)
+	var btn: Button = slot["btn"]
+	btn.name = "PickCard_%s" % cid
+	var sb: StyleBoxFlat = slot["sb"]
+	var sb_h: StyleBoxFlat = slot["sb_h"]
+	sb.border_color = rar_col
+	sb_h.border_color = rar_col
+	var tag_l: Label = slot["tag_l"]
+	tag_l.text = "[%s]" % catalog.item_grid_tag(cid)
+	tag_l.modulate = rar_col
+	var rar_l: Label = slot["rar_l"]
+	rar_l.text = catalog.rarity_name_zh(rar)
+	rar_l.modulate = rar_col
+	var name_l: Label = slot["name_l"]
+	name_l.text = catalog.item_name(cid)
+	var short_l: Label = slot["short_l"]
+	short_l.text = catalog.item_short_desc(cid)
+	var meta_l: Label = slot["meta_l"]
+	meta_l.text = _format_card_meta(item)
 
 
 func _build_backpack_modal() -> void:

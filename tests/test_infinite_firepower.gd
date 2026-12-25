@@ -398,3 +398,94 @@ func test_round2_lv20_frame_time_under_budget() -> void:
 	print("R2_PERF_BENCH lv20 p95=%.2fms worst=%.2fms" % [p95, worst])
 	assert_lt(p95, 4.0, "Lv20+ 压测 p95 单帧耗时应低于 4ms")
 	assert_lt(worst, 10.0, "Lv20+ 压测最慢单帧耗时应低于 10ms")
+
+
+func test_round3_archdemon_chases_player_all_phases_leashes_and_summons() -> void:
+	var cr := CombatRun.new()
+	add_child_autofree(cr)
+	cr.enter_infinite_firepower(801)
+	await get_tree().process_frame
+	cr.if_level = 18
+	cr.if_spawner.set_level(18)
+	cr._player.global_position = Vector2(2000.0, 0.0)
+	var boss := cr.if_spawner.spawn_one_for_level(18, "boss_day7_archdemon", 0)
+	assert_not_null(boss, "应成功刷出大恶魔")
+	boss.global_position = Vector2(1400.0, 0.0)
+	# 一阶段应朝玩家方向追击，并能通过 summon_requested 召出小怪
+	var before_count := cr.if_spawner.alive_count()
+	boss._skill_timer = 0.01
+	boss._physics_process(0.05)
+	assert_gt(boss.global_position.x, 1400.0, "无限火力下大恶魔一阶段应追击玩家而非奔向原点")
+	assert_gt(cr.if_spawner.alive_count(), before_count, "大恶魔 summon_requested 应接入 if_spawner 召出小怪")
+	# 三阶段应继续追击玩家而非逃出地图
+	boss.hp = boss.max_hp * 0.2
+	var x_p3 := boss.global_position.x
+	boss._physics_process(0.05)
+	assert_gt(boss.global_position.x, x_p3, "无限火力下大恶魔三阶段应追击玩家而非逃离原点")
+	# 防走丢保护：超过 1400px 应拉回 650px 圈内
+	boss.global_position = Vector2(4000.0, 0.0)
+	cr.if_spawner._relocate_far_enemies()
+	assert_lte(boss.global_position.distance_to(cr._player.global_position), 700.0, "大恶魔距玩家超过 1400px 应触发防走丢拉回")
+
+
+func test_round3_hook_relay_binds_and_doubles_damage_vs_control() -> void:
+	var cr := CombatRun.new()
+	add_child_autofree(cr)
+	cr.enter_infinite_firepower(802)
+	await get_tree().process_frame
+	cr.if_engine._cast_timer = 99.0
+	var e_ctrl := cr.if_spawner.spawn_one_for_level(12, "", 0)
+	e_ctrl.hp = 500.0
+	e_ctrl.max_hp = 500.0
+	e_ctrl.global_position = cr._player.global_position + Vector2(50, 0)
+	cr.if_engine.fire_combo(["car_linear", "hook_spawn", "dmg_shockwave"], cr._player.global_position, 0.0, 0, [], [e_ctrl])
+	var dmg_ctrl := 500.0 - e_ctrl.hp
+
+	var e_relay := cr.if_spawner.spawn_one_for_level(12, "", 0)
+	e_relay.hp = 500.0
+	e_relay.max_hp = 500.0
+	e_relay.global_position = cr._player.global_position + Vector2(50, 0)
+	var sp := cr.if_engine.fire_combo(["car_linear", "hook_spawn", "hook_relay", "dmg_shockwave"], cr._player.global_position, 0.0, 0, [], [e_relay])
+	var dmg_relay := 500.0 - e_relay.hp
+	assert_eq(sp[0]["hooks"].size(), 2, "hook_spawn 与 hook_relay 应一并绑定到同一宿主")
+	assert_gt(dmg_relay, dmg_ctrl, "带 hook_relay 的组合总伤应高于无接力对照")
+
+
+func test_round3_level_up_modal_reuses_slots_and_fast() -> void:
+	var cr := CombatRun.new()
+	add_child_autofree(cr)
+	cr.enter_infinite_firepower(803)
+	await get_tree().process_frame
+	var first_ids: Array[int] = []
+	for s in cr.if_ui._level_up_slots:
+		first_ids.append((s["btn"] as Button).get_instance_id())
+	var worst_ms := 0.0
+	for lv in range(2, 26):
+		var n := cr.if_catalog.item_order.size()
+		var choices: Array[String] = [cr.if_catalog.item_order[(lv * 3) % n], cr.if_catalog.item_order[(lv * 3 + 1) % n], cr.if_catalog.item_order[(lv * 3 + 2) % n]]
+		var t0 := Time.get_ticks_usec()
+		cr.if_ui.open_level_up_choices(lv, choices)
+		var dt := float(Time.get_ticks_usec() - t0) / 1000.0
+		worst_ms = maxf(worst_ms, dt)
+		cr.if_ui.close_level_up_choices()
+	print("R3_LEVELUP_BENCH 24_open_worst=%.2fms" % worst_ms)
+	assert_lt(worst_ms, 20.0, "升级三选一面板复用槽位后单次打开应远低于旧 215ms 尖刺")
+	for i in range(3):
+		assert_eq((cr.if_ui._level_up_slots[i]["btn"] as Button).get_instance_id(), first_ids[i], "三选一卡牌槽位应原地复用不重建")
+
+
+func test_round3_meta_mutate_replaces_component_and_excludes_res_ptr_meta() -> void:
+	var cr := CombatRun.new()
+	add_child_autofree(cr)
+	cr.enter_infinite_firepower(804)
+	await get_tree().process_frame
+	cr.if_engine._cast_timer = 99.0
+	var sp := cr.if_engine.fire_combo(["car_static", "meta_mutate", "dmg_grind_field"], cr._player.global_position, 0.0, 0, [], [])
+	var before_len: int = sp[0]["components"].size()
+	for _i in range(10):
+		cr.if_engine._physics_process(0.05)
+	assert_true(bool(sp[0].get("mutated", false)), "meta_mutate 应在 0.35s 后触发变异")
+	assert_eq(sp[0]["components"].size(), before_len, "meta_mutate 应原地替换 1 个组件而非不断追加")
+	var mto := str(sp[0].get("mutated_to", ""))
+	assert_false(mto.begins_with("res_") or mto.begins_with("ptr_") or mto.begins_with("meta_"), "变异池应排除 res_/ptr_/meta_ 卡")
+	assert_true(cr.if_catalog.item_category(mto) in ["force_kinematics", "geometry_expansion", "damage_field", "element_status"], "变异目标应属于有效物理/几何/伤害/元素组件")

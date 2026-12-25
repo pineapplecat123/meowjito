@@ -412,33 +412,52 @@ func fire_combo(
 			array_patterns.append(cid)
 			idx += 1
 		elif cat == "hook":
-			var hcard := catalog.get_item(cid)
-			var event := str(hcard.get("params", {}).get("event", "on_hit"))
-			var rest: Array[String] = []
-			for r in range(idx + 1, expanded.size()):
-				rest.append(expanded[r])
-			var sub_host := ""
-			var payload: Array[String] = []
-			if not rest.is_empty() and catalog.item_category(rest[0]) == "host":
-				sub_host = rest[0]
-				for r in range(1, rest.size()):
-					payload.append(rest[r])
-			else:
-				payload = rest
-			if payload.is_empty():
-				for ic in immediate_cards:
-					var icat := catalog.item_category(ic)
-					if icat != "carrier" and icat != "hook":
-						payload.append(ic)
-				if payload.is_empty():
-					payload.append("dmg_shockwave")
-			hook_bindings.append({
-				"hook_id": cid,
-				"event": event,
-				"host_selector": sub_host,
-				"payload": payload,
-				"depth": depth,
-			})
+			# R3-2: 依次解析链路上所有钩子卡（含 hook_relay）并一并绑定到同一宿主，不把后续钩子丢进 payload 跳过
+			var pending_hooks: Array[Dictionary] = []
+			var scan := idx
+			while scan < expanded.size():
+				var hcid := expanded[scan]
+				if catalog.item_category(hcid) != "hook":
+					scan += 1
+					continue
+				var hcard := catalog.get_item(hcid)
+				var event := str(hcard.get("params", {}).get("event", "on_hit"))
+				var sub_host := ""
+				var seg_payload: Array[String] = []
+				var nxt := scan + 1
+				if nxt < expanded.size() and catalog.item_category(expanded[nxt]) == "host":
+					sub_host = expanded[nxt]
+					nxt += 1
+				while nxt < expanded.size() and catalog.item_category(expanded[nxt]) != "hook":
+					seg_payload.append(expanded[nxt])
+					nxt += 1
+				pending_hooks.append({
+					"hook_id": hcid,
+					"event": event,
+					"host_selector": sub_host,
+					"payload": seg_payload,
+					"depth": depth,
+				})
+				scan = nxt
+			# 相邻钩子（如 hook_spawn + hook_relay + dmg_shockwave）共享后继有效负载
+			var shared_tail: Array[String] = []
+			for ph_i in range(pending_hooks.size() - 1, -1, -1):
+				var p_arr: Array = pending_hooks[ph_i]["payload"]
+				if not p_arr.is_empty():
+					shared_tail = p_arr.duplicate()
+				elif not shared_tail.is_empty():
+					pending_hooks[ph_i]["payload"] = shared_tail.duplicate()
+			for ph in pending_hooks:
+				var p_arr: Array = ph["payload"]
+				if p_arr.is_empty():
+					for ic in immediate_cards:
+						var icat := catalog.item_category(ic)
+						if icat != "carrier" and icat != "hook":
+							p_arr.append(ic)
+					if p_arr.is_empty():
+						p_arr.append("dmg_shockwave")
+					ph["payload"] = p_arr
+				hook_bindings.append(ph)
 			break
 		elif cat == "host":
 			immediate_host = cid
@@ -930,6 +949,21 @@ func _attach_card_to_target(target: Dictionary, cid: String, power_mult: float, 
 			_trigger_aoe_damage(tpos, float(p.get("radius", 320.0)), float(p.get("damage", 180.0)) * power_mult, 520.0, Color.html("#FFB02E"), source, enemies)
 
 
+var _mutate_pool_cache: Array[String] = []
+
+
+func _get_mutate_pool() -> Array[String]:
+	if not _mutate_pool_cache.is_empty() or catalog == null:
+		return _mutate_pool_cache
+	var valid_cats := ["force_kinematics", "geometry_expansion", "damage_field", "element_status"]
+	for cid in catalog.item_order:
+		if cid.begins_with("res_") or cid.begins_with("ptr_") or cid.begins_with("meta_"):
+			continue
+		if valid_cats.has(catalog.item_category(cid)):
+			_mutate_pool_cache.append(cid)
+	return _mutate_pool_cache
+
+
 func _step_scheduled(enemies: Array) -> void:
 	if _scheduled.is_empty():
 		return
@@ -951,15 +985,27 @@ func _step_scheduled(enemies: Array) -> void:
 			_execute_hook_binding(act["hb"], src, null, null, enemies)
 		elif kind == "mutate_ent":
 			var src: Dictionary = act["source"]
-			if not src.is_empty() and bool(src.get("alive", false)) and catalog.item_order.size() > 0:
-				var rand_cid := catalog.item_order[_rng.randi() % catalog.item_order.size()]
-				var tries := 0
-				while tries < 6 and catalog.item_category(rand_cid) in ["carrier", "hook", "host"]:
-					rand_cid = catalog.item_order[_rng.randi() % catalog.item_order.size()]
-					tries += 1
-				if catalog.item_category(rand_cid) != "carrier":
+			if not src.is_empty() and bool(src.get("alive", false)):
+				var pool := _get_mutate_pool()
+				if not pool.is_empty():
+					var attached: Array = src.get("components", [])
+					var replace_idx := -1
+					for ai in range(attached.size()):
+						var acid := str(attached[ai])
+						if acid != "meta_mutate" and not acid.begins_with("meta_") and not acid.begins_with("ptr_") and not acid.begins_with("res_"):
+							replace_idx = ai
+							break
+					if replace_idx == -1 and not attached.is_empty():
+						replace_idx = 0
+					var old_cid := str(attached[replace_idx]) if replace_idx >= 0 else ""
+					var rand_cid := pool[_rng.randi() % pool.size()]
+					if rand_cid == old_cid and pool.size() > 1:
+						rand_cid = pool[(_rng.randi() + 1) % pool.size()]
+					if replace_idx >= 0:
+						attached.remove_at(replace_idx)
 					_attach_card_to_target({"type": "entity", "ref": src}, rand_cid, 1.0, src, enemies, int(act.get("depth", 0)))
 					src["mutated"] = true
+					src["mutated_to"] = rand_cid
 	_scheduled = kept
 
 
