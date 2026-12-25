@@ -188,6 +188,9 @@ func _sync_field(delta: float) -> void:
 	_fx_time += maxf(delta, 0.0)
 	if _cup_flash_timer > 0.0:
 		_cup_flash_timer = maxf(_cup_flash_timer - maxf(delta, 0.0), 0.0)
+	if low_cost_mode:
+		_sync_field_low_cost(delta)
+		return
 	var bullets: Array[Bullet] = []
 	var parent := get_parent()
 	if parent != null:
@@ -2081,7 +2084,7 @@ func _splash_skin(dir: Vector2, stretch: float) -> PackedFloat32Array:
 func _upload_splash_layer() -> void:
 	if _splash_rect == null:
 		return
-	if perspective_overlay_active():
+	if perspective_overlay_active() or low_cost_mode:
 		_splash_rect.visible = false
 		return
 	if _splashes.is_empty() and _splash_cores.is_empty():
@@ -2594,6 +2597,9 @@ func _screen_dir(j: Transform2D, d: Vector2) -> Vector2:
 func _update_perspective_overlay() -> void:
 	if _pstage == null:
 		return
+	if low_cost_mode:
+		_update_overlay_low_cost()
+		return
 	if not perspective_overlay_active():
 		if _ov_layer != null:
 			_ov_layer.visible = false
@@ -3005,3 +3011,500 @@ class _OverlaySplashFx extends Node2D:
 				draw_line(sp1, sp2, Color(base_col.r, base_col.g, base_col.b, alpha), w_beam, true)
 				draw_line(sp1, sp2, Color(lerpf(base_col.r, 1.0, 0.72), lerpf(base_col.g, 1.0, 0.72), lerpf(base_col.b, 1.0, 0.72), minf(1.0, alpha * 1.05)), maxf(1.0, w_beam * 0.42), true)
 				drawn += 1
+
+# ---------------------------------------------------------------- low-cost mode
+## Low-overhead liquid bullets (gameplay default, enabled by combat_run.gd).
+## - Analytic teardrop skin per bullet (O(1) shape: speed elongation, launch
+##   stretch, stop / landing squash) instead of a SlimeBlobSim PBD ring.
+## - Zero SlimeBlobSim allocations, no spring constraints, no blob-blob contacts
+##   or fusion passes.
+## - Per-bullet LiquidFxProfile cache (re-resolved only when card meta / colour /
+##   cup signature changes).
+## - Pre-baked glossy teardrop sprites in one MultiMesh draw call per layer
+##   instead of the fullscreen metaball shader (32 bullets x 16 skin samples +
+##   3 screen-texture taps per pixel) and its BackBufferCopy.
+## Existing tests / demos construct BulletLiquidField directly and keep the full
+## soft-body path (low_cost_mode = false by default on the node).
+@export var low_cost_mode := false:
+	set(v):
+		if low_cost_mode == v:
+			return
+		low_cost_mode = v
+		_on_low_cost_changed()
+
+const LOW_COST_MAX_BULLETS := 128
+const LCRenderer = preload("res://scripts/combat/liquid_low_cost_renderer.gd")
+var _lc = null
+var _fx_cache: Dictionary = {} ## bullet id -> {"key": String, "fx": Dictionary}
+var fx_cache_hits: int = 0
+var fx_cache_misses: int = 0
+var low_cost_drawn_instances: int = 0
+
+
+func set_low_cost_mode(v: bool) -> void:
+	low_cost_mode = v
+
+
+func is_low_cost_mode() -> bool:
+	return low_cost_mode
+
+
+func _on_low_cost_changed() -> void:
+	# Drop whichever per-bullet state the other mode built.
+	for id in _vis.keys():
+		var st: Dictionary = _vis[id]
+		var blob: SlimeBlobSim = st.get("blob")
+		if blob != null and is_instance_valid(blob):
+			blob.queue_free()
+	_vis.clear()
+	_contact_frames.clear()
+	_apply_low_cost_visibility()
+
+
+func _apply_low_cost_visibility() -> void:
+	if not is_inside_tree():
+		return
+	for c in get_children():
+		if c is BackBufferCopy:
+			(c as BackBufferCopy).copy_mode = BackBufferCopy.COPY_MODE_DISABLED if low_cost_mode else BackBufferCopy.COPY_MODE_VIEWPORT
+	if _ov_root != null and is_instance_valid(_ov_root):
+		for c2 in _ov_root.get_children():
+			if c2 is BackBufferCopy:
+				(c2 as BackBufferCopy).copy_mode = BackBufferCopy.COPY_MODE_DISABLED if low_cost_mode else BackBufferCopy.COPY_MODE_VIEWPORT
+	if low_cost_mode:
+		if _rect != null:
+			_rect.visible = false
+		if _splash_rect != null:
+			_splash_rect.visible = false
+		if _ov_rect != null:
+			_ov_rect.visible = false
+		if _ov_splash_rect != null:
+			_ov_splash_rect.visible = false
+	elif _lc != null:
+		_lc.hide_all()
+
+
+func _lc_renderer() -> LCRenderer:
+	if _lc == null:
+		_lc = LCRenderer.new()
+		_lc.setup(self)
+	return _lc
+
+
+## Cached LiquidFxProfile for a bullet. Also folds in the unified cup profile when
+## the cup-liquid feature (set_cup_liquid_fx / merge_with_cup) is present.
+func _fx_cached(b: Bullet) -> Dictionary:
+	var id := b.get_instance_id()
+	var key := str(b.color.to_rgba32())
+	if b.has_meta("liquid_fx_cards"):
+		key += "|c" + str(b.get_meta("liquid_fx_cards"))
+	if b.has_meta("liquid_fx"):
+		key += "|f" + str(b.get_meta("liquid_fx"))
+	if b.has_meta("cup_liquid_fx"):
+		key += "|m" + str(b.get_meta("cup_liquid_fx"))
+	var cup: Dictionary = {}
+	if has_method("_resolve_active_cup_fx"):
+		var cv: Variant = call("_resolve_active_cup_fx")
+		if cv is Dictionary:
+			cup = cv
+			key += "|u" + str(cup.get("cup_signature", "")) + ":" + str(cup.get("cup_id", ""))
+	if _fx_cache.has(id):
+		var e: Dictionary = _fx_cache[id]
+		if str(e["key"]) == key:
+			fx_cache_hits += 1
+			return e["fx"]
+	fx_cache_misses += 1
+	var fx: Dictionary = LiquidFxProfile.resolve_bullet(b)
+	if not cup.is_empty() and bool(cup.get("has_fx", false)) and LiquidFxProfile.shared().has_method("merge_with_cup"):
+		var merged: Variant = LiquidFxProfile.shared().call("merge_with_cup", fx, cup)
+		if merged is Dictionary:
+			fx = merged
+	_fx_cache[id] = {"key": key, "fx": fx}
+	return fx
+
+
+func _prune_fx_cache(live_ids: Dictionary) -> void:
+	if _fx_cache.size() <= live_ids.size():
+		return
+	for id in _fx_cache.keys():
+		if not live_ids.has(id):
+			_fx_cache.erase(id)
+
+
+## Analytic streamlined teardrop: tail length (unit radii) and lateral squash.
+## Returns {"tail": float, "side": float, "along": float}.
+func _lc_shape(st: Dictionary, speed: float, landing: bool, land_squash: float) -> Dictionary:
+	var s1 := clampf(speed / REF_SPEED, 0.0, 1.8)
+	var tail := 1.25 + 0.70 * s1
+	var launch: float = float(st.get("launch", 0.0))
+	tail += 0.38 * launch
+	var squash: float = float(st.get("squash", 0.0))
+	tail = lerpf(tail, 0.95, squash)
+	var side := 1.0 + 0.22 * squash
+	var along := 1.0 - 0.10 * squash
+	if landing:
+		side *= lerpf(1.0, 1.25, land_squash)
+		along *= lerpf(1.0, 0.72, land_squash)
+		tail = lerpf(tail, 0.95, land_squash)
+	return {"tail": tail, "side": side, "along": along}
+
+
+func _lc_skin(dir: Vector2, shape: Dictionary, fx: Dictionary, seed_id: int) -> PackedFloat32Array:
+	var skin := PackedFloat32Array()
+	skin.resize(SKIN)
+	var a0 := dir.angle()
+	var tail: float = float(shape["tail"])
+	var side: float = float(shape["side"])
+	var along: float = float(shape["along"])
+	for i in SKIN:
+		var ang := float(i) / float(SKIN) * TAU
+		var phi := ang - a0
+		var r := LCRenderer.teardrop_radius(phi, tail)
+		# Anisotropic squash: scale along flight vs across it.
+		var c := cos(phi)
+		var s := sin(phi)
+		var k := 1.0 / sqrt(c * c / (along * along) + s * s / (side * side))
+		skin[i] = clampf(r * k, 0.45, 2.2)
+	if bool(fx.get("has_fx", false)):
+		skin = _apply_fx_skin(skin, fx, seed_id)
+	return skin
+
+
+func _lc_state(b: Bullet, target_dir: Vector2, speed: float, dt: float, fx: Dictionary) -> Dictionary:
+	var id := b.get_instance_id()
+	var st: Dictionary
+	if _vis.has(id) and bool((_vis[id] as Dictionary).get("analytic", false)):
+		st = _vis[id]
+	else:
+		if _vis.has(id):
+			var old: Dictionary = _vis[id]
+			var blob: SlimeBlobSim = old.get("blob")
+			if blob != null and is_instance_valid(blob):
+				blob.queue_free()
+		st = {"analytic": true, "dir": target_dir, "age": 0.0, "prev_speed": speed,
+			"launch": 1.0, "squash": 0.0, "blob": null}
+	var follow := 1.0 - exp(-10.0 * maxf(dt, 0.0))
+	var lagged: Vector2 = st["dir"]
+	lagged = lagged.lerp(target_dir, follow)
+	lagged = target_dir if lagged.length_squared() < 0.0001 else lagged.normalized()
+	st["dir"] = lagged
+	var age: float = float(st["age"]) + dt
+	st["age"] = age
+	st["launch"] = clampf(1.0 - age / maxf(launch_window * 2.2, 0.01), 0.0, 1.0)
+	var prev: float = float(st["prev_speed"])
+	var squash: float = float(st["squash"])
+	if prev - speed > 60.0 and prev > 80.0:
+		squash = maxf(squash, clampf((prev - speed) / maxf(prev, 1.0) * 1.4, 0.0, 1.0))
+	squash = maxf(0.0, squash - dt * 3.2)
+	st["squash"] = squash
+	st["prev_speed"] = speed
+	var landing := b.is_landing()
+	var shape := _lc_shape(st, 0.0 if landing else speed, landing, b.landing_progress() if landing else 0.0)
+	st["shape"] = shape
+	st["skin"] = _lc_skin(lagged, shape, fx, id)
+	_vis[id] = st
+	return st
+
+
+func _collect_live_bullets() -> Array[Bullet]:
+	var out: Array[Bullet] = []
+	var parent := get_parent()
+	if parent != null:
+		for c in parent.get_children():
+			if c is Bullet and is_instance_valid(c) and (c as Bullet).is_in_flight():
+				var bb := c as Bullet
+				if bb.has_meta("liquid_absorbed"):
+					continue
+				if bb.has_meta("liquid_pin"):
+					bb.global_position = bb.get_meta("liquid_pin")
+				out.append(bb)
+	return out
+
+
+func _sync_field_low_cost(delta: float) -> void:
+	_apply_low_cost_visibility()
+	var bullets := _collect_live_bullets()
+	var dt := clampf(delta, 0.0, 0.05)
+	var live_ids: Dictionary = {}
+	for b in bullets:
+		var id := b.get_instance_id()
+		live_ids[id] = true
+		var speed := b.velocity.length()
+		if b.has_meta("liquid_speed_override"):
+			speed = float(b.get_meta("liquid_speed_override"))
+		var dir := b.velocity
+		dir = Vector2.from_angle(b.rotation) if dir.length_squared() < 0.0001 else dir.normalized()
+		_lc_state(b, dir, speed, dt, _fx_cached(b))
+	var keep: Array = live_ids.keys()
+	_prune_vis(keep)
+	_prune_fx_cache(live_ids)
+	_last_active_bullets = bullets.size()
+	_last_density_lod = density_lod(bullets.size())
+
+	_step_burst_drops(dt)
+	_detect_bursts(bullets, live_ids)
+	_detect_wall_impacts_low_cost(bullets)
+	_step_splashes(dt)
+
+	if perspective_overlay_active():
+		if _rect != null:
+			_rect.visible = false
+		if _lc != null and _lc.mm_2d != null and is_instance_valid(_lc.mm_2d):
+			_lc.mm_2d.visible = false
+		return
+	_draw_low_cost_2d(bullets)
+
+
+## Wall splash without a soft ring: leading edge ~= centre distance - visual radius.
+func _detect_wall_impacts_low_cost(bullets: Array[Bullet]) -> void:
+	if planes.is_empty() and walls.is_empty():
+		_wall_armed.clear()
+		return
+	var live := {}
+	for b in bullets:
+		var id := b.get_instance_id()
+		live[id] = true
+		if b.is_landing():
+			continue
+		var near := _nearest_wall_plane(b.global_position, 400.0)
+		if near.is_empty():
+			continue
+		var wn: Vector2 = near["n"]
+		var wd: float = float(near["d"])
+		var lead := absf(b.global_position.dot(wn) - wd) - b.liquid_visual_radius()
+		var armed := bool(_wall_armed.get(id, true))
+		var spd := b.velocity.length()
+		if lead > WALL_IMPACT_GAP + b.radius * 1.5:
+			_wall_armed[id] = true
+			continue
+		if armed and lead <= WALL_IMPACT_GAP and spd > 60.0:
+			_wall_armed[id] = false
+			var st: Dictionary = _vis.get(id, {})
+			if not bool(st.get("wall_splash", false)):
+				st["wall_splash"] = true
+				_vis[id] = st
+				spawn_wall_splash(b.global_position - wn * maxf(lead, 0.0), wn, wd, spd, b.radius, b.color)
+		elif lead <= WALL_IMPACT_GAP:
+			_wall_armed[id] = false
+	for k in _wall_armed.keys():
+		if not live.has(k):
+			_wall_armed.erase(k)
+
+
+func _lc_bullet_item(b: Bullet, pos: Vector2, angle: float, radius: float, alpha: float, fx: Dictionary) -> Dictionary:
+	var st: Dictionary = _vis.get(b.get_instance_id(), {})
+	var shape: Dictionary = st.get("shape", {"tail": 1.2, "side": 1.0, "along": 1.0})
+	var tail: float = float(shape["tail"])
+	return {
+		"pos": pos,
+		"angle": angle,
+		"sx": radius * float(shape["along"]) * lerpf(1.0, 1.35, clampf((tail - 1.2) / 1.2, 0.0, 1.0)),
+		"sy": radius * float(shape["side"]) * lerpf(1.0, 0.86, clampf((tail - 1.2) / 1.2, 0.0, 1.0)),
+		"variant": LCRenderer.variant_for_tail(tail),
+		"tint": fx.get("tint", b.color),
+		"rim": fx.get("rim_color", Color(0.85, 0.97, 1.0)),
+		"alpha": alpha,
+	}
+
+
+func _lc_drop_item(pos: Vector2, angle: float, radius: float, stretch: float, alpha: float, col: Color) -> Dictionary:
+	var sq := 1.0 / sqrt(maxf(stretch, 0.2))
+	return {
+		"pos": pos,
+		"angle": angle,
+		"sx": radius * stretch * 0.8,
+		"sy": radius * sq * 0.9,
+		"variant": 0,
+		"tint": col,
+		"rim": col.lightened(0.55),
+		"alpha": alpha,
+	}
+
+
+func _lc_splash_items_world() -> Array:
+	var out: Array = []
+	for c in _splash_cores:
+		var t: float = clampf(float(c["age"]) / float(c["life"]), 0.0, 1.0)
+		var rad: float = float(c["r0"]) * lerpf(0.75, 1.25, t) * (1.0 - t * t)
+		if rad <= 0.5:
+			continue
+		var cd: Vector2 = c.get("tang", Vector2.RIGHT) if bool(c["wall"]) else Vector2.RIGHT
+		out.append({"world": c["pos"], "angle_w": cd.angle(), "radius": rad, "stretch": 1.6 if bool(c["wall"]) else 1.0,
+			"alpha": 1.0 - t * 0.6, "color": c["color"]})
+	var cap := maxi(1, max_active_splashes)
+	for d in _splashes:
+		if out.size() >= cap:
+			break
+		var v: Vector2 = d["vel"]
+		out.append({"world": d["pos"], "angle_w": v.angle() if v.length_squared() > 1.0 else 0.0,
+			"radius": float(d["radius"]), "stretch": float(d.get("stretch", 1.0)), "alpha": 1.0, "color": d["color"]})
+	return out
+
+
+func _draw_low_cost_2d(bullets: Array[Bullet]) -> void:
+	var lc := _lc_renderer()
+	lc.ensure_2d()
+	var items: Array = []
+	for s in _lc_splash_items_world():
+		items.append(_lc_drop_item(to_local(s["world"]), float(s["angle_w"]) + global_rotation, float(s["radius"]),
+			float(s["stretch"]), float(s["alpha"]), s["color"]))
+	for d in _drops:
+		var dd: Vector2 = d.get("dir", Vector2.RIGHT)
+		items.append(_lc_drop_item(to_local(_drop_center(d)), dd.angle(), _drop_radius(d), 1.15,
+			float(d.get("opacity", 1.0)), d["color"]))
+	var lod_r: float = float(_last_density_lod["radius_mul"])
+	var lod_a: float = float(_last_density_lod["opacity_mul"])
+	var n := 0
+	for b in bullets:
+		if n >= LOW_COST_MAX_BULLETS:
+			break
+		var fx := _fx_cached(b)
+		var st: Dictionary = _vis.get(b.get_instance_id(), {})
+		var dir: Vector2 = st.get("dir", Vector2.RIGHT)
+		var vis_r := clampf(b.liquid_visual_radius() * float(fx.get("metaball_scale", 1.0)) * lod_r, 3.0, MAX_VISUAL_RADIUS)
+		var op := clampf(b.liquid_opacity() * float(fx.get("opacity_mul", 1.0)) * lod_a, 0.08, 1.0)
+		items.append(_lc_bullet_item(b, to_local(b.global_position), dir.angle(), vis_r, op, fx))
+		n += 1
+	_last_rendered_metaballs = n
+	low_cost_drawn_instances = lc.upload(lc.mm_2d, items)
+	if _rect != null:
+		_rect.visible = false
+
+
+func _update_overlay_low_cost() -> void:
+	if _pstage == null:
+		return
+	if not perspective_overlay_active():
+		if _ov_layer != null:
+			_ov_layer.visible = false
+		return
+	_ensure_overlay()
+	_apply_low_cost_visibility()
+	_ov_layer.visible = true
+	var lc := _lc_renderer()
+	lc.ensure_overlay(_ov_root)
+	overlay_bullets = []
+	_overlay_fx_auras = []
+	_overlay_fx_tethers = []
+	var candidates: Array = []
+	var parent := get_parent()
+	if parent != null:
+		for c in parent.get_children():
+			if not (c is Bullet and is_instance_valid(c) and (c as Bullet).is_in_flight()):
+				continue
+			var b := c as Bullet
+			if b.has_meta("liquid_absorbed"):
+				continue
+			var wp := b.global_position
+			var pr := project_world_to_overlay(wp)
+			if not bool(pr["ok"]):
+				continue
+			var fx := _fx_cached(b)
+			var pri := float(fx.get("metaball_scale", 1.0))
+			var sfx: Array = fx.get("special_fx", [])
+			if sfx.has("ultimate"):
+				pri += 4.0
+			if sfx.has("vortex"):
+				pri += 2.5
+			if sfx.has("tether") or sfx.has("nova"):
+				pri += 1.2
+			candidates.append({"b": b, "wp": wp, "pr": pr, "fx": fx, "pri": pri})
+	_last_active_bullets = candidates.size()
+	_last_density_lod = density_lod(_last_active_bullets)
+	var lod_r: float = float(_last_density_lod["radius_mul"])
+	var lod_a: float = float(_last_density_lod["opacity_mul"])
+	var aura_cap := maxi(1, max_active_fx_auras)
+	var tether_cap := maxi(0, max_active_tethers)
+	if _last_active_bullets > 60:
+		aura_cap = mini(aura_cap, 12)
+		tether_cap = mini(tether_cap, 8)
+	elif _last_active_bullets > 36:
+		aura_cap = mini(aura_cap, 18)
+		tether_cap = mini(tether_cap, 12)
+	if candidates.size() > LOW_COST_MAX_BULLETS:
+		candidates.sort_custom(func(a: Dictionary, d: Dictionary) -> bool:
+			return float(a["pri"]) > float(d["pri"]))
+	var items: Array = []
+	for s in _lc_splash_items_world():
+		var sw: Vector2 = s["world"]
+		var prs := project_world_to_overlay(sw)
+		if not bool(prs["ok"]):
+			continue
+		var js := overlay_jacobian(sw)
+		var sc := sqrt(absf(js.x.x * js.y.y - js.y.x * js.x.y))
+		var sd := _screen_dir(js, Vector2.from_angle(float(s["angle_w"])))
+		items.append(_lc_drop_item(prs["screen"], sd.angle(), float(s["radius"]) * sc, float(s["stretch"]),
+			float(s["alpha"]), s["color"]))
+	overlay_splash_count = items.size()
+	for d in _drops:
+		var dc := to_global(_drop_center(d))
+		var prd := project_world_to_overlay(dc)
+		if not bool(prd["ok"]):
+			continue
+		var jd := overlay_jacobian(dc)
+		var scd := sqrt(absf(jd.x.x * jd.y.y - jd.y.x * jd.x.y))
+		var dd: Vector2 = d.get("dir", Vector2.RIGHT)
+		dd = dd.normalized() if dd.length_squared() > 0.0001 else Vector2.RIGHT
+		items.append(_lc_drop_item(prd["screen"], _screen_dir(jd, dd).angle(), _drop_radius(d) * scd, 1.15,
+			float(d.get("opacity", 1.0)), d["color"]))
+	var tether_nodes: Array = []
+	for ci in mini(candidates.size(), LOW_COST_MAX_BULLETS):
+		var cand: Dictionary = candidates[ci]
+		var b: Bullet = cand["b"]
+		var wp: Vector2 = cand["wp"]
+		var pr: Dictionary = cand["pr"]
+		var fx: Dictionary = cand["fx"]
+		var st: Dictionary = _vis.get(b.get_instance_id(), {})
+		var dir: Vector2 = st.get("dir", b.velocity)
+		if dir.length_squared() < 0.0001:
+			dir = Vector2.from_angle(b.rotation)
+		dir = dir.normalized()
+		var vis_r := clampf(b.liquid_visual_radius() * float(fx.get("metaball_scale", 1.0)) * lod_r, 3.0, MAX_VISUAL_RADIUS)
+		var j := overlay_jacobian(wp)
+		var scr_scale := sqrt(absf(j.x.x * j.y.y - j.y.x * j.x.y))
+		var sdir := _screen_dir(j, dir)
+		var op := clampf(b.liquid_opacity() * float(fx.get("opacity_mul", 1.0)) * lod_a, 0.08, 1.0)
+		var screen_r := vis_r * scr_scale
+		items.append(_lc_bullet_item(b, pr["screen"], sdir.angle(), screen_r, op, fx))
+		overlay_bullets.append({"screen": pr["screen"], "radius": screen_r, "nose": sdir,
+			"id": b.get_instance_id(), "world": wp, "fx": fx, "low_cost": true})
+		if bool(fx.get("has_fx", false)):
+			var sfx2: Array = fx.get("special_fx", [])
+			var st_name := str(fx.get("surface_style", "glossy"))
+			if _overlay_fx_auras.size() < aura_cap and (not sfx2.is_empty() or st_name != "glossy"):
+				_overlay_fx_auras.append({
+					"world": wp, "screen": pr["screen"], "world_r": vis_r, "screen_r": screen_r,
+					"style": st_name, "special": sfx2, "tint": fx["tint"], "core": fx["core_color"],
+					"rim": fx["rim_color"], "rarity": fx.get("rarity_max", "common"), "seed": b.get_instance_id(),
+				})
+			if sfx2.has("tether"):
+				tether_nodes.append({"world": wp, "screen": pr["screen"], "color": fx["rim_color"], "core": fx["core_color"]})
+	_last_rendered_metaballs = overlay_bullets.size()
+	var max_d2 := tether_max_dist * tether_max_dist
+	for i in tether_nodes.size():
+		if _overlay_fx_tethers.size() >= tether_cap:
+			break
+		var a_n: Dictionary = tether_nodes[i]
+		for k in range(i + 1, tether_nodes.size()):
+			if _overlay_fx_tethers.size() >= tether_cap:
+				break
+			var b_n: Dictionary = tether_nodes[k]
+			var d2: float = (a_n["world"] as Vector2).distance_squared_to(b_n["world"] as Vector2)
+			if d2 <= max_d2 and d2 > 16.0:
+				_overlay_fx_tethers.append({"a": a_n["screen"], "b": b_n["screen"], "color": a_n["color"],
+					"core": a_n["core"], "frac": 1.0 - sqrt(d2) / tether_max_dist})
+	low_cost_drawn_instances = lc.upload(lc.mm_ov, items)
+	if _ov_rect != null:
+		_ov_rect.visible = false
+		_ov_mat.set_shader_parameter("bullet_count", 0)
+	if _ov_splash_rect != null:
+		# Kept as a zero-area marker (no pixels, shader count 0) so overlay
+		# visibility checks still see the splash layer while sprites draw it.
+		_ov_splash_rect.visible = overlay_splash_count > 0
+		_ov_splash_rect.size = Vector2.ZERO
+		_ov_splash_mat.set_shader_parameter("bullet_count", 0)
+	overlay_ring_count = _splash_rings.size()
+	overlay_engine_fx_count = mini(_active_if_engine_fx().size(), _overlay_engine_fx_cap())
+	if _ov_fx != null:
+		_ov_fx.queue_redraw()
+	_hide_stage_bullet_sprites()

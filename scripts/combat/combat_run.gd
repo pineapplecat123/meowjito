@@ -175,6 +175,8 @@ func _build_world() -> void:
 	var liquid_field := BulletLiquidField.new()
 	liquid_field.name = "LiquidField"
 	_bullets.add_child(liquid_field)
+	# Gameplay uses the low-overhead liquid bullets (analytic teardrop + sprite batch).
+	liquid_field.low_cost_mode = true
 
 
 func _build_player() -> void:
