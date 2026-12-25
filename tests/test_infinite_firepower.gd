@@ -486,6 +486,11 @@ func test_round3_meta_mutate_replaces_component_and_excludes_res_ptr_meta() -> v
 		cr.if_engine._physics_process(0.05)
 	assert_true(bool(sp[0].get("mutated", false)), "meta_mutate 应在 0.35s 后触发变异")
 	assert_eq(sp[0]["components"].size(), before_len, "meta_mutate 应原地替换 1 个组件而非不断追加")
+	var comp_ids: Array[String] = []
+	for c in sp[0]["components"]:
+		comp_ids.append(str(c.get("id", "")) if typeof(c) == TYPE_DICTIONARY else str(c))
+	assert_true(comp_ids.has("meta_mutate"), "meta_mutate 不应删掉自身")
+	assert_false(comp_ids.has("dmg_grind_field"), "meta_mutate 应替换掉已有物理/力场组件 dmg_grind_field")
 	var mto := str(sp[0].get("mutated_to", ""))
 	assert_false(mto.begins_with("res_") or mto.begins_with("ptr_") or mto.begins_with("meta_"), "变异池应排除 res_/ptr_/meta_ 卡")
 	assert_true(cr.if_catalog.item_category(mto) in ["force_kinematics", "geometry_expansion", "damage_field", "element_status"], "变异目标应属于有效物理/几何/伤害/元素组件")

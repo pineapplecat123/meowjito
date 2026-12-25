@@ -991,13 +991,15 @@ func _step_scheduled(enemies: Array) -> void:
 					var attached: Array = src.get("components", [])
 					var replace_idx := -1
 					for ai in range(attached.size()):
-						var acid := str(attached[ai])
+						var entry: Variant = attached[ai]
+						var acid := str(entry.get("id", "")) if typeof(entry) == TYPE_DICTIONARY else str(entry)
 						if acid != "meta_mutate" and not acid.begins_with("meta_") and not acid.begins_with("ptr_") and not acid.begins_with("res_"):
 							replace_idx = ai
 							break
 					if replace_idx == -1 and not attached.is_empty():
 						replace_idx = 0
-					var old_cid := str(attached[replace_idx]) if replace_idx >= 0 else ""
+					var old_entry: Variant = attached[replace_idx] if replace_idx >= 0 else ""
+					var old_cid := str(old_entry.get("id", "")) if typeof(old_entry) == TYPE_DICTIONARY else str(old_entry)
 					var rand_cid := pool[_rng.randi() % pool.size()]
 					if rand_cid == old_cid and pool.size() > 1:
 						rand_cid = pool[(_rng.randi() + 1) % pool.size()]
