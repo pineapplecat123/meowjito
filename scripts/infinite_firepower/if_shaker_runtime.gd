@@ -161,7 +161,7 @@ func _is_modifier_like(cid: String) -> bool:
 		return true
 	if cid in [
 		"res_fast_shake", "cond_near_enemy", "cond_low_hp_boost",
-		"ptr_mu", "ptr_divide_3", "meta_copy_prev", "meta_reverse",
+		"ptr_alpha", "ptr_gamma", "ptr_mu", "ptr_phi", "ptr_omega", "ptr_divide_3", "meta_copy_prev", "meta_reverse",
 		"meta_loop_2x", "meta_chaos_dice", "meta_random_host",
 		"meta_mutate", "meta_if_hit_or_kill", "meta_contagion"
 	]:

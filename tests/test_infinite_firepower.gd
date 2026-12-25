@@ -280,3 +280,121 @@ func test_round1_satellite_multi_hit_and_spawner_clamp_and_hp_growth() -> void:
 	e.global_position = cr._player.global_position + Vector2(2200, 0)
 	cr.if_spawner._relocate_far_enemies()
 	assert_lt(e.global_position.distance_to(cr._player.global_position), 700.0, "超过 1500px 的非 Boss 怪应被重定位到玩家前进圈")
+
+
+func test_round2_dmg_trail_paint_no_error_and_deals_damage() -> void:
+	var cr := CombatRun.new()
+	add_child_autofree(cr)
+	cr.enter_infinite_firepower(701)
+	await get_tree().process_frame
+	var e := cr.if_spawner.spawn_one_for_level(3, "", 0)
+	e.global_position = cr._player.global_position + Vector2(60, 0)
+	var hp0 := e.hp
+	cr.if_engine.fire_combo(["car_static", "dmg_trail_paint"], cr._player.global_position, 0.0, 0, [], [e])
+	for _i in range(20):
+		cr.if_engine._physics_process(0.05)
+	assert_lt(e.hp, hp0, "dmg_trail_paint 应零报错并对附近敌人造成留痕伤害")
+
+
+func test_round2_hook_echo_065s_replays_after_source_destroyed() -> void:
+	var cr := CombatRun.new()
+	add_child_autofree(cr)
+	cr.enter_infinite_firepower(702)
+	await get_tree().process_frame
+	cr.if_engine._cast_timer = 99.0
+	var e := cr.if_spawner.spawn_one_for_level(6, "", 0)
+	e.global_position = cr._player.global_position + Vector2(40, 0)
+	var hp0 := e.hp
+	var spawned := cr.if_engine.fire_combo(["car_linear", "hook_echo", "dmg_shockwave"], cr._player.global_position, 0.0, 0, [], [e])
+	assert_gt(spawned.size(), 0, "应生成载体")
+	# 立刻销毁原载体，模拟提前命中销毁
+	spawned[0]["alive"] = false
+	# 推进 0.50s 不应提前触发（设定为 0.65s）
+	for _i in range(10):
+		cr.if_engine._physics_process(0.05)
+	assert_eq(e.hp, hp0, "hook_echo 0.65s 前不应提前回放")
+	# 再推进 0.25s（累计 0.75s）应在原坐标回放 dmg_shockwave 造成伤害
+	for _i in range(5):
+		cr.if_engine._physics_process(0.05)
+	assert_lt(e.hp, hp0, "hook_echo 0.65s 后即便原载体已销毁也应在触发坐标回放造成伤害")
+
+
+func test_round2_pointer_cards_do_not_truncate_cast_before_carrier() -> void:
+	var cat := InfiniteFirepowerCatalog.new()
+	cat.reload()
+	for ptr_id in ["ptr_alpha", "ptr_gamma", "ptr_phi", "ptr_omega"]:
+		var rt := InfiniteFirepowerShakerRuntime.new()
+		rt.setup(cat, 703)
+		rt.current_cup = [
+			{"slot_index": 0, "uid": 1, "card_id": ptr_id, "charges_left": null, "executed": false},
+			{"slot_index": 1, "uid": 2, "card_id": "car_lob", "charges_left": null, "executed": false},
+			{"slot_index": 2, "uid": 3, "card_id": "dmg_shockwave", "charges_left": null, "executed": false},
+		]
+		rt.deck.assign([0, 1, 2])
+		rt.discard.clear()
+		var res := rt.cast_once()
+		var eff: Array = res["effective_cards"]
+		assert_true(eff.has("car_lob"), "%s 放在 car_lob 前不应提前截断本轮施放" % ptr_id)
+
+
+func test_round2_hook_relay_triggers_on_preceding_hook() -> void:
+	var cr := CombatRun.new()
+	add_child_autofree(cr)
+	cr.enter_infinite_firepower(704)
+	await get_tree().process_frame
+	var e := cr.if_spawner.spawn_one_for_level(5, "", 0)
+	e.global_position = cr._player.global_position + Vector2(50, 0)
+	var hp0 := e.hp
+	cr.if_engine.fire_combo(["car_linear", "hook_spawn", "hook_relay", "dmg_shockwave"], cr._player.global_position, 0.0, 0, [], [e])
+	assert_lt(e.hp, hp0, "前序 hook_spawn 触发时应广播 on_chain_relay 触发 hook_relay 负载伤害")
+
+
+func test_round2_meta_mutate_delayed_and_if_hit_or_kill_reruns() -> void:
+	var cr := CombatRun.new()
+	add_child_autofree(cr)
+	cr.enter_infinite_firepower(705)
+	await get_tree().process_frame
+	var spawned := cr.if_engine.fire_combo(["car_static", "meta_mutate"], cr._player.global_position, 0.0, 0, [], [])
+	assert_false(bool(spawned[0].get("mutated", false)), "meta_mutate 生成瞬间不应立即变异")
+	for _i in range(10):
+		cr.if_engine._physics_process(0.05)
+	assert_true(bool(spawned[0].get("mutated", false)), "meta_mutate 应在 0.35s 后延迟触发变异")
+	# meta_if_hit_or_kill 在命中时重跑一次负载
+	var e := cr.if_spawner.spawn_one_for_level(6, "", 0)
+	e.global_position = cr._player.global_position + Vector2(36, 0)
+	var sp2 := cr.if_engine.fire_combo(["car_linear", "meta_if_hit_or_kill", "dmg_shockwave"], cr._player.global_position, 0.0, 0, [], [e])
+	assert_false(bool(sp2[0].get("if_hit_or_kill_done", true)), "未命中前不应标记已重跑")
+	cr.if_engine._physics_process(0.016)
+	assert_true(bool(sp2[0].get("if_hit_or_kill_done", false)), "命中后应重跑该段负载一次")
+
+
+func test_round2_lv20_frame_time_under_budget() -> void:
+	var cr := CombatRun.new()
+	add_child_autofree(cr)
+	cr.enter_infinite_firepower(1)
+	await get_tree().process_frame
+	cr.if_level = 20
+	cr.if_spawner.set_level(20)
+	for cid in [
+		"car_linear", "car_scatter", "car_ray", "car_lob", "car_satellite", "car_static",
+		"geo_fan", "geo_split", "geo_overload", "hook_hit", "hook_spawn", "hook_echo", "hook_relay",
+		"dmg_shockwave", "dmg_chain_jump", "dmg_grind_field", "dmg_trail_paint", "dmg_corpse_spread",
+		"elem_fire", "elem_volt", "elem_oil", "host_all_projs", "fin_meteor_storm", "fin_super_nuke", "ptr_omega"
+	]:
+		cr.if_runtime.add_card_to_backpack(cid)
+	cr.if_runtime.draw_new_cup()
+	for i in range(36):
+		var e := cr.if_spawner.spawn_one_for_level(20, "", 0)
+		if e != null:
+			e.global_position = cr._player.global_position + Vector2.from_angle(float(i) * 0.17) * 220.0
+	var times: Array[float] = []
+	for _f in range(120):
+		var t0 := Time.get_ticks_usec()
+		cr.if_engine._physics_process(1.0 / 60.0)
+		times.append(float(Time.get_ticks_usec() - t0) / 1000.0)
+	times.sort()
+	var p95 := times[int(times.size() * 0.95)]
+	var worst := times[times.size() - 1]
+	print("R2_PERF_BENCH lv20 p95=%.2fms worst=%.2fms" % [p95, worst])
+	assert_lt(p95, 4.0, "Lv20+ 压测 p95 单帧耗时应低于 4ms")
+	assert_lt(worst, 10.0, "Lv20+ 压测最慢单帧耗时应低于 10ms")

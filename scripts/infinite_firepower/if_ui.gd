@@ -25,6 +25,11 @@ var _xp_label: Label
 var _hp_label: Label
 var _stats_label: Label
 var _cup_strip: HBoxContainer
+var _cup_chips: Array[Dictionary] = []
+var _last_xp_text: String = ""
+var _last_hp_text: String = ""
+var _last_stats_text: String = ""
+var _last_bag_text: String = ""
 var _bag_btn: Button
 var _toast_label: Label
 var _toast_timer: float = 0.0
@@ -65,16 +70,29 @@ func show_toast(msg: String, duration: float = 2.4) -> void:
 
 func refresh_hud(level: int, xp: int, xp_next: int, hp: float, max_hp: float, kills: int, alive_enemies: int, executed_slots: Array = []) -> void:
 	if _xp_label != null:
-		_xp_label.text = "无限火力  Lv.%d   经验 %d / %d" % [level, xp, maxi(1, xp_next)]
+		var xp_txt := "无限火力  Lv.%d   经验 %d / %d" % [level, xp, maxi(1, xp_next)]
+		if xp_txt != _last_xp_text:
+			_last_xp_text = xp_txt
+			_xp_label.text = xp_txt
 	if _xp_bar_fill != null:
 		var ratio := clampf(float(xp) / float(maxi(1, xp_next)), 0.0, 1.0)
-		_xp_bar_fill.anchor_right = ratio
+		if not is_equal_approx(_xp_bar_fill.anchor_right, ratio):
+			_xp_bar_fill.anchor_right = ratio
 	if _hp_label != null:
-		_hp_label.text = "生命 %d/%d" % [int(ceil(maxf(0.0, hp))), int(ceil(maxf(1.0, max_hp)))]
+		var hp_txt := "生命 %d/%d" % [int(ceil(maxf(0.0, hp))), int(ceil(maxf(1.0, max_hp)))]
+		if hp_txt != _last_hp_text:
+			_last_hp_text = hp_txt
+			_hp_label.text = hp_txt
 	if _stats_label != null:
-		_stats_label.text = "击杀 %d  ·  敌人 %d" % [kills, alive_enemies]
+		var st_txt := "击杀 %d  ·  敌人 %d" % [kills, alive_enemies]
+		if st_txt != _last_stats_text:
+			_last_stats_text = st_txt
+			_stats_label.text = st_txt
 	if _bag_btn != null and runtime != null:
-		_bag_btn.text = "背包 (%d)" % runtime.backpack_count()
+		var bag_txt := "背包 (%d)" % runtime.backpack_count()
+		if bag_txt != _last_bag_text:
+			_last_bag_text = bag_txt
+			_bag_btn.text = bag_txt
 	_refresh_cup_strip(executed_slots)
 
 
@@ -239,6 +257,29 @@ func _build_hud() -> void:
 	_cup_strip.add_theme_constant_override("separation", 6)
 	_cup_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	cup_panel.add_child(_cup_strip)
+	_cup_chips.clear()
+	for _i in range(10):
+		var chip := PanelContainer.new()
+		chip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		chip.visible = false
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.1, 0.11, 0.16, 0.82)
+		sb.border_color = Color(0.5, 0.55, 0.65, 0.9)
+		sb.set_border_width_all(2)
+		sb.set_corner_radius_all(8)
+		sb.content_margin_left = 4
+		sb.content_margin_right = 4
+		chip.add_theme_stylebox_override("panel", sb)
+		var lbl := Label.new()
+		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		lbl.clip_text = true
+		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		UiFont.apply_to_control(lbl, 14)
+		chip.add_child(lbl)
+		_cup_strip.add_child(chip)
+		_cup_chips.append({"panel": chip, "style": sb, "label": lbl, "last_cid": "", "last_exec": -1})
 
 	# 提示条（如精英掉稀有+卡、大恶魔降临）
 	_toast_label = Label.new()
@@ -257,35 +298,34 @@ func _build_hud() -> void:
 func _refresh_cup_strip(executed_slots: Array) -> void:
 	if _cup_strip == null or catalog == null or runtime == null:
 		return
-	for child in _cup_strip.get_children():
-		child.queue_free()
 	var cup := runtime.current_cup
-	for s in cup:
+	var cup_n := cup.size()
+	for idx in range(_cup_chips.size()):
+		var slot: Dictionary = _cup_chips[idx]
+		var chip: PanelContainer = slot["panel"]
+		if idx >= cup_n:
+			if chip.visible:
+				chip.visible = false
+			continue
+		if not chip.visible:
+			chip.visible = true
+		var s: Dictionary = cup[idx]
 		var cid := str(s["card_id"])
 		var si := int(s["slot_index"])
 		var is_exec := bool(s.get("executed", false)) or executed_slots.has(si)
-		var rar_col := catalog.rarity_color(catalog.item_rarity(cid))
-		var chip := PanelContainer.new()
-		chip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(0.18, 0.22, 0.34, 0.96) if is_exec else Color(0.1, 0.11, 0.16, 0.82)
-		sb.border_color = Color(1.0, 0.95, 0.55, 1.0) if is_exec else rar_col
-		sb.set_border_width_all(3 if is_exec else 2)
-		sb.set_corner_radius_all(8)
-		sb.content_margin_left = 4
-		sb.content_margin_right = 4
-		chip.add_theme_stylebox_override("panel", sb)
-
-		var lbl := Label.new()
-		lbl.text = "%s\n%s" % [catalog.item_grid_tag(cid), catalog.item_name(cid)]
-		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		lbl.clip_text = true
-		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		UiFont.apply_to_control(lbl, 14)
-		chip.add_child(lbl)
-		_cup_strip.add_child(chip)
+		var exec_flag := 1 if is_exec else 0
+		var cid_changed := cid != str(slot["last_cid"])
+		if cid_changed:
+			slot["last_cid"] = cid
+			var lbl: Label = slot["label"]
+			lbl.text = "%s\n%s" % [catalog.item_grid_tag(cid), catalog.item_name(cid)]
+		if cid_changed or exec_flag != int(slot["last_exec"]):
+			slot["last_exec"] = exec_flag
+			var sb: StyleBoxFlat = slot["style"]
+			var rar_col := catalog.rarity_color(catalog.item_rarity(cid))
+			sb.bg_color = Color(0.18, 0.22, 0.34, 0.96) if is_exec else Color(0.1, 0.11, 0.16, 0.82)
+			sb.border_color = Color(1.0, 0.95, 0.55, 1.0) if is_exec else rar_col
+			sb.set_border_width_all(3 if is_exec else 2)
 
 
 func _build_level_up_modal() -> void:

@@ -57,6 +57,15 @@ var _this_cast_hit_or_killed: bool = false
 var _reflect_shield_timer: float = 0.0
 var _reflect_shield_pulse: float = 0.0
 var _splash_budget_frame: int = 0
+var _events_this_frame: int = 0
+var _aoe_calls_this_frame: int = 0
+var _chain_calls_this_frame: int = 0
+var _spawns_this_frame: int = 0
+var _relay_depth: int = 0
+const MAX_EVENTS_PER_FRAME := 16
+const MAX_AOE_CALLS_PER_FRAME := 20
+const MAX_CHAIN_CALLS_PER_FRAME := 12
+const MAX_SPAWNS_PER_FRAME := 24
 
 ## 轻量 2D 视觉特效（射线、冲击波、链雷、地面法阵等）：{kind, pos, pos2, radius, color, life, age, width}
 var _fx_list: Array[Dictionary] = []
@@ -163,6 +172,10 @@ func _physics_process(delta: float) -> void:
 
 	_sim_time += delta
 	_splash_budget_frame = 0
+	_events_this_frame = 0
+	_aoe_calls_this_frame = 0
+	_chain_calls_this_frame = 0
+	_spawns_this_frame = 0
 	var bucket := int(floor(_sim_time))
 	if bucket != _event_sec_bucket:
 		_event_sec_bucket = bucket
@@ -475,15 +488,17 @@ func fire_combo(
 				if hooks.size() >= max_hooks_per_host:
 					hooks.pop_front()
 				hooks.append(hb.duplicate(true))
-			# 立即应用直接修饰卡（meta_mutate / meta_if_hit_or_kill 先在连招级生效）
+			# R2-6: meta_mutate 改为 0.35s 后延迟变异；meta_if_hit_or_kill 挂载命中/击杀时重跑该段负载
 			var applied_cards: Array[String] = immediate_cards.duplicate()
-			if applied_cards.has("meta_mutate") and catalog.item_order.size() > 0:
-				var rand_cid := catalog.item_order[_rng.randi() % catalog.item_order.size()]
-				if catalog.item_category(rand_cid) != "carrier":
-					applied_cards.append(rand_cid)
-			if applied_cards.has("meta_if_hit_or_kill") and _last_cast_hit_or_killed:
-				ent["damage_mult"] = minf(max_damage_mult, float(ent["damage_mult"]) * 1.6)
-				_trigger_aoe_damage(ent["pos"], 120.0, 28.0, 140.0, Color.html("#CDB6FF"), ent, enemies)
+			if applied_cards.has("meta_mutate") and _scheduled.size() < 64:
+				_scheduled.append({"time": _sim_time + 0.35, "kind": "mutate_ent", "source": ent, "depth": depth})
+			if applied_cards.has("meta_if_hit_or_kill"):
+				var rerun_cards: Array[String] = []
+				for rc in applied_cards:
+					if rc != "meta_if_hit_or_kill" and rc != "meta_mutate":
+						rerun_cards.append(rc)
+				ent["if_hit_or_kill_payload"] = rerun_cards
+				ent["if_hit_or_kill_done"] = false
 			var targets := _resolve_hosts(immediate_host, ent, null, null, immediate_random_host, enemies)
 			_apply_cards_to_hosts(applied_cards, targets, ent, enemies, depth)
 			# 触发 on_spawn 钩子
@@ -491,10 +506,10 @@ func fire_combo(
 			# #6: 瞬发射线在所有钩子与元素/修饰卡挂载完毕后再统一结算伤害与命中钩子
 			if bool(ent.get("pending_ray", false)):
 				_resolve_ray_entity(ent, enemies)
-			# #4: hook_echo 绑定后自动排程 0.35s 延迟回响触发 on_echo
+			# R2-2: hook_echo 按卡面设定 0.65s 延迟回响，记录触发点坐标以便原弹已销毁时仍可回放
 			for hb in ent.get("hooks", []):
 				if str((hb as Dictionary).get("event", "")) == "on_echo" and _scheduled.size() < 64:
-					_scheduled.append({"time": _sim_time + 0.35, "kind": "echo_hook", "hb": hb, "source": ent})
+					_scheduled.append({"time": _sim_time + 0.65, "kind": "echo_hook", "hb": hb, "source": ent, "trigger_pos": ent["pos"]})
 	return spawned
 
 
@@ -507,9 +522,10 @@ func _spawn_carrier(
 	immediate_cards: Array[String],
 	enemies: Array
 ) -> Dictionary:
-	if _entities.size() >= max_active_entities or _spawns_this_cast >= max_spawns_per_cast:
+	if _entities.size() >= max_active_entities or _spawns_this_cast >= max_spawns_per_cast or _spawns_this_frame >= MAX_SPAWNS_PER_FRAME:
 		return {}
 	_spawns_this_cast += 1
+	_spawns_this_frame += 1
 
 	var item := catalog.get_item(car_id)
 	var p: Dictionary = item.get("params", {})
@@ -732,8 +748,8 @@ func _resolve_hosts(
 	if sel == "host_nearby_enemies":
 		var near_list: Array = []
 		var spos: Vector2 = source["pos"]
-		for e in enemies:
-			if e.global_position.distance_to(spos) <= 260.0:
+		for e in _query_enemies_in_radius(spos, 260.0, enemies):
+			if is_instance_valid(e) and (e as Enemy).is_alive() and (e as Enemy).global_position.distance_squared_to(spos) <= 260.0 * 260.0:
 				near_list.append(e)
 		near_list.sort_custom(func(a: Enemy, b: Enemy) -> bool: return a.global_position.distance_squared_to(spos) < b.global_position.distance_squared_to(spos))
 		var out: Array = []
@@ -768,7 +784,7 @@ func _apply_cards_to_hosts(cards: Array, targets: Array, source: Dictionary, ene
 		var cat := catalog.item_category(cid)
 		if cat == "carrier":
 			# 钩子负载里直接带载体：在宿主位置发射子载体
-			var spawn_cap := mini(targets.size(), max_broadcast_spawn_targets)
+			var spawn_cap := mini(targets.size(), mini(12, max_broadcast_spawn_targets))
 			for t_i in range(spawn_cap):
 				var tpos := _target_pos(targets[t_i])
 				var near := _find_nearest_enemy(tpos, enemies, 600.0)
@@ -779,8 +795,10 @@ func _apply_cards_to_hosts(cards: Array, targets: Array, source: Dictionary, ene
 		if cat == "hook" or cat == "host":
 			continue
 
-		var is_spawn_like := cid in ["geo_split", "dmg_spawner", "life_larpa", "fin_meteor_storm"]
-		var cap := mini(targets.size(), max_broadcast_spawn_targets if is_spawn_like else max_broadcast_stat_targets)
+		var is_heavy_aoe := cid in ["dmg_shockwave", "dmg_chain_jump", "dmg_stun_quake", "dmg_pull_slam", "elem_catalyze", "fin_meteor_storm", "fin_omega_beam", "fin_super_nuke", "geo_split"]
+		var is_spawn_like := cid in ["dmg_spawner", "life_larpa"]
+		var max_t := 8 if is_heavy_aoe else (mini(12, max_broadcast_spawn_targets) if is_spawn_like else max_broadcast_stat_targets)
+		var cap := mini(targets.size(), max_t)
 		for t_i in range(cap):
 			_attach_card_to_target(targets[t_i], cid, power_mult, source, enemies, depth)
 		power_mult = 1.0
@@ -838,21 +856,27 @@ func _attach_card_to_target(target: Dictionary, cid: String, power_mult: float, 
 		"dmg_chain_jump":
 			_trigger_chain_jump(tpos, int(round(float(p.get("jumps", 5)) * power_mult)), float(p.get("range", 240.0)), float(p.get("damage", 26.0)) * power_mult, source, enemies)
 		"dmg_stun_quake":
-			var r := float(p.get("radius", 160.0))
-			var dur := float(p.get("stun_duration", 1.1)) * power_mult
-			_add_fx("ring", tpos, tpos, r, Color.html("#FFD24A"), 0.32, 4.0)
-			for e in enemies:
-				if e.global_position.distance_to(tpos) <= r + e.radius:
-					var st := _get_enemy_state(e)
-					st["stun_timer"] = maxf(float(st["stun_timer"]), dur)
-					_deal_damage_to_enemy(e, float(p.get("damage", 20.0)) * power_mult, source, enemies)
+			if _aoe_calls_this_frame < MAX_AOE_CALLS_PER_FRAME:
+				_aoe_calls_this_frame += 1
+				var r := float(p.get("radius", 160.0))
+				var dur := float(p.get("stun_duration", 1.1)) * power_mult
+				_add_fx("ring", tpos, tpos, r, Color.html("#FFD24A"), 0.32, 4.0)
+				for e in _query_enemies_in_radius(tpos, r, enemies):
+					var sr: float = r + (e as Enemy).radius
+					if (e as Enemy).global_position.distance_squared_to(tpos) <= sr * sr:
+						var st := _get_enemy_state(e)
+						st["stun_timer"] = maxf(float(st["stun_timer"]), dur)
+						_deal_damage_to_enemy(e, float(p.get("damage", 20.0)) * power_mult, source, enemies)
 		"dmg_pull_slam":
-			var r := float(p.get("radius", 170.0))
-			_add_fx("ring", tpos, tpos, r, Color.html("#B15CFF"), 0.3, 4.0)
-			for e in enemies:
-				if e.global_position.distance_to(tpos) <= r + e.radius:
-					e.global_position = e.global_position.lerp(tpos, 0.55)
-					_deal_damage_to_enemy(e, float(p.get("damage", 38.0)) * power_mult, source, enemies)
+			if _aoe_calls_this_frame < MAX_AOE_CALLS_PER_FRAME:
+				_aoe_calls_this_frame += 1
+				var r := float(p.get("radius", 170.0))
+				_add_fx("ring", tpos, tpos, r, Color.html("#B15CFF"), 0.3, 4.0)
+				for e in _query_enemies_in_radius(tpos, r, enemies):
+					var sr: float = r + (e as Enemy).radius
+					if (e as Enemy).global_position.distance_squared_to(tpos) <= sr * sr:
+						(e as Enemy).global_position = (e as Enemy).global_position.lerp(tpos, 0.55)
+						_deal_damage_to_enemy(e, float(p.get("damage", 38.0)) * power_mult, source, enemies)
 		"geo_split":
 			if depth < max_recursion_depth:
 				var cnt := mini(12, int(round(float(p.get("count", 7)) * power_mult)))
@@ -860,16 +884,19 @@ func _attach_card_to_target(target: Dictionary, cid: String, power_mult: float, 
 					var a := TAU * float(k) / float(cnt)
 					_spawn_carrier("car_linear", tpos, a, depth + 1, source["source_slots"], [], enemies)
 		"elem_catalyze":
-			var r := float(p.get("radius", 150.0))
-			_add_fx("ring", tpos, tpos, r, Color.html("#FF6B9D"), 0.3, 5.0)
-			for e in enemies:
-				if e.global_position.distance_to(tpos) <= r + e.radius:
-					var st := _get_enemy_state(e)
-					var elems: Dictionary = st["elements"]
-					if not elems.is_empty():
-						var bonus := float(elems.size()) * float(p.get("damage_per_status", 34.0)) * power_mult
-						elems.clear()
-						_deal_damage_to_enemy(e, bonus, source, enemies)
+			if _aoe_calls_this_frame < MAX_AOE_CALLS_PER_FRAME:
+				_aoe_calls_this_frame += 1
+				var r := float(p.get("radius", 150.0))
+				_add_fx("ring", tpos, tpos, r, Color.html("#FF6B9D"), 0.3, 5.0)
+				for e in _query_enemies_in_radius(tpos, r, enemies):
+					var sr: float = r + (e as Enemy).radius
+					if (e as Enemy).global_position.distance_squared_to(tpos) <= sr * sr:
+						var st := _get_enemy_state(e)
+						var elems: Dictionary = st["elements"]
+						if not elems.is_empty():
+							var bonus := float(elems.size()) * float(p.get("damage_per_status", 34.0)) * power_mult
+							elems.clear()
+							_deal_damage_to_enemy(e, bonus, source, enemies)
 		"dmg_reflect_shield":
 			_reflect_shield_timer = maxf(_reflect_shield_timer, 3.0 * power_mult)
 			_add_fx("ring", player.global_position if player != null else tpos, player.global_position if player != null else tpos, 110.0, Color.html("#73D7FF"), 0.35, 4.0)
@@ -918,7 +945,21 @@ func _step_scheduled(enemies: Array) -> void:
 			_trigger_aoe_damage(act["pos"], float(act["radius"]), float(act["damage"]), 320.0, Color.html("#FF6A3D"), act["source"], enemies)
 		elif kind == "echo_hook":
 			var src: Dictionary = act["source"]
+			if src.is_empty() or not bool(src.get("alive", false)):
+				var rpos: Vector2 = act.get("trigger_pos", src.get("pos", Vector2.ZERO))
+				src = _make_entity_dict("ground", null, rpos, Vector2.ZERO, 24.0, float(src.get("damage", 18.0)), 0.1, "car_ground", src.get("liquid_fx", {}), src.get("color", Color.html("#CDB6FF")), int(src.get("depth", 0)), src.get("source_slots", []))
 			_execute_hook_binding(act["hb"], src, null, null, enemies)
+		elif kind == "mutate_ent":
+			var src: Dictionary = act["source"]
+			if not src.is_empty() and bool(src.get("alive", false)) and catalog.item_order.size() > 0:
+				var rand_cid := catalog.item_order[_rng.randi() % catalog.item_order.size()]
+				var tries := 0
+				while tries < 6 and catalog.item_category(rand_cid) in ["carrier", "hook", "host"]:
+					rand_cid = catalog.item_order[_rng.randi() % catalog.item_order.size()]
+					tries += 1
+				if catalog.item_category(rand_cid) != "carrier":
+					_attach_card_to_target({"type": "entity", "ref": src}, rand_cid, 1.0, src, enemies, int(act.get("depth", 0)))
+					src["mutated"] = true
 	_scheduled = kept
 
 
@@ -1116,7 +1157,7 @@ func _step_entity_components(ent: Dictionary, delta: float, enemies: Array) -> v
 				ent["trail_timer"] = float(ent["trail_timer"]) - delta
 				if float(ent["trail_timer"]) <= 0.0:
 					ent["trail_timer"] = 0.18
-					_trigger_aoe_damage(pos, float(p.get("radius", 68.0)), float(p.get("damage", 16.0)) * pm, 0.0, ent["tint"], ent, enemies)
+					_trigger_aoe_damage(pos, float(p.get("radius", 68.0)), float(p.get("damage", 16.0)) * pm, 0.0, ent["color"], ent, enemies)
 			"dmg_tether_cut":
 				ent["grind_timer"] = float(ent["grind_timer"]) - delta
 				if float(ent["grind_timer"]) <= 0.0:
@@ -1204,7 +1245,7 @@ func _emit_liquid_splash(hit_pos: Vector2, dir: Vector2, speed: float, radius: f
 		return
 	_splash_budget_frame += 1
 	var fx_src: Dictionary = source.get("liquid_fx", {}) if not source.is_empty() else {}
-	var col: Color = source.get("tint", Color(0.5, 0.85, 1.0, 1.0)) if not source.is_empty() else Color(0.5, 0.85, 1.0, 1.0)
+	var col: Color = source.get("color", Color(0.5, 0.85, 1.0, 1.0)) if not source.is_empty() else Color(0.5, 0.85, 1.0, 1.0)
 	var fx_call := {
 		"tint": col,
 		"splash_style": str(fx_src.get("splash_style", "droplet_splash")),
@@ -1343,18 +1384,35 @@ func _apply_element_to_enemy(e: Enemy, elem: String, source: Dictionary, enemies
 func _fire_entity_hooks(ent: Dictionary, event: String, hit_enemy: Enemy, killed_enemy: Enemy, enemies: Array) -> void:
 	if ent.is_empty():
 		return
+	# R2-6: meta_if_hit_or_kill 在首次命中或击杀时重跑该段非元编程负载一次
+	if (event == "on_hit" or event == "on_kill") and not bool(ent.get("if_hit_or_kill_done", true)):
+		ent["if_hit_or_kill_done"] = true
+		var rerun_payload: Array = ent.get("if_hit_or_kill_payload", [])
+		if not rerun_payload.is_empty() and int(ent.get("depth", 0)) < max_recursion_depth:
+			var rtarget: Array = [{"type": "enemy", "ref": hit_enemy}] if (hit_enemy != null and is_instance_valid(hit_enemy) and hit_enemy.is_alive()) else ([{"type": "entity", "ref": ent}] if bool(ent.get("alive", false)) else [])
+			if not rtarget.is_empty():
+				_apply_cards_to_hosts(rerun_payload, rtarget, ent, enemies, int(ent.get("depth", 0)) + 1)
 	var hooks: Array = ent.get("hooks", [])
 	if hooks.is_empty():
 		return
+	var fired_any_non_relay := false
 	for hb in hooks:
 		if str(hb.get("event", "")) != event:
 			continue
-		if _events_this_sec >= max_events_per_sec:
+		if _events_this_sec >= max_events_per_sec or _events_this_frame >= MAX_EVENTS_PER_FRAME:
 			return
 		_events_this_sec += 1
+		_events_this_frame += 1
+		if event != "on_chain_relay":
+			fired_any_non_relay = true
 		if str(hb.get("hook_id", "")) == "hook_echo" and _scheduled.size() < 64:
-			_scheduled.append({"time": _sim_time + 0.65, "kind": "echo_hook", "hb": hb, "source": ent})
+			_scheduled.append({"time": _sim_time + 0.65, "kind": "echo_hook", "hb": hb, "source": ent, "trigger_pos": ent["pos"]})
 		_execute_hook_binding(hb, ent, hit_enemy, killed_enemy, enemies)
+	# R2-4: 任意前序钩子触发时，向同宿主上的 hook_relay (on_chain_relay) 广播一次（带防递归保护）
+	if fired_any_non_relay and event != "on_chain_relay" and _relay_depth < 1:
+		_relay_depth += 1
+		_fire_entity_hooks(ent, "on_chain_relay", hit_enemy, killed_enemy, enemies)
+		_relay_depth -= 1
 
 
 func _execute_hook_binding(hb: Dictionary, source: Dictionary, hit_enemy: Enemy, killed_enemy: Enemy, enemies: Array) -> void:
@@ -1397,6 +1455,9 @@ func _spread_contagion(origin_enemy: Enemy, source: Dictionary, enemies: Array) 
 
 
 func _trigger_aoe_damage(center: Vector2, radius: float, damage: float, knockback: float, color: Color, source: Dictionary, enemies: Array) -> void:
+	if _aoe_calls_this_frame >= MAX_AOE_CALLS_PER_FRAME:
+		return
+	_aoe_calls_this_frame += 1
 	_add_fx("ring", center, center, radius, color, 0.28, 4.0)
 	_emit_liquid_splash(center, Vector2.RIGHT, 320.0, clampf(radius * 0.22, 10.0, 28.0), source, null)
 	for e in _query_enemies_in_radius(center, radius, enemies):
@@ -1412,6 +1473,9 @@ func _trigger_aoe_damage(center: Vector2, radius: float, damage: float, knockbac
 
 
 func _trigger_chain_jump(origin: Vector2, jumps: int, max_range: float, damage: float, source: Dictionary, enemies: Array) -> void:
+	if _chain_calls_this_frame >= MAX_CHAIN_CALLS_PER_FRAME:
+		return
+	_chain_calls_this_frame += 1
 	var visited: Dictionary = {}
 	var cur := origin
 	var max_r2 := max_range * max_range
