@@ -13,6 +13,8 @@ func _main_run() -> CombatRun:
 	for c in main.get_children():
 		if c is CombatRun:
 			(c as CombatRun).enter_classic_mode()
+			# 模拟云默认关闭；这些用例测的是模拟云本身的行为，先打开。
+			(c as CombatRun)._apply_cloud_effect(true)
 			return c as CombatRun
 	return null
 

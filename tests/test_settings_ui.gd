@@ -108,42 +108,42 @@ func test_closing_settings_keeps_existing_pause() -> void:
 	assert_false(get_tree().paused)
 
 
-func test_cloud_effect_default_on_and_toggle_hides_clouds() -> void:
+func test_cloud_effect_default_off_and_toggle_shows_clouds() -> void:
 	var run := _main_run()
 	await _frames()
 	var rects := _cloud_rects(run)
 	assert_not_null(rects[0])
 	assert_not_null(rects[1])
-	assert_true(run.cloud_ground.is_cloud_effect_enabled(), "default on")
-	assert_true(run.settings_ui.cloud_effect_enabled())
-	assert_true(rects[0].visible)
-	assert_true(rects[1].visible)
-
-	run.settings_ui.open_panel()
-	var toggle := run.settings_ui.find_child("CloudEffectToggle", true, false) as Button
-	assert_not_null(toggle)
-	assert_eq(toggle.text, "开")
-	toggle.pressed.emit()
-	await _frames()
-	assert_eq(toggle.text, "关")
-	assert_false(run.cloud_ground.is_cloud_effect_enabled())
-	assert_false(rects[0].visible, "CloudBack hidden")
-	assert_false(rects[1].visible, "CloudFront hidden")
+	assert_false(run.cloud_ground.is_cloud_effect_enabled(), "default off")
+	assert_false(run.settings_ui.cloud_effect_enabled())
+	assert_false(rects[0].visible)
+	assert_false(rects[1].visible)
 	var floor_rect := run.cloud_ground.floor_layer_or_null()
 	assert_not_null(floor_rect, "floor base exists under the clouds")
 	assert_true(floor_rect.visible, "floor stays visible when clouds are off")
 
+	run.settings_ui.open_panel()
+	var toggle := run.settings_ui.find_child("CloudEffectToggle", true, false) as Button
+	assert_not_null(toggle)
+	assert_eq(toggle.text, "关")
 	toggle.pressed.emit()
 	await _frames()
 	assert_eq(toggle.text, "开")
 	assert_true(run.cloud_ground.is_cloud_effect_enabled())
-	assert_true(rects[0].visible, "CloudBack shown again")
-	assert_true(rects[1].visible, "CloudFront shown again")
+	assert_true(rects[0].visible, "CloudBack shown")
+	assert_true(rects[1].visible, "CloudFront shown")
+
+	toggle.pressed.emit()
+	await _frames()
+	assert_eq(toggle.text, "关")
+	assert_false(run.cloud_ground.is_cloud_effect_enabled())
+	assert_false(rects[0].visible, "CloudBack hidden again")
+	assert_false(rects[1].visible, "CloudFront hidden again")
 	run.settings_ui.close_panel()
 
 
 func test_cloud_setting_persists_and_reloads() -> void:
-	assert_true(GameSettings.load_cloud_effect(), "missing file -> default true")
+	assert_false(GameSettings.load_cloud_effect(), "missing file -> default false")
 	var run := _main_run()
 	await _frames()
 	run.settings_ui.open_panel()
@@ -151,25 +151,25 @@ func test_cloud_setting_persists_and_reloads() -> void:
 	toggle.pressed.emit()
 	await _frames()
 	assert_true(FileAccess.file_exists(TEST_CFG), "toggle writes the config")
-	assert_false(GameSettings.load_cloud_effect(), "saved as off")
+	assert_true(GameSettings.load_cloud_effect(), "saved as on")
 	run.settings_ui.close_panel()
 	run.get_parent().queue_free()
 	await _frames()
 
 	var run2 := _main_run()
 	await _frames()
-	assert_false(run2.settings_ui.cloud_effect_enabled(), "new run loads saved off")
-	assert_false(run2.cloud_ground.is_cloud_effect_enabled())
+	assert_true(run2.settings_ui.cloud_effect_enabled(), "new run loads saved on")
+	assert_true(run2.cloud_ground.is_cloud_effect_enabled())
 	var rects := _cloud_rects(run2)
-	assert_false(rects[0].visible)
-	assert_false(rects[1].visible)
+	assert_true(rects[0].visible)
+	assert_true(rects[1].visible)
 
 	run2.settings_ui.open_panel()
 	var toggle2 := run2.settings_ui.find_child("CloudEffectToggle", true, false) as Button
 	toggle2.pressed.emit()
 	await _frames()
-	assert_true(GameSettings.load_cloud_effect(), "saved as on")
-	assert_true(rects[0].visible)
+	assert_false(GameSettings.load_cloud_effect(), "saved as off")
+	assert_false(rects[0].visible)
 
 
 func test_save_keeps_other_settings_keys() -> void:

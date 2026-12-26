@@ -18,9 +18,10 @@ static func config_path() -> String:
 
 static func load_cloud_effect() -> bool:
 	var cfg := ConfigFile.new()
+	# 默认关闭模拟云：地面改用四方连续云彩贴图；设置里仍可重新打开。
 	if cfg.load(config_path()) != OK:
-		return true
-	return bool(cfg.get_value(SECTION, KEY_CLOUD_EFFECT, true))
+		return false
+	return bool(cfg.get_value(SECTION, KEY_CLOUD_EFFECT, false))
 
 
 static func save_cloud_effect(enabled: bool) -> Error:

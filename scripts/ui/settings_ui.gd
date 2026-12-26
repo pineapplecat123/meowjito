@@ -12,7 +12,7 @@ signal closed
 var _button: Button
 var _root: Control
 var _toggle: Button
-var _cloud_enabled: bool = true
+var _cloud_enabled: bool = false
 
 
 func _ready() -> void:

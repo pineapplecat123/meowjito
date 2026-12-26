@@ -65,7 +65,7 @@ var bottle_layer: Node2D
 var camera_2d: Camera2D
 var sandbox_mode: bool = false
 
-var cloud_effect_enabled: bool = true
+var cloud_effect_enabled: bool = false
 
 var _container: SubViewportContainer
 var _viewport: SubViewport
@@ -77,6 +77,16 @@ var _env: Environment
 var _ground_mesh: MeshInstance3D
 var _ground_mat: StandardMaterial3D
 var _floor_tex_3d: Texture2D
+## 模拟云关闭时铺在地面上的 4 张四方连续云彩贴图（同边缘，按格子哈希随机混铺）。
+var _cloud_tile_mat: ShaderMaterial
+const CLOUD_TILE_PATHS := [
+	"res://assets/ground/cloud_ground_var0.png",
+	"res://assets/ground/cloud_ground_var1.png",
+	"res://assets/ground/cloud_ground_var2.png",
+	"res://assets/ground/cloud_ground_var3.png",
+]
+## 一张贴图覆盖的世界像素宽度。
+const CLOUD_TILE_WORLD_SIZE := 1600.0
 var _last_ground_on: int = -1
 var _camp_root: Node3D
 var _camp_lines_mesh: MeshInstance3D
@@ -348,8 +358,24 @@ func _build_ground() -> void:
 	_ground_mesh.name = "GroundPlane3D"
 	_ground_mesh.mesh = plane
 	_ground_mesh.material_override = _ground_mat
+	_build_cloud_tile_material()
 	_ground_mesh.position = Vector3(0.0, 0.0, 0.0)
 	_world_root.add_child(_ground_mesh)
+
+
+func _build_cloud_tile_material() -> void:
+	var shader := load("res://shaders/cloud_ground_tiles.gdshader") as Shader
+	if shader == null:
+		return
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	for i in CLOUD_TILE_PATHS.size():
+		var path: String = CLOUD_TILE_PATHS[i]
+		if not ResourceLoader.exists(path):
+			return
+		mat.set_shader_parameter("tile%d" % i, load(path) as Texture2D)
+	mat.set_shader_parameter("tile_world_size", CLOUD_TILE_WORLD_SIZE * WORLD_SCALE)
+	_cloud_tile_mat = mat
 
 
 func _build_camp_nodes() -> void:
@@ -562,6 +588,7 @@ func _sync_palette() -> void:
 			else:
 				sea = dusk_sea.lerp(night_sea, clampf(blend - 1.0, 0.0, 1.0))
 			if _last_ground_on != 1:
+				_ground_mesh.material_override = _ground_mat
 				_ground_mat.albedo_texture = null
 				# Cloud ridges are camera-facing billboards whose lower belly dips below the
 				# cloud-sea base plane; if the plane writes depth it slices them along a
@@ -576,11 +603,17 @@ func _sync_palette() -> void:
 			_ground_mat.albedo_color = sea
 		else:
 			if _last_ground_on != 0:
-				_ground_mat.albedo_texture = _floor_tex_3d
+				if _cloud_tile_mat != null:
+					_ground_mesh.material_override = _cloud_tile_mat
+				else:
+					_ground_mat.albedo_texture = _floor_tex_3d
 				_ground_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_OPAQUE_ONLY
 				_ground_mat.render_priority = 0
 				_last_ground_on = 0
-			_ground_mat.albedo_color = gnd
+			if _cloud_tile_mat != null:
+				_cloud_tile_mat.set_shader_parameter("tint", Vector3(gnd.r, gnd.g, gnd.b))
+			else:
+				_ground_mat.albedo_color = gnd
 
 
 func _update_camera(delta: float) -> void:
