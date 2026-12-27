@@ -1841,18 +1841,22 @@ func spawn_fx_splash(
 	nrm = nrm.normalized()
 	var inward := style == "inward_suction" or style == "spiral_suction"
 	var count := clampi(int(round((6.0 + 4.0 * s) * d_mul)), 2, 16)
-	for i in count:
-		var a := (TAU * float(i) / float(count)) + _splash_rng.randf_range(-0.18, 0.18)
-		var d := Vector2.from_angle(a)
-		var spd := (135.0 + 165.0 * s) * _splash_rng.randf_range(0.65, 1.15)
-		var rr := base * _splash_rng.randf_range(0.20, 0.38)
-		if inward:
-			var start_p := hit_pos + d * (base * 2.1)
-			var vel := (-d * 0.85 + Vector2(-d.y, d.x) * (0.45 if style == "spiral_suction" else 0.12)).normalized() * spd * 0.7
-			_add_splash_drop(start_p, vel, rr, _splash_rng.randf_range(0.24, 0.42), col, false, nrm, 0.0)
-		else:
-			_add_splash_drop(hit_pos + d * base * 0.25, d * spd, rr, _splash_rng.randf_range(0.30, 0.54), col, false, nrm, 0.0)
-	_add_splash_core(hit_pos, base * (0.85 + 0.22 * s) * clampf(c_scale, 0.85, 1.5), 0.24, col, false, nrm)
+	if low_cost_mode:
+		_spawn_natural_splash(hit_pos, dir, count, base, 320.0 + 330.0 * s, col, false, nrm, 0.0,
+			inward, style == "spiral_swirl" or style == "spiral_vortex" or style == "spiral_suction")
+	else:
+		for i in count:
+			var a := (TAU * float(i) / float(count)) + _splash_rng.randf_range(-0.18, 0.18)
+			var d := Vector2.from_angle(a)
+			var spd := (135.0 + 165.0 * s) * _splash_rng.randf_range(0.65, 1.15)
+			var rr := base * _splash_rng.randf_range(0.20, 0.38)
+			if inward:
+				var start_p := hit_pos + d * (base * 2.1)
+				var vel := (-d * 0.85 + Vector2(-d.y, d.x) * (0.45 if style == "spiral_suction" else 0.12)).normalized() * spd * 0.7
+				_add_splash_drop(start_p, vel, rr, _splash_rng.randf_range(0.24, 0.42), col, false, nrm, 0.0)
+			else:
+				_add_splash_drop(hit_pos + d * base * 0.25, d * spd, rr, _splash_rng.randf_range(0.30, 0.54), col, false, nrm, 0.0)
+	_add_splash_core(hit_pos, base * (0.85 + 0.22 * s) * clampf(c_scale, 0.85, 1.5), 0.24, col, false, -dir if low_cost_mode else nrm)
 	_append_splash_ring({
 		"pos": hit_pos,
 		"r0": base * 0.45,
@@ -1879,6 +1883,72 @@ func spawn_fx_splash(
 	splash_enemy_events += 1
 
 
+## Low-cost water-balloon burst: an irregular directional fan with three size classes.
+func _spawn_natural_splash(origin: Vector2, axis: Vector2, count: int, base: float, impulse: float,
+		col: Color, wall: bool, wn: Vector2, wd: float, inward: bool = false, swirl: bool = false) -> void:
+	axis = axis.normalized() if axis.length_squared() > 0.0001 else Vector2.RIGHT
+	var large := 2 + (1 if count >= 9 and _splash_rng.randf() < 0.65 else 0)
+	large = mini(large, maxi(1, count - 1))
+	var bias := _splash_rng.randf_range(-0.24, 0.24)
+	# Shuffle jittered angular sectors so droplets separate without forming a ring.
+	var sectors: Array = range(count)
+	for k in range(count - 1, 0, -1):
+		var j := _splash_rng.randi_range(0, k)
+		var tmp: int = sectors[k]
+		sectors[k] = sectors[j]
+		sectors[j] = tmp
+	for i in count:
+		var sector := (float(sectors[i]) + _splash_rng.randf_range(0.1, 0.9)) / float(count)
+		var tier := 0 if i < large else (1 if i < large + int(ceil(float(count - large) * 0.45)) else 2)
+		var size_mul := 0.0
+		var speed_mul := 0.0
+		var life := 0.0
+		var drag := 0.0
+		match tier:
+			0:
+				size_mul = _splash_rng.randf_range(0.42, 0.58)
+				speed_mul = _splash_rng.randf_range(0.62, 0.88)
+				life = _splash_rng.randf_range(0.52, 0.68)
+				drag = _splash_rng.randf_range(5.2, 6.0)
+			1:
+				size_mul = _splash_rng.randf_range(0.22, 0.34)
+				speed_mul = _splash_rng.randf_range(0.85, 1.15)
+				life = _splash_rng.randf_range(0.36, 0.51)
+				drag = _splash_rng.randf_range(5.8, 6.8)
+			2:
+				size_mul = _splash_rng.randf_range(0.12, 0.20)
+				speed_mul = _splash_rng.randf_range(1.15, 1.45)
+				life = _splash_rng.randf_range(0.20, 0.33)
+				drag = _splash_rng.randf_range(7.0, 8.5)
+		var d := Vector2.ZERO
+		var p := origin
+		var rr := base * size_mul
+		if wall:
+			var tang := Vector2(-wn.y, wn.x)
+			var spread := clampf(lerpf(-1.40, 1.40, sector) + bias * 0.6, -1.45, 1.45)
+			d = wn.rotated(spread)
+			p = origin + wn * (rr * 1.1 + 1.0) + tang * _splash_rng.randf_range(-0.35, 0.35) * base
+		else:
+			# Asymmetric forward fan with occasional wider side splashes.
+			var spread := lerpf(-1.30, 1.30, sector) + bias
+			if i >= large and _splash_rng.randf() < 0.10:
+				spread = signf(spread) * _splash_rng.randf_range(1.55, 2.0)
+			d = axis.rotated(spread)
+			p = origin + d * base * _splash_rng.randf_range(0.15, 0.40)
+		var vel := d * impulse * speed_mul
+		if inward:
+			var radial := axis.rotated(_splash_rng.randf_range(-PI, PI))
+			p = origin + radial * base * _splash_rng.randf_range(1.5, 2.2)
+			vel = (-radial + Vector2(-radial.y, radial.x) * (0.45 if swirl else 0.0)).normalized() * impulse * speed_mul * 0.7
+		_add_splash_drop(p, vel, rr, life, col, wall, wn, wd)
+		var drop: Dictionary = _splashes[-1]
+		drop["natural"] = true
+		drop["tier"] = tier
+		drop["drag"] = drag
+		drop["gravity"] = _splash_rng.randf_range(280.0, 400.0)
+		drop["last_angle"] = vel.angle()
+
+
 func _add_splash_drop(pos: Vector2, vel: Vector2, r0: float, life: float, col: Color, wall: bool, wn: Vector2, wd: float) -> void:
 	var drop_cap := mini(SPLASH_MAX_DROPS, maxi(4, max_active_splashes))
 	if _splashes.size() >= drop_cap:
@@ -1893,6 +1963,8 @@ func _add_splash_drop(pos: Vector2, vel: Vector2, r0: float, life: float, col: C
 		_splashes.remove_at(oi)
 	var st := 1.0 + clampf(vel.length() / 420.0, 0.0, 1.0) * 0.9
 	_splashes.append({
+		"retro_star": false,
+		"retro_phase": fposmod(atan2(vel.y, vel.x), TAU),
 		"pos": pos, "vel": vel, "r0": r0, "radius": r0, "stretch": st,
 		"age": 0.0, "life": life, "color": col, "wall": wall, "wn": wn, "wd": wd,
 	})
@@ -1902,8 +1974,14 @@ func _add_splash_core(pos: Vector2, r0: float, life: float, col: Color, wall: bo
 	var core_cap := maxi(2, max_active_splash_cores)
 	while _splash_cores.size() >= core_cap:
 		_splash_cores.remove_at(0)
-	_splash_cores.append({"pos": pos, "r0": r0, "age": 0.0, "life": life, "color": col,
-		"wall": wall, "wn": wn, "tang": Vector2(-wn.y, wn.x)})
+	var core := {"pos": pos, "r0": r0, "age": 0.0, "life": life, "color": col,
+		"wall": wall, "wn": wn, "tang": Vector2(-wn.y, wn.x)}
+	if low_cost_mode:
+		core["natural"] = true
+		core["life"] = 0.14
+		core["flash_life"] = _splash_rng.randf_range(0.09, 0.13)
+		core["flash_angle"] = _splash_rng.randf_range(-0.45, 0.45)
+	_splash_cores.append(core)
 
 
 ## Wall / obstacle impact: droplets fan out along the wall tangent and rebound a
@@ -1917,18 +1995,21 @@ func spawn_wall_splash(impact: Vector2, wn: Vector2, wd: float, speed: float, ra
 	var n := clampi(int(round(7.0 + 5.0 * s)), 8, 20)
 	var base := maxf(radius, 4.0)
 	var origin := wn * (wd + wall_flush_margin) + tang * impact.dot(tang)
-	for i in n:
-		var side := 1.0 if i % 2 == 0 else -1.0
-		var k := float(i / 2) / maxf(float(n / 2 - 1), 1.0) # 0..1 across the fan
-		# Elevation above the wall face: shallow runners along the wall → steep rebounds.
-		var elev := lerpf(0.12, 1.25, k) + _splash_rng.randf_range(-0.08, 0.08)
-		elev = clampf(elev, 0.08, 1.40)
-		var dir := (tang * side * cos(elev) + wn * sin(elev)).normalized()
-		var spd := (150.0 + 190.0 * s) * _splash_rng.randf_range(0.55, 1.15) * lerpf(1.15, 0.8, k)
-		var rr := base * _splash_rng.randf_range(0.20, 0.40) * lerpf(1.0, 1.25, clampf(s - 1.0, 0.0, 1.0))
-		var life := _splash_rng.randf_range(0.34, 0.58) * lerpf(1.0, 1.2, clampf(s - 1.0, 0.0, 1.0))
-		var p := origin + wn * (rr * 1.1 + 1.0) + tang * side * base * _splash_rng.randf_range(0.2, 0.9)
-		_add_splash_drop(p, dir * spd, rr, life, col, true, wn, wd)
+	if low_cost_mode:
+		_spawn_natural_splash(origin, wn, n, base, 320.0 + 340.0 * s, col, true, wn, wd)
+	else:
+		for i in n:
+			var side := 1.0 if i % 2 == 0 else -1.0
+			var k := float(i / 2) / maxf(float(n / 2 - 1), 1.0) # 0..1 across the fan
+			# Elevation above the wall face: shallow runners along the wall → steep rebounds.
+			var elev := lerpf(0.12, 1.25, k) + _splash_rng.randf_range(-0.08, 0.08)
+			elev = clampf(elev, 0.08, 1.40)
+			var dir := (tang * side * cos(elev) + wn * sin(elev)).normalized()
+			var spd := (150.0 + 190.0 * s) * _splash_rng.randf_range(0.55, 1.15) * lerpf(1.15, 0.8, k)
+			var rr := base * _splash_rng.randf_range(0.20, 0.40) * lerpf(1.0, 1.25, clampf(s - 1.0, 0.0, 1.0))
+			var life := _splash_rng.randf_range(0.34, 0.58) * lerpf(1.0, 1.2, clampf(s - 1.0, 0.0, 1.0))
+			var p := origin + wn * (rr * 1.1 + 1.0) + tang * side * base * _splash_rng.randf_range(0.2, 0.9)
+			_add_splash_drop(p, dir * spd, rr, life, col, true, wn, wd)
 	_add_splash_core(origin + wn * base * 0.35, base * (0.9 + 0.25 * s), 0.26, col, true, wn)
 	_append_splash_ring({"pos": origin + wn * 2.0, "r0": base * 0.6, "r1": base * (2.2 + 1.1 * s),
 		"age": 0.0, "life": 0.30, "color": col, "wall": true, "wn": wn})
@@ -1960,26 +2041,30 @@ func spawn_enemy_splash(hit_pos: Vector2, dir: Vector2, speed: float, radius: fl
 	var has_wall := not wp.is_empty()
 	var wn: Vector2 = wp.get("n", Vector2.ZERO)
 	var wd: float = float(wp.get("d", 0.0))
-	# Forward-deflected spray: momentum glances off the target surface to both sides.
-	var nf := clampi(int(round(4.0 + 3.0 * s)), 5, 12)
-	for i in nf:
-		var side := 1.0 if i % 2 == 0 else -1.0
-		if side != side0 and _splash_rng.randf() < 0.25:
-			side = side0
-		var spread := _splash_rng.randf_range(0.35, 1.05)
-		var d := (dir.rotated(side * spread) * 0.75 + tang * side * 0.45).normalized()
-		var spd := (190.0 + 230.0 * s) * _splash_rng.randf_range(0.6, 1.1)
-		var rr := base * _splash_rng.randf_range(0.22, 0.42)
-		_add_splash_drop(hit_pos + d * base * 0.3, d * spd, rr, _splash_rng.randf_range(0.36, 0.60), col, has_wall, wn, wd)
-	# Radial splash back toward the shooter / sideways.
-	var nr := clampi(int(round(4.0 + 2.5 * s)), 4, 10)
-	for i in nr:
-		var a := _splash_rng.randf_range(-1.35, 1.35)
-		var d := nrm.rotated(a)
-		var spd := (110.0 + 130.0 * s) * _splash_rng.randf_range(0.6, 1.15)
-		var rr := base * _splash_rng.randf_range(0.18, 0.36)
-		_add_splash_drop(hit_pos + d * base * 0.25, d * spd, rr, _splash_rng.randf_range(0.32, 0.52), col, has_wall, wn, wd)
-	_add_splash_core(hit_pos + nrm * base * 0.2, base * (0.85 + 0.25 * s), 0.22, col, false, nrm)
+	if low_cost_mode:
+		var natural_count := clampi(int(round(7.0 + 4.0 * s)), 7, 18)
+		_spawn_natural_splash(hit_pos, dir, natural_count, base, 320.0 + 330.0 * s, col, has_wall, wn, wd)
+	else:
+		# Forward-deflected spray: momentum glances off the target surface to both sides.
+		var nf := clampi(int(round(4.0 + 3.0 * s)), 5, 12)
+		for i in nf:
+			var side := 1.0 if i % 2 == 0 else -1.0
+			if side != side0 and _splash_rng.randf() < 0.25:
+				side = side0
+			var spread := _splash_rng.randf_range(0.35, 1.05)
+			var d := (dir.rotated(side * spread) * 0.75 + tang * side * 0.45).normalized()
+			var spd := (190.0 + 230.0 * s) * _splash_rng.randf_range(0.6, 1.1)
+			var rr := base * _splash_rng.randf_range(0.22, 0.42)
+			_add_splash_drop(hit_pos + d * base * 0.3, d * spd, rr, _splash_rng.randf_range(0.36, 0.60), col, has_wall, wn, wd)
+		# Radial splash back toward the shooter / sideways.
+		var nr := clampi(int(round(4.0 + 2.5 * s)), 4, 10)
+		for i in nr:
+			var a := _splash_rng.randf_range(-1.35, 1.35)
+			var d := nrm.rotated(a)
+			var spd := (110.0 + 130.0 * s) * _splash_rng.randf_range(0.6, 1.15)
+			var rr := base * _splash_rng.randf_range(0.18, 0.36)
+			_add_splash_drop(hit_pos + d * base * 0.25, d * spd, rr, _splash_rng.randf_range(0.32, 0.52), col, has_wall, wn, wd)
+	_add_splash_core(hit_pos + nrm * base * 0.2, base * (0.85 + 0.25 * s), 0.22, col, false, -dir if low_cost_mode else nrm)
 	_append_splash_ring({"pos": hit_pos, "r0": base * 0.5, "r1": base * (2.4 + 1.2 * s) + enemy_r * 0.15,
 		"age": 0.0, "life": 0.28, "color": col, "wall": false, "wn": nrm})
 	splash_enemy_events += 1
@@ -2038,12 +2123,15 @@ func _step_splashes(dt: float) -> void:
 		if age >= life:
 			continue
 		var v: Vector2 = d["vel"]
-		v *= exp(-3.6 * dt) ## air drag
-		v += Vector2(0.0, 160.0) * dt * clampf(age / life * 1.5, 0.0, 1.0) * 0.6 ## gentle settle
+		var natural := bool(d.get("natural", false))
+		v *= exp(-(float(d["drag"]) if natural else 3.6) * dt) ## air drag
+		v += Vector2(0.0, float(d["gravity"]) if natural else 160.0) * dt * clampf(age / life * 1.5, 0.0, 1.0) * 0.6 ## gentle settle
 		d["vel"] = v
 		d["pos"] = (d["pos"] as Vector2) + v * dt
+		if natural and v.length_squared() > 4.0:
+			d["last_angle"] = v.angle()
 		var t := age / life
-		var shrink := clampf((t - 0.25) / 0.75, 0.0, 1.0)
+		var shrink := clampf((t - (0.45 if natural else 0.25)) / (0.55 if natural else 0.75), 0.0, 1.0)
 		shrink = shrink * shrink * (3.0 - 2.0 * shrink)
 		d["radius"] = float(d["r0"]) * (1.0 - shrink)
 		d["stretch"] = 1.0 + clampf(v.length() / 420.0, 0.0, 1.0) * 0.9
@@ -3033,6 +3121,7 @@ class _OverlaySplashFx extends Node2D:
 		_on_low_cost_changed()
 
 const LOW_COST_MAX_BULLETS := 128
+var _lc_phase_serial := 0
 const LCRenderer = preload("res://scripts/combat/liquid_low_cost_renderer.gd")
 var _lc = null
 var _fx_cache: Dictionary = {} ## bullet id -> {"key": String, "fx": Dictionary}
@@ -3131,35 +3220,39 @@ func _prune_fx_cache(live_ids: Dictionary) -> void:
 			_fx_cache.erase(id)
 
 
-## Analytic streamlined teardrop: tail length (unit radii) and lateral squash.
-## Returns {"tail": float, "side": float, "along": float}.
+## Elastic water balloon: damped launch oscillation followed by gentle flight jelly.
+## along * side == 1, preserving the projected area throughout the deformation.
 func _lc_shape(st: Dictionary, speed: float, landing: bool, land_squash: float) -> Dictionary:
-	var s1 := clampf(speed / REF_SPEED, 0.0, 1.8)
-	var tail := 1.25 + 0.70 * s1
-	var launch: float = float(st.get("launch", 0.0))
-	tail += 0.38 * launch
-	var squash: float = float(st.get("squash", 0.0))
-	tail = lerpf(tail, 0.95, squash)
-	var side := 1.0 + 0.22 * squash
-	var along := 1.0 - 0.10 * squash
+	var age := maxf(float(st.get("age", 0.0)), 0.0)
+	var phase := float(st.get("phase", 0.0))
+	var speed_factor := clampf(speed / REF_SPEED, 0.0, 1.5)
+	var launch := 0.29 * exp(-4.8 * age) * cos(TAU * 2.8 * age)
+	var settle := smoothstep(0.12, 0.65, age)
+	var flight := (0.085 + 0.035 * speed_factor) * sin(TAU * 1.65 * age + phase)
+	var deform := launch + settle * flight
+	deform -= 0.12 * float(st.get("squash", 0.0))
+	if st.has("impact_age"):
+		var impact_t := maxf(age - float(st["impact_age"]), 0.0)
+		deform -= 0.24 * exp(-6.0 * impact_t) * cos(TAU * 3.0 * impact_t)
 	if landing:
-		side *= lerpf(1.0, 1.25, land_squash)
-		along *= lerpf(1.0, 0.72, land_squash)
-		tail = lerpf(tail, 0.95, land_squash)
-	return {"tail": tail, "side": side, "along": along}
+		deform = lerpf(deform, -0.26, clampf(land_squash, 0.0, 1.0))
+	deform = clampf(deform, -0.30, 0.30)
+	var along := exp(deform)
+	return {"variant": LCRenderer.variant_for_wobble(age, phase, speed),
+		"side": 1.0 / along, "along": along}
 
 
 func _lc_skin(dir: Vector2, shape: Dictionary, fx: Dictionary, seed_id: int) -> PackedFloat32Array:
 	var skin := PackedFloat32Array()
 	skin.resize(SKIN)
 	var a0 := dir.angle()
-	var tail: float = float(shape["tail"])
+	var variant: int = int(shape.get("variant", 0))
 	var side: float = float(shape["side"])
 	var along: float = float(shape["along"])
 	for i in SKIN:
 		var ang := float(i) / float(SKIN) * TAU
 		var phi := ang - a0
-		var r := LCRenderer.teardrop_radius(phi, tail)
+		var r := LCRenderer.balloon_radius(phi, variant)
 		# Anisotropic squash: scale along flight vs across it.
 		var c := cos(phi)
 		var s := sin(phi)
@@ -3181,8 +3274,10 @@ func _lc_state(b: Bullet, target_dir: Vector2, speed: float, dt: float, fx: Dict
 			var blob: SlimeBlobSim = old.get("blob")
 			if blob != null and is_instance_valid(blob):
 				blob.queue_free()
+		_lc_phase_serial = (_lc_phase_serial + 1) % 997
 		st = {"analytic": true, "dir": target_dir, "age": 0.0, "prev_speed": speed,
-			"launch": 1.0, "squash": 0.0, "blob": null}
+			"launch": 1.0, "squash": 0.0, "blob": null,
+			"phase": fposmod(float(_lc_phase_serial) * 2.399963, TAU)}
 	var follow := 1.0 - exp(-10.0 * maxf(dt, 0.0))
 	var lagged: Vector2 = st["dir"]
 	lagged = lagged.lerp(target_dir, follow)
@@ -3282,6 +3377,7 @@ func _detect_wall_impacts_low_cost(bullets: Array[Bullet]) -> void:
 			var st: Dictionary = _vis.get(id, {})
 			if not bool(st.get("wall_splash", false)):
 				st["wall_splash"] = true
+				st["impact_age"] = float(st.get("age", 0.0))
 				_vis[id] = st
 				spawn_wall_splash(b.global_position - wn * maxf(lead, 0.0), wn, wd, spd, b.radius, b.color)
 		elif lead <= WALL_IMPACT_GAP:
@@ -3293,28 +3389,34 @@ func _detect_wall_impacts_low_cost(bullets: Array[Bullet]) -> void:
 
 func _lc_bullet_item(b: Bullet, pos: Vector2, angle: float, radius: float, alpha: float, fx: Dictionary) -> Dictionary:
 	var st: Dictionary = _vis.get(b.get_instance_id(), {})
-	var shape: Dictionary = st.get("shape", {"tail": 1.2, "side": 1.0, "along": 1.0})
-	var tail: float = float(shape["tail"])
+	var shape: Dictionary = st.get("shape", {"variant": 0, "side": 1.0, "along": 1.0})
 	return {
 		"pos": pos,
 		"angle": angle,
-		"sx": radius * float(shape["along"]) * lerpf(1.0, 1.35, clampf((tail - 1.2) / 1.2, 0.0, 1.0)),
-		"sy": radius * float(shape["side"]) * lerpf(1.0, 0.86, clampf((tail - 1.2) / 1.2, 0.0, 1.0)),
-		"variant": LCRenderer.variant_for_tail(tail),
+		"sx": radius * float(shape["along"]),
+		"sy": radius * float(shape["side"]),
+		"variant": int(shape.get("variant", 0)),
 		"tint": fx.get("tint", b.color),
 		"rim": fx.get("rim_color", Color(0.85, 0.97, 1.0)),
 		"alpha": alpha,
 	}
 
 
-func _lc_drop_item(pos: Vector2, angle: float, radius: float, stretch: float, alpha: float, col: Color) -> Dictionary:
-	var sq := 1.0 / sqrt(maxf(stretch, 0.2))
+func _lc_bead_stretch(age: float, phase: float) -> float:
+	# Impact beads start compressed, then rebound into small round jelly drops.
+	var deform := -0.22 * exp(-3.5 * age) * cos(TAU * 3.2 * age)
+	deform += 0.035 * sin(TAU * 2.0 * age + phase)
+	return exp(clampf(deform, -0.26, 0.26))
+
+
+func _lc_drop_item(pos: Vector2, angle: float, radius: float, stretch: float, alpha: float, col: Color, variant: int = 0) -> Dictionary:
+	var along := clampf(stretch, 0.76, 1.32)
 	return {
 		"pos": pos,
 		"angle": angle,
-		"sx": radius * stretch * 0.8,
-		"sy": radius * sq * 0.9,
-		"variant": 0,
+		"sx": radius * 0.9 * along,
+		"sy": radius * 0.9 / along,
+		"variant": variant,
 		"tint": col,
 		"rim": col.lightened(0.55),
 		"alpha": alpha,
@@ -3323,21 +3425,58 @@ func _lc_drop_item(pos: Vector2, angle: float, radius: float, stretch: float, al
 
 func _lc_splash_items_world() -> Array:
 	var out: Array = []
+	var flashes: Array = []
 	for c in _splash_cores:
-		var t: float = clampf(float(c["age"]) / float(c["life"]), 0.0, 1.0)
-		var rad: float = float(c["r0"]) * lerpf(0.75, 1.25, t) * (1.0 - t * t)
-		if rad <= 0.5:
-			continue
-		var cd: Vector2 = c.get("tang", Vector2.RIGHT) if bool(c["wall"]) else Vector2.RIGHT
-		out.append({"world": c["pos"], "angle_w": cd.angle(), "radius": rad, "stretch": 1.6 if bool(c["wall"]) else 1.0,
-			"alpha": 1.0 - t * 0.6, "color": c["color"]})
+		var age := float(c["age"])
+		var t: float = clampf(age / float(c["life"]), 0.0, 1.0)
+		if bool(c.get("natural", false)):
+			# Flatten and spread on contact, then quickly hand over to flying beads.
+			var spread := lerpf(0.85, 1.18, clampf(t / 0.25, 0.0, 1.0))
+			var collapse := 1.0 - smoothstep(0.25, 1.0, t)
+			var rad := float(c["r0"]) * spread * collapse
+			var tangent: Vector2 = c.get("tang", Vector2.UP)
+			if rad > 0.5:
+				out.append({"world": c["pos"], "angle_w": tangent.angle(), "radius": rad,
+					"stretch": lerpf(1.48, 1.12, t), "variant": 4 if t < 0.5 else 0,
+					"alpha": 1.0 - smoothstep(0.55, 1.0, t), "color": c["color"], "core": true})
+			var flash_life := float(c["flash_life"])
+			if age < flash_life:
+				var ft := age / flash_life
+				var flash_rad := float(c["r0"]) * 0.62 * pow(1.0 - ft, 1.25)
+				if flash_rad > 0.5:
+					flashes.append({"world": c["pos"], "angle_w": float(c["flash_angle"]),
+						"radius": flash_rad, "stretch": 1.0, "alpha": 1.0,
+						"color": Color("F2EDE2"), "star": true})
+		else:
+			# A splash created before switching modes still renders as liquid.
+			var rad := float(c["r0"]) * (1.0 - t)
+			if rad > 0.5:
+				out.append({"world": c["pos"], "angle_w": 0.0, "radius": rad, "stretch": 1.0,
+					"alpha": 1.0 - t, "color": c["color"]})
 	var cap := maxi(1, max_active_splashes)
 	for d in _splashes:
 		if out.size() >= cap:
 			break
 		var v: Vector2 = d["vel"]
-		out.append({"world": d["pos"], "angle_w": v.angle() if v.length_squared() > 1.0 else 0.0,
-			"radius": float(d["radius"]), "stretch": float(d.get("stretch", 1.0)), "alpha": 1.0, "color": d["color"]})
+		var age := float(d.get("age", 0.0))
+		var phase := float(d.get("retro_phase", 0.0))
+		var natural := bool(d.get("natural", false))
+		var stretch := _lc_bead_stretch(age, phase)
+		var alpha := 1.0
+		var variant := LCRenderer.variant_for_wobble(age, phase)
+		if natural:
+			var motion := clampf(v.length() / 2200.0, 0.0, 0.27) * exp(-age * 5.0)
+			var rebound := -0.09 * sin(TAU * 4.2 * age) * exp(-age * 8.0)
+			stretch = exp(clampf(motion + rebound, -0.18, 0.27))
+			var t := age / maxf(float(d["life"]), 0.01)
+			alpha = 1.0 - smoothstep(0.55, 1.0, t)
+			if t > 0.25:
+				variant = 0
+		out.append({"world": d["pos"],
+			"angle_w": float(d.get("last_angle", v.angle() if v.length_squared() > 1.0 else 0.0)),
+			"radius": float(d["radius"]) * 1.15, "stretch": stretch,
+			"variant": variant, "alpha": alpha, "color": d["color"], "star": false})
+	out.append_array(flashes)
 	return out
 
 
@@ -3346,12 +3485,22 @@ func _draw_low_cost_2d(bullets: Array[Bullet]) -> void:
 	lc.ensure_2d()
 	var items: Array = []
 	for s in _lc_splash_items_world():
-		items.append(_lc_drop_item(to_local(s["world"]), float(s["angle_w"]) + global_rotation, float(s["radius"]),
-			float(s["stretch"]), float(s["alpha"]), s["color"]))
+		var splash_item := _lc_drop_item(to_local(s["world"]), float(s["angle_w"]) + global_rotation, float(s["radius"]),
+			float(s["stretch"]), float(s["alpha"]), s["color"], int(s.get("variant", 0)))
+		if bool(s.get("star", false)):
+			splash_item["variant"] = LCRenderer.STAR_VARIANT
+		elif bool(s.get("core", false)):
+			var core_base := sqrt(float(splash_item["sx"]) * float(splash_item["sy"]))
+			var core_stretch := float(s["stretch"])
+			splash_item["sx"] = core_base * core_stretch
+			splash_item["sy"] = core_base / core_stretch
+		items.append(splash_item)
 	for d in _drops:
 		var dd: Vector2 = d.get("dir", Vector2.RIGHT)
-		items.append(_lc_drop_item(to_local(_drop_center(d)), dd.angle(), _drop_radius(d), 1.15,
-			float(d.get("opacity", 1.0)), d["color"]))
+		var bead_age := float(d.get("age", 0.0))
+		var bead_phase := fposmod(dd.angle(), TAU)
+		items.append(_lc_drop_item(to_local(_drop_center(d)), dd.angle(), _drop_radius(d), _lc_bead_stretch(bead_age, bead_phase),
+			float(d.get("opacity", 1.0)), d["color"], LCRenderer.variant_for_wobble(bead_age, bead_phase)))
 	var lod_r: float = float(_last_density_lod["radius_mul"])
 	var lod_a: float = float(_last_density_lod["opacity_mul"])
 	var n := 0
@@ -3433,8 +3582,16 @@ func _update_overlay_low_cost() -> void:
 		var js := overlay_jacobian(sw)
 		var sc := sqrt(absf(js.x.x * js.y.y - js.y.x * js.x.y))
 		var sd := _screen_dir(js, Vector2.from_angle(float(s["angle_w"])))
-		items.append(_lc_drop_item(prs["screen"], sd.angle(), float(s["radius"]) * sc, float(s["stretch"]),
-			float(s["alpha"]), s["color"]))
+		var splash_item := _lc_drop_item(prs["screen"], sd.angle(),
+			float(s["radius"]) * sc, float(s["stretch"]), float(s["alpha"]), s["color"], int(s.get("variant", 0)))
+		if bool(s.get("star", false)):
+			splash_item["variant"] = LCRenderer.STAR_VARIANT
+		elif bool(s.get("core", false)):
+			var core_base := sqrt(float(splash_item["sx"]) * float(splash_item["sy"]))
+			var core_stretch := float(s["stretch"])
+			splash_item["sx"] = core_base * core_stretch
+			splash_item["sy"] = core_base / core_stretch
+		items.append(splash_item)
 	overlay_splash_count = items.size()
 	for d in _drops:
 		var dc := to_global(_drop_center(d))
@@ -3445,8 +3602,10 @@ func _update_overlay_low_cost() -> void:
 		var scd := sqrt(absf(jd.x.x * jd.y.y - jd.y.x * jd.x.y))
 		var dd: Vector2 = d.get("dir", Vector2.RIGHT)
 		dd = dd.normalized() if dd.length_squared() > 0.0001 else Vector2.RIGHT
-		items.append(_lc_drop_item(prd["screen"], _screen_dir(jd, dd).angle(), _drop_radius(d) * scd, 1.15,
-			float(d.get("opacity", 1.0)), d["color"]))
+		var bead_age := float(d.get("age", 0.0))
+		var bead_phase := fposmod(dd.angle(), TAU)
+		items.append(_lc_drop_item(prd["screen"], _screen_dir(jd, dd).angle(), _drop_radius(d) * scd, _lc_bead_stretch(bead_age, bead_phase),
+			float(d.get("opacity", 1.0)), d["color"], LCRenderer.variant_for_wobble(bead_age, bead_phase)))
 	var tether_nodes: Array = []
 	for ci in mini(candidates.size(), LOW_COST_MAX_BULLETS):
 		var cand: Dictionary = candidates[ci]

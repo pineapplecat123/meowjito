@@ -3,12 +3,12 @@ extends RefCounted
 
 ## Low-overhead liquid bullet renderer.
 ## Draws every bullet / burst bead / splash droplet as one instance of a
-## pre-baked glossy teardrop sprite inside a single MultiMeshInstance2D per layer
+## pre-baked cartoon water-balloon sprite inside a single MultiMeshInstance2D per layer
 ## (one draw call), instead of a fullscreen metaball shader that loops over up to
 ## 32 bullets x 16 polar skin samples (+ refraction taps) for every covered pixel.
-## The atlas is baked once on the CPU: a 4x4 grid of teardrop variants whose
-## tail length grows with the variant index, so speed elongation / launch stretch
-## / stop squash are expressed by picking a variant + anisotropic instance scale.
+## The atlas is baked once on the CPU: a 4x4 grid of rounded water-balloon
+## variants. Variant 0 is a circle; the others are smooth jelly wobble phases.
+## Area-preserving instance scaling supplies the launch and flight elasticity.
 
 const ATLAS_COLS := 4
 const VARIANTS := 16
@@ -18,6 +18,8 @@ const UNIT_PX := 15.0
 ## Cell centre (droplet body centre) offsets in cell pixels.
 const CENTER := Vector2(36.0, 32.0)
 const MAX_INSTANCES := 256
+const STAR_VARIANT := 16
+const BAYER4 := [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
 
 var field: Node = null
 var atlas: ImageTexture = null
@@ -37,29 +39,51 @@ func setup(p_field: Node) -> void:
 	field = p_field
 
 
-static func tail_len_for_variant(v: int) -> float:
-	return 0.95 + 1.25 * float(v) / float(VARIANTS - 1)
+static func balloon_radius(phi: float, variant: int) -> float:
+	if variant == 0:
+		return 1.0
+	var phase := TAU * float(variant) / float(VARIANTS)
+	var envelope := sin(phase * 0.5)
+	var wave := 0.075 * cos(2.0 * phi) * cos(phase)
+	wave += 0.055 * cos(3.0 * phi - phase)
+	wave += 0.025 * sin(2.0 * phi + phase)
+	return 1.0 + envelope * wave
 
 
-static func variant_for_tail(tail_len: float) -> int:
-	var t := clampf((tail_len - 0.95) / 1.25, 0.0, 1.0)
-	return clampi(int(round(t * float(VARIANTS - 1))), 0, VARIANTS - 1)
+static func variant_for_wobble(age: float, phase: float, speed: float = 0.0) -> int:
+	var rate := 1.35 + 0.45 * clampf(speed / 560.0, 0.0, 1.5)
+	var cycle := fposmod(age * rate + phase / TAU, 1.0)
+	return int(floor(cycle * float(VARIANTS))) % VARIANTS
 
 
-## Polar radius (in unit radii) of the baked teardrop. phi = 0 is the nose (+X).
-static func teardrop_radius(phi: float, tail_len: float) -> float:
-	var c := cos(phi)
-	var rear := clampf(-c, 0.0, 1.0)
-	var nose := clampf(c, 0.0, 1.0)
-	var r := 1.0
-	# Rounded, full leading head.
-	r += 0.05 * nose * nose
-	# Streamlined tail: pulled backwards, pinched toward the centreline.
-	r += (tail_len - 1.0) * pow(rear, 1.1) * 1.15
-	# Gentle flank pinch only: keep the tail a readable, juicy liquid tongue.
-	var pinch := 0.16 * rear * rear * clampf((tail_len - 0.9) / 1.3, 0.0, 1.0)
-	r *= 1.0 - pinch * (1.0 - rear)
-	return maxf(r, 0.35)
+static func _inside_distance(x: float, y: float, variant: int) -> float:
+	var rr := sqrt(x * x + y * y)
+	if rr < 0.00001:
+		return 1.0
+	return balloon_radius(atan2(y, x), variant) - rr
+
+
+## Map every runtime cocktail colour to a distinct retro printing ink.
+## Done once per instance on upload, keeping palette selection out of the fragment shader.
+static func retro_ink(tint: Color) -> Color:
+	var c := Color(clampf(tint.r, 0.0, 1.0), clampf(tint.g, 0.0, 1.0), clampf(tint.b, 0.0, 1.0))
+	var chroma := maxf(c.r, maxf(c.g, c.b)) - minf(c.r, minf(c.g, c.b))
+	if chroma < 0.10:
+		return Color("F2EDE2") if c.v >= 0.45 else Color("756C41")
+	var h := c.h * 360.0
+	if h < 32.0 or h >= 350.0:
+		return Color("E64A26")
+	if h < 76.0:
+		return Color("CCB356")
+	if h < 160.0:
+		return Color("5E8547")
+	if h < 235.0:
+		if h >= 185.0 and c.s < 0.32:
+			return Color("76A6B8")
+		return Color("3E8E9E")
+	if h < 290.0:
+		return Color("6E4C8A")
+	return Color("C77C91")
 
 
 func ensure_atlas() -> void:
@@ -68,20 +92,16 @@ func ensure_atlas() -> void:
 	var t0 := Time.get_ticks_usec()
 	var size := ATLAS_COLS * CELL
 	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
-	var light := Vector2(-0.40, -0.80).normalized()
-	var l3 := Vector3(light.x, light.y, 0.65).normalized()
-	var h3 := (l3 + Vector3(0, 0, 1)).normalized()
 	for v in VARIANTS:
 		var ox := (v % ATLAS_COLS) * CELL
 		var oy := (v / ATLAS_COLS) * CELL
-		var tail := tail_len_for_variant(v)
 		# Precompute boundary radius per angle (fine table).
 		var table := PackedFloat32Array()
 		var tn := 256
 		table.resize(tn)
 		for k in tn:
 			var a := -PI + TAU * float(k) / float(tn)
-			table[k] = teardrop_radius(a, tail)
+			table[k] = balloon_radius(a, v)
 		for py in CELL:
 			for px in CELL:
 				var lx := (float(px) + 0.5 - CENTER.x) / UNIT_PX
@@ -94,32 +114,34 @@ func ensure_atlas() -> void:
 				var fr := fk - floorf(fk)
 				var rb: float = lerpf(table[k0], table[k1], fr)
 				var nd := rr / rb
-				var aa := 1.2 / UNIT_PX / rb
-				var cover := 1.0 - smoothstep(1.0 - aa, 1.0 + aa, nd)
-				if cover <= 0.002:
+				if nd > 1.0:
 					continue
-				# Hemisphere normal for glossy 3D droplet shading.
-				var q := Vector2(lx, ly) / rb
-				var z := sqrt(maxf(0.0, 1.0 - minf(q.length_squared(), 1.0)))
-				var n3 := Vector3(q.x, q.y, z + 0.001).normalized()
-				var core := 1.0 - smoothstep(0.0, 0.75, nd)
-				var body := lerpf(0.80, 1.12, core) + 0.20 * core
-				var lit := clampf(n3.dot(l3), 0.0, 1.0)
-				body *= lerpf(0.86, 1.04, lit)
-				# Meniscus rim band.
-				var men := smoothstep(1.0 - 0.075, 1.0 - 0.012, nd) * (1.0 - smoothstep(0.985, 1.0 + aa, nd))
-				# Shadow-side inner bounce.
-				var n2 := Vector2(lx, ly).normalized() if rr > 0.0001 else Vector2(0, -1)
-				var away := clampf(n2.dot(-light), 0.0, 1.0)
-				var bounce := smoothstep(0.62, 0.86, nd) * (1.0 - smoothstep(0.88, 0.98, nd)) * pow(away, 1.6)
-				var ndh := clampf(n3.dot(h3), 0.0, 1.0)
-				var spec := pow(ndh, 90.0) * 1.0 + pow(ndh, 300.0) * 0.8
-				spec *= smoothstep(1.0, 0.88, nd)
-				# Small secondary glint on the tail shoulder.
-				var g := Vector2(lx + 0.35, ly - 0.38).length()
-				var glint := (1.0 - smoothstep(0.05, 0.13, g)) * 0.55
-				var white := clampf(spec + glint + bounce * 0.45, 0.0, 1.0)
-				img.set_pixel(ox + px, oy + py, Color(clampf(body / 1.35, 0.0, 1.0), white, clampf(men, 0.0, 1.0), cover))
+				# Hard-edged retro print: binary coverage, ink, cel shadow and highlight.
+				var inside := (rb - rr) * UNIT_PX
+				var ink := 1.0 if inside <= 2.8 else 0.0
+				var shifted := _inside_distance(lx - 0.10, ly + 0.38, v)
+				var shadow := 1.0 if shifted < 0.0 else 0.0
+				# A narrow ordered-dither band just above the flat shadow crescent.
+				# 2x2 atlas-pixel blocks keep the print dots readable on portrait screens.
+				if shifted >= 0.0 and shifted < 0.20:
+					var bx := (px / 2) % 4
+					var by := (py / 2) % 4
+					var threshold := (float(BAYER4[by * 4 + bx]) + 0.5) / 16.0
+					var density := 0.75 * (1.0 - shifted / 0.20)
+					if density > threshold:
+						shadow = 1.0
+				var body := 0.78 if shadow > 0.5 else 1.0
+
+				var p := Vector2(lx, ly)
+				var theta := atan2(ly, lx)
+				var arc_theta := clampf(theta, -1.36, -0.84)
+				var arc_point := Vector2(cos(arc_theta), sin(arc_theta)) * 0.57
+				var arc_t := (arc_theta + 1.36) / 0.52
+				var brush := 0.105 + 0.055 * sin(arc_t * PI)
+				var bean := p.distance_to(arc_point) <= brush
+				var dot := p.distance_to(Vector2(0.57, -0.16)) <= 0.125
+				var highlight := 1.0 if (bean or dot) and ink < 0.5 else 0.0
+				img.set_pixel(ox + px, oy + py, Color(body, highlight, ink, 1.0))
 	atlas = ImageTexture.create_from_image(img)
 	material = ShaderMaterial.new()
 	material.shader = load("res://shaders/bullet_liquid_sprite.gdshader") as Shader
@@ -137,10 +159,20 @@ func _make_mm(parent: Node, node_name: String) -> MultiMeshInstance2D:
 	var quad := QuadMesh.new()
 	quad.size = Vector2(float(CELL) / UNIT_PX, float(CELL) / UNIT_PX)
 	quad.center_offset = Vector3((float(CELL) * 0.5 - CENTER.x) / UNIT_PX, (float(CELL) * 0.5 - CENTER.y) / UNIT_PX, 0.0)
-	mm.mesh = quad
+	# Godot's QuadMesh maps V downward in 3D; flip V for the 2D canvas so the
+	# painted highlight stays above the lower cel shadow. Done once per batch.
+	var arrays := quad.get_mesh_arrays()
+	var uvs: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+	for i in uvs.size():
+		uvs[i] = Vector2(uvs[i].x, 1.0 - uvs[i].y)
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	var canvas_quad := ArrayMesh.new()
+	canvas_quad.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mm.mesh = canvas_quad
 	mm.instance_count = 0
 	mmi.multimesh = mm
 	mmi.texture = atlas
+	mmi.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	mmi.material = material
 	mmi.visible = false
 	parent.add_child(mmi)
@@ -179,7 +211,7 @@ func upload(mmi: MultiMeshInstance2D, items: Array) -> int:
 		var v: int = int(it["variant"])
 		var xf := Transform2D(float(it["angle"]), Vector2.ZERO).scaled_local(Vector2(float(it["sx"]), float(it["sy"])))
 		var p: Vector2 = it["pos"]
-		var tint: Color = it["tint"]
+		var tint: Color = retro_ink(it["tint"] as Color)
 		var rim: Color = it["rim"]
 		mm.set_instance_transform_2d(i, Transform2D(xf.x, xf.y, p))
 		mm.set_instance_color(i, Color(tint.r, tint.g, tint.b, float(it["alpha"])))
@@ -189,7 +221,11 @@ func upload(mmi: MultiMeshInstance2D, items: Array) -> int:
 
 
 func hide_all() -> void:
-	if mm_2d != null and is_instance_valid(mm_2d):
-		mm_2d.visible = false
-	if mm_ov != null and is_instance_valid(mm_ov):
-		mm_ov.visible = false
+	for mmi in [mm_2d, mm_ov]:
+		if mmi != null and is_instance_valid(mmi):
+			(mmi as MultiMeshInstance2D).visible = false
+			var mm := (mmi as MultiMeshInstance2D).multimesh
+			if mm != null:
+				mm.visible_instance_count = 0
+	last_items_2d = []
+	last_items_ov = []

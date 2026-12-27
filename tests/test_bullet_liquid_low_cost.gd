@@ -1,5 +1,5 @@
 extends GutTest
-## Low-overhead liquid bullets: analytic teardrop skin, no SlimeBlobSim, FX cache,
+## Low-overhead liquid bullets: analytic elastic water-balloon skin, no SlimeBlobSim, FX cache,
 ## batched pre-baked sprite rendering on the 2D field and the 3D perspective overlay.
 
 const DT := 0.016
@@ -44,6 +44,11 @@ func _stage_world(low: bool) -> Dictionary:
 
 
 func test_gameplay_defaults_to_low_cost_and_is_toggleable() -> void:
+	# Isolate from the player's saved 「高级液体效果」 setting.
+	var prev_cfg := GameSettings.path_override
+	GameSettings.path_override = "user://test_low_cost_default_tmp.cfg"
+	if FileAccess.file_exists(GameSettings.path_override):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(GameSettings.path_override))
 	var main: Node = load("res://scenes/main.tscn").instantiate()
 	add_child_autofree(main)
 	await get_tree().process_frame
@@ -59,6 +64,9 @@ func test_gameplay_defaults_to_low_cost_and_is_toggleable() -> void:
 	assert_false(field.low_cost_mode, "full soft-body mode can be restored explicitly")
 	field.set_low_cost_mode(true)
 	assert_true(field.low_cost_mode)
+	if FileAccess.file_exists(GameSettings.path_override):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(GameSettings.path_override))
+	GameSettings.path_override = prev_cfg
 
 
 func test_low_cost_allocates_zero_slime_blobs() -> void:
@@ -83,24 +91,47 @@ func test_low_cost_allocates_zero_slime_blobs() -> void:
 	assert_eq(field.soft_blob_count(), 32, "full mode still seeds soft blobs (budget 32)")
 
 
-func test_analytic_teardrop_is_streamlined_and_speed_elongated() -> void:
+func test_water_balloons_launch_rebound_and_keep_wobbling() -> void:
 	var w := _world(true)
 	var field: BulletLiquidField = w["field"]
-	var slow := _spawn(w["root"], Vector2(200, 200), Vector2.RIGHT * 160.0)
-	var fast := _spawn(w["root"], Vector2(200, 400), Vector2.RIGHT * 900.0)
-	for _f in 30:
+	var a := _spawn(w["root"], Vector2(200, 200), Vector2.RIGHT * 520.0)
+	var b := _spawn(w["root"], Vector2(200, 400), Vector2.UP * 520.0)
+	field._sync_field(DT)
+	var first: Dictionary = field._vis[a.get_instance_id()]["shape"]
+	assert_gt(float(first["along"]), 1.2, "launch starts with a visible elastic stretch")
+	var launch_min := 10.0
+	var launch_max := 0.0
+	var flight_min := 10.0
+	var flight_max := 0.0
+	var variants := {}
+	var different := false
+	for f in 120:
 		field._sync_field(DT)
-	var ss: PackedFloat32Array = field._vis[slow.get_instance_id()]["skin"]
-	var fs: PackedFloat32Array = field._vis[fast.get_instance_id()]["skin"]
-	# skin[i] at angle i/16*TAU: index 0 = +X (nose), index 8 = -X (tail).
-	assert_gt(fs[8], fs[0], "tail longer than nose (streamlined teardrop, nose along +velocity)")
-	assert_gt(fs[8], ss[8] + 0.15, "faster bullets stretch a longer tail")
-	var up := _spawn(w["root"], Vector2(500, 300), Vector2.UP * 700.0)
-	for _f in 30:
-		field._sync_field(DT)
-	var us: PackedFloat32Array = field._vis[up.get_instance_id()]["skin"]
-	# UP = angle -PI/2 -> index 12 is nose, index 4 is tail.
-	assert_gt(us[4], us[12], "teardrop tail trails opposite the velocity for upward flight")
+		var sa: Dictionary = field._vis[a.get_instance_id()]
+		var sb: Dictionary = field._vis[b.get_instance_id()]
+		var shape: Dictionary = sa["shape"]
+		var along := float(shape["along"])
+		var side := float(shape["side"])
+		assert_almost_eq(along * side, 1.0, 0.0001, "squash and stretch preserve area")
+		assert_between(along, 0.73, 1.36, "deformation stays plump")
+		if f < 35:
+			launch_min = minf(launch_min, along)
+			launch_max = maxf(launch_max, along)
+		if f >= 60:
+			flight_min = minf(flight_min, along)
+			flight_max = maxf(flight_max, along)
+			variants[int(shape["variant"])] = true
+		if absf(along - float(sb["shape"]["along"])) > 0.02:
+			different = true
+		var skin: PackedFloat32Array = sa["skin"]
+		for radius in skin:
+			assert_between(radius, 0.65, 1.55, "analytic skin remains a full rounded balloon")
+	assert_lt(launch_min, 0.9, "launch stretch rebounds into compression")
+	assert_gt(launch_max - launch_min, 0.35, "launch pulse is clearly visible")
+	assert_gt(flight_max - flight_min, 0.12, "flight retains a gentle jelly oscillation")
+	assert_lt(flight_max - flight_min, launch_max - launch_min, "launch oscillation damps into flight")
+	assert_gte(variants.size(), 5, "flight cycles through wobble variants")
+	assert_true(different, "individual balloons wobble with independent phases")
 
 
 func test_fx_profile_cache_hits_and_invalidates_on_meta_change() -> void:
@@ -148,7 +179,7 @@ func test_low_cost_overlay_uses_sprite_batch_not_fullscreen_shader() -> void:
 	assert_eq(mm.material.shader.resource_path, "res://shaders/bullet_liquid_sprite.gdshader")
 	assert_false(field._ov_rect.visible, "fullscreen metaball rect hidden in low-cost mode")
 	assert_eq(field.soft_blob_count(), 0)
-	# Velocity-aligned teardrop orientation + cocktail tint per instance.
+	# Velocity-aligned balloon orientation + cocktail tint per instance.
 	var tints := {}
 	for ob in field.overlay_bullets:
 		var b: Bullet = instance_from_id(int(ob["id"]))
@@ -172,7 +203,7 @@ func test_low_cost_overlay_uses_sprite_batch_not_fullscreen_shader() -> void:
 			var s: Vector2 = ob["screen"]
 			if s.distance_to(it["pos"]) < 0.5:
 				matched = true
-				assert_gt(nose_dir.dot(ob["nose"]), 0.98, "sprite instance rotated to teardrop nose")
+				assert_gt(nose_dir.dot(ob["nose"]), 0.98, "sprite instance rotated to balloon flight direction")
 		assert_true(matched, "sprite instance sits on a projected bullet")
 	assert_gte(cols.size(), 3, "sprite instances carry distinct cocktail colours")
 
@@ -225,3 +256,460 @@ func test_low_cost_wall_impact_still_splashes() -> void:
 		field._sync_field(DT)
 	assert_gt(field.splash_wall_events, 0, "wall impact splash fires without a soft ring")
 	assert_true(b.is_in_flight())
+
+func test_balloon_variants_are_full_rounded_and_tailless() -> void:
+	var unique := {}
+	for v in LiquidLowCostRenderer.VARIANTS:
+		var area := 0.0
+		var samples := 180
+		var contour := PackedVector2Array()
+		for k in samples:
+			var phi := TAU * float(k) / float(samples)
+			var r := LiquidLowCostRenderer.balloon_radius(phi, v)
+			assert_between(r, 0.84, 1.16, "variant %d: contour stays close to a circle" % v)
+			if v == 0:
+				assert_almost_eq(r, 1.0, 0.0001, "base variant is a perfect circle")
+			area += 0.5 * r * r * TAU / float(samples)
+			contour.append(Vector2.from_angle(phi) * r)
+		assert_almost_eq(area / PI, 1.0, 0.025, "variant %d: baked wobble nearly preserves area" % v)
+		var convex := true
+		for k in samples:
+			var p0 := contour[(k - 1 + samples) % samples]
+			var p1 := contour[k]
+			var p2 := contour[(k + 1) % samples]
+			if (p1 - p0).cross(p2 - p1) <= 0.0:
+				convex = false
+		assert_true(convex, "variant %d: smooth convex outline without a pointed tail" % v)
+		unique[snappedf(LiquidLowCostRenderer.balloon_radius(0.0, v), 0.0001)] = true
+	assert_gte(unique.size(), 10, "atlas contains distinct wobble phases")
+
+
+func test_all_baked_balloons_fit_atlas_cells_with_front_highlights() -> void:
+	var renderer := LiquidLowCostRenderer.new()
+	renderer.ensure_atlas()
+	var img := renderer.atlas.get_image()
+	assert_not_null(img)
+	var cell := LiquidLowCostRenderer.CELL
+	for v in LiquidLowCostRenderer.VARIANTS:
+		var ox := (v % LiquidLowCostRenderer.ATLAS_COLS) * cell
+		var oy := (v / LiquidLowCostRenderer.ATLAS_COLS) * cell
+		var edge_clear := true
+		var visible := 0
+		var peak_light := 0.0
+		var peak_x := 0.0
+		for y in cell:
+			for x in cell:
+				var pixel := img.get_pixel(ox + x, oy + y)
+				if x < 2 or y < 2 or x >= cell - 2 or y >= cell - 2:
+					if pixel.a > 0.0:
+						edge_clear = false
+				if pixel.a > 0.0:
+					visible += 1
+				var lx := (float(x) + 0.5 - LiquidLowCostRenderer.CENTER.x) / LiquidLowCostRenderer.UNIT_PX
+				if pixel.g * pixel.a > peak_light:
+					peak_light = pixel.g * pixel.a
+					peak_x = lx
+		assert_true(edge_clear, "variant %d: two-pixel transparent border around atlas cell" % v)
+		assert_gt(visible, 100, "variant %d: droplet was baked" % v)
+		assert_gt(peak_light, 0.5, "variant %d: has a painted toon highlight" % v)
+		assert_gt(peak_x, 0.0, "variant %d: brightest highlight is on the leading head" % v)
+
+
+func test_balloon_orientation_in_2d_and_3d_overlay() -> void:
+	var w := _stage_world(true)
+	var field: BulletLiquidField = w["field"]
+	var dirs := [Vector2.RIGHT, Vector2(1, -1), Vector2.UP, Vector2.LEFT, Vector2.DOWN, Vector2(0.6, 1)]
+	var w2 := _world(true)
+	var field2: BulletLiquidField = w2["field"]
+	var bullets: Array[Bullet] = []
+	for i in dirs.size():
+		var d: Vector2 = (dirs[i] as Vector2).normalized()
+		bullets.append(_spawn(w["root"], Vector2(500 + i * 45, 360), d * 1200.0))
+		_spawn(w2["root"], Vector2(500 + i * 45, 360), d * 1200.0)
+	for _f in 20:
+		field._sync_field(DT)
+		field2._sync_field(DT)
+		field._update_perspective_overlay()
+	var renderer: LiquidLowCostRenderer = field2._lc
+	assert_eq(renderer.last_items_2d.size(), bullets.size())
+	assert_eq(field._lc.last_items_ov.size(), bullets.size())
+	var quad := renderer.mm_2d.multimesh.mesh as Mesh
+	assert_not_null(quad)
+	var arrays := quad.surface_get_arrays(0)
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var uvs: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+	for i in vertices.size():
+		var local := (uvs[i] * float(LiquidLowCostRenderer.CELL) - LiquidLowCostRenderer.CENTER) / LiquidLowCostRenderer.UNIT_PX
+		assert_almost_eq(vertices[i].x, local.x, 0.001,
+			"atlas +X maps to the quad's leading +X")
+		assert_almost_eq(vertices[i].y, local.y, 0.001,
+			"atlas upper side maps to the upper side of the displayed droplet")
+	for i in mini(bullets.size(), renderer.last_items_2d.size()):
+		var b := bullets[i]
+		var it: Dictionary = renderer.last_items_2d[i]
+		assert_gt(Vector2.from_angle(float(it["angle"])).dot(b.velocity.normalized()), 0.999, "2D nose follows velocity")
+		assert_gt(float(it["sx"]), 0.0)
+		assert_gt(float(it["sy"]), 0.0)
+		assert_between(int(it["variant"]), 0, LiquidLowCostRenderer.VARIANTS - 1, "balloon uses a baked wobble variant")
+		var ratio := float(it["sx"]) / float(it["sy"])
+		assert_between(ratio, 0.54, 1.83, "rendered balloon stays plump in 2D")
+		var found_2d := false
+		for id in field2._vis:
+			var shape: Dictionary = field2._vis[id]["shape"]
+			if absf(float(shape["along"]) / float(shape["side"]) - ratio) < 0.001:
+				found_2d = true
+				var base_r := sqrt(float(it["sx"]) * float(it["sy"]))
+				assert_almost_eq(float(it["sx"]), base_r * float(shape["along"]), 0.001, "rendered balloon preserves area")
+		assert_true(found_2d, "rendered deformation matches the balloon state")
+	for ob in field.overlay_bullets:
+		var wp: Vector2 = ob["world"]
+		var b: Bullet = null
+		for candidate in bullets:
+			if candidate.get_instance_id() == int(ob["id"]):
+				b = candidate
+		assert_not_null(b)
+		if b == null:
+			continue
+		var p0 := field.project_world_to_overlay(wp)
+		var p1 := field.project_world_to_overlay(wp + b.velocity.normalized() * 2.0)
+		var projected := ((p1["screen"] as Vector2) - (p0["screen"] as Vector2)).normalized()
+		var found := false
+		for it in field._lc.last_items_ov:
+			if (it["pos"] as Vector2).distance_to(ob["screen"]) < 0.01:
+				found = true
+				assert_gt(Vector2.from_angle(float(it["angle"])).dot(projected), 0.99, "3D overlay nose follows projected velocity")
+		assert_true(found, "overlay bullet has a sprite instance")
+
+
+func test_baked_balloons_have_ink_outline_cel_shadow_and_toon_highlight() -> void:
+	var renderer := LiquidLowCostRenderer.new()
+	renderer.ensure_atlas()
+	var img := renderer.atlas.get_image()
+	var cell := LiquidLowCostRenderer.CELL
+	assert_eq(img.get_size(), Vector2i(cell * 4, cell * 4))
+	for v in LiquidLowCostRenderer.VARIANTS:
+		var ox := (v % LiquidLowCostRenderer.ATLAS_COLS) * cell
+		var oy := (v / LiquidLowCostRenderer.ATLAS_COLS) * cell
+		var length := LiquidLowCostRenderer.balloon_radius(PI, v)
+		var edge_count := 0
+		var inked_edges := 0
+		var interior_ink := 0
+		var highlights := 0
+		var front_highlights := 0
+		var upper_highlights := 0
+		var highlight_on_ink := 0
+		var flat_lit := 0
+		var lower_shadow := 0
+		var upper_shadow := 0
+		for y in cell:
+			for x in cell:
+				var pixel := img.get_pixel(ox + x, oy + y)
+				if pixel.a <= 0.0:
+					continue
+				var lx := (float(x) + 0.5 - LiquidLowCostRenderer.CENTER.x) / LiquidLowCostRenderer.UNIT_PX
+				var ly := (float(y) + 0.5 - LiquidLowCostRenderer.CENTER.y) / LiquidLowCostRenderer.UNIT_PX
+				var nd := Vector2(lx, ly).length() / LiquidLowCostRenderer.balloon_radius(atan2(ly, lx), v)
+				if pixel.a > 0.3 and nd >= 0.97:
+					edge_count += 1
+					if pixel.b > 0.8:
+						inked_edges += 1
+				if nd < 0.45 and pixel.b > 0.1:
+					interior_ink += 1
+				if pixel.g > 0.5:
+					highlights += 1
+					if lx > 0.0:
+						front_highlights += 1
+					if ly < 0.0:
+						upper_highlights += 1
+					if pixel.b > 0.5:
+						highlight_on_ink += 1
+				if pixel.a > 0.9 and pixel.b < 0.1:
+					if pixel.r > 0.98:
+						flat_lit += 1
+					elif pixel.r < 0.85:
+						if ly > 0.0:
+							lower_shadow += 1
+						else:
+							upper_shadow += 1
+		assert_gt(edge_count, 20, "variant %d: silhouette edge exists" % v)
+		assert_gte(float(inked_edges), float(edge_count) * 0.9, "variant %d: dark ink follows the silhouette" % v)
+		assert_eq(interior_ink, 0, "variant %d: ink stays on the outer contour" % v)
+		var head_col := int(floor(LiquidLowCostRenderer.CENTER.x))
+		var tail_col := int(floor(LiquidLowCostRenderer.CENTER.x - length * 0.80 * LiquidLowCostRenderer.UNIT_PX))
+		var head_width := 0
+		var tail_width := 0
+		for y in cell:
+			if img.get_pixel(ox + head_col, oy + y).a > 0.5:
+				head_width += 1
+			if img.get_pixel(ox + tail_col, oy + y).a > 0.5:
+				tail_width += 1
+		assert_gt(head_width, 24, "variant %d: baked head is broad" % v)
+		assert_gt(tail_width, 8, "variant %d: baked rear end is broad and rounded" % v)
+		var front_col := int(floor(LiquidLowCostRenderer.CENTER.x + LiquidLowCostRenderer.balloon_radius(0.0, v) * 0.80 * LiquidLowCostRenderer.UNIT_PX))
+		var front_width := 0
+		for y in cell:
+			if img.get_pixel(ox + front_col, oy + y).a > 0.5:
+				front_width += 1
+		assert_gt(front_width, 8, "variant %d: baked front end is broad and rounded" % v)
+		assert_gte(highlights, 12, "variant %d: chunky toon highlight is visible" % v)
+		assert_gte(float(front_highlights), float(highlights) * 0.9, "variant %d: highlight is on the leading head" % v)
+		assert_eq(upper_highlights, highlights, "variant %d: highlight is on the upper side" % v)
+		assert_eq(highlight_on_ink, 0, "variant %d: highlight stays inside the ink outline" % v)
+		assert_gt(flat_lit, 100, "variant %d: main body is a flat lit colour" % v)
+		assert_gt(lower_shadow, 20, "variant %d: lower side has a cel shadow" % v)
+		assert_gt(lower_shadow, upper_shadow * 3, "variant %d: cel shadow sits mainly below the body" % v)
+	var shader := renderer.material.shader as Shader
+	assert_eq(shader.code.count("texture("), 1, "sprite shader uses one texture tap")
+
+
+func test_retro_atlas_has_binary_edges_print_ink_and_dither() -> void:
+	var w := _world(true)
+	var field: BulletLiquidField = w["field"]
+	var renderer: LiquidLowCostRenderer = field._lc_renderer()
+	renderer.ensure_2d()
+	var img := renderer.atlas.get_image()
+	var cell := LiquidLowCostRenderer.CELL
+	var soft_pixels := 0
+	var uninked_boundary := 0
+	for v in LiquidLowCostRenderer.VARIANTS:
+		var ox := (v % 4) * cell
+		var oy := (v / 4) * cell
+		var length := LiquidLowCostRenderer.balloon_radius(PI, v)
+		var dither_dots := 0
+		for y in range(1, cell - 1):
+			for x in range(1, cell - 1):
+				var p := img.get_pixel(ox + x, oy + y)
+				if p.a != 0.0 and p.a != 1.0:
+					soft_pixels += 1
+				if p.a == 0.0:
+					continue
+				for channel in [p.g, p.b]:
+					if channel != 0.0 and channel != 1.0:
+						soft_pixels += 1
+				if not (is_equal_approx(p.r, 1.0) or absf(p.r - 0.78) < 0.005):
+					soft_pixels += 1
+				var boundary := false
+				for d in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+					if img.get_pixel(ox + x + d.x, oy + y + d.y).a == 0.0:
+						boundary = true
+				if boundary and p.b != 1.0:
+					uninked_boundary += 1
+				var lx := (float(x) + 0.5 - LiquidLowCostRenderer.CENTER.x) / LiquidLowCostRenderer.UNIT_PX
+				var ly := (float(y) + 0.5 - LiquidLowCostRenderer.CENTER.y) / LiquidLowCostRenderer.UNIT_PX
+				var shifted := LiquidLowCostRenderer._inside_distance(lx - 0.10, ly + 0.38, v)
+				if p.b == 0.0 and p.r < 0.9 and shifted >= 0.0:
+					dither_dots += 1
+		assert_gt(dither_dots, 3, "variant %d: hard dither dots border the cel shadow" % v)
+	assert_eq(soft_pixels, 0, "retro atlas contains no soft or translucent edge pixels")
+	assert_eq(uninked_boundary, 0, "every outer silhouette pixel is inked")
+	assert_eq(renderer.mm_2d.texture_filter, CanvasItem.TEXTURE_FILTER_NEAREST)
+	var code := (renderer.material.shader as Shader).code
+	assert_true(code.contains("vec3 ink = vec3(22.0 / 255.0);"), "outline is exact print ink #161616")
+	assert_true(code.contains("if (t.a < 0.5)"), "filtered coverage cannot create a soft outer halo")
+	assert_true(code.contains("COLOR = vec4(col, 1.0);"), "rendered print pixels are fully opaque")
+
+
+func test_runtime_colours_map_to_distinct_retro_inks() -> void:
+	var prof := LiquidFxProfile.shared()
+	var cases := [
+		[["car_linear", "elem_fire"], "E64A26"],
+		[["car_linear", "elem_ice"], "76A6B8"],
+		[["car_linear", "elem_volt"], "CCB356"],
+		[["car_linear", "elem_poison"], "5E8547"],
+		[["car_linear", "force_attract"], "6E4C8A"],
+		[["car_linear"], "3E8E9E"],
+	]
+	var distinct := {}
+	for c in cases:
+		var source: Color = prof.resolve_cards(c[0])["tint"]
+		var mapped := LiquidLowCostRenderer.retro_ink(source)
+		assert_eq(mapped.to_html(false).to_upper(), str(c[1]))
+		distinct[mapped.to_html(false)] = true
+	var milk := LiquidLowCostRenderer.retro_ink(Color.WHITE)
+	var pink := LiquidLowCostRenderer.retro_ink(Color("ED73A0"))
+	assert_eq(milk.to_html(false).to_upper(), "F2EDE2")
+	assert_eq(pink.to_html(false).to_upper(), "C77C91")
+	distinct[milk.to_html(false)] = true
+	distinct[pink.to_html(false)] = true
+	assert_eq(distinct.size(), 8, "eight ingredient colours remain distinguishable")
+	for source in [Color.GREEN, Color("61459e"), Color.CYAN, Color("ED73A0"), Color.YELLOW]:
+		assert_lt(LiquidLowCostRenderer.retro_ink(source).s, source.s, "candy colours lose saturation")
+	for anchor in ["E64A26", "3E8E9E", "CCB356", "F2EDE2", "6E4C8A", "5E8547", "C77C91"]:
+		assert_eq(LiquidLowCostRenderer.retro_ink(Color(anchor)).to_html(false).to_upper(), str(anchor),
+			"palette anchor remains stable")
+
+
+func test_retro_impact_stars_share_2d_and_3d_sprite_batches() -> void:
+	for stage in [false, true]:
+		var w := _stage_world(true) if stage else _world(true)
+		var field: BulletLiquidField = w["field"]
+		field.spawn_enemy_splash(Vector2(620, 360), Vector2.RIGHT, 900.0, 16.0, Color(0.9, 0.4, 0.2), Vector2(640, 360), 18.0)
+		field._sync_field(DT)
+		field._update_perspective_overlay()
+		var renderer: LiquidLowCostRenderer = field._lc
+		assert_not_null(renderer)
+		if renderer == null:
+			continue
+		var items: Array = renderer.last_items_ov if stage else renderer.last_items_2d
+		var stars := 0
+		var drops := 0
+		for it in items:
+			if int(it["variant"]) == LiquidLowCostRenderer.STAR_VARIANT:
+				stars += 1
+				assert_almost_eq(float(it["sx"]), float(it["sy"]), 0.01)
+			else:
+				drops += 1
+		assert_eq(stars, 1, "impact produces one restrained four-point flash")
+		assert_gt(drops, 0, "impact retains liquid splash droplets")
+		var flattened_cores := 0
+		for it in items:
+			if int(it["variant"]) != LiquidLowCostRenderer.STAR_VARIANT:
+				var ratio := float(it["sx"]) / float(it["sy"])
+				if ratio > 1.75:
+					flattened_cores += 1
+					assert_lte(ratio, 2.25, "only the brief impact core is flattened")
+				else:
+					assert_between(ratio, 0.57, 1.75, "splash beads remain plump rounded balloons")
+		assert_lte(flattened_cores, 1, "at most one flattened core per impact")
+		var batch: MultiMeshInstance2D = renderer.mm_ov if stage else renderer.mm_2d
+		assert_eq(batch.multimesh.visible_instance_count, items.size(), "stars and droplets share one batch")
+
+
+func _natural_test_spawn(field: BulletLiquidField, kind: int) -> void:
+	var col := Color("3E8E9E")
+	match kind:
+		0:
+			field.spawn_enemy_splash(Vector2(300, 300), Vector2.UP, 700.0, 16.0, col, Vector2(300, 276), 18.0)
+		1:
+			field.spawn_wall_splash(Vector2(300, 300), Vector2.LEFT, -300.0, 700.0, 16.0, col)
+		2:
+			field.spawn_fx_splash(Vector2(300, 300), Vector2.UP, 700.0, 16.0, {"tint": col})
+
+
+func test_natural_splashes_have_directional_varied_droplets() -> void:
+	for kind in 3:
+		var w := _world(true)
+		var field: BulletLiquidField = w["field"]
+		field._splash_rng.seed = 2468 + kind
+		_natural_test_spawn(field, kind)
+		var large := 0
+		var smaller := 0
+		var directional := 0
+		var lives: Array = []
+		var speeds: Array = []
+		var min_r := INF
+		var max_r := 0.0
+		var axis := Vector2.LEFT if kind == 1 else Vector2.UP
+		for d in field._splashes:
+			var r := float(d["r0"])
+			var v: Vector2 = d["vel"]
+			min_r = minf(min_r, r)
+			max_r = maxf(max_r, r)
+			if int(d.get("tier", -1)) == 0:
+				large += 1
+				assert_gte(r, 16.0 * 0.40)
+			else:
+				smaller += 1
+				assert_lt(r, 16.0 * 0.40)
+			if v.normalized().dot(axis) > 0.0:
+				directional += 1
+			if not lives.has(float(d["life"])):
+				lives.append(float(d["life"]))
+			if not speeds.has(v.length()):
+				speeds.append(v.length())
+			assert_false(bool(d.get("retro_star", false)), "flying splash particles are liquid droplets")
+		assert_between(large, 2, 3, "each burst has two or three main droplets")
+		assert_gt(smaller, large, "main droplets are accompanied by smaller droplets")
+		assert_gt(max_r / min_r, 2.0, "droplet sizes vary substantially")
+		assert_eq(lives.size(), field._splashes.size(), "droplets have individual lifetimes")
+		assert_eq(speeds.size(), field._splashes.size(), "droplets have individual initial speeds")
+		assert_gte(directional, field._splashes.size() - 2, "spray follows the impact direction or wall normal")
+		lives.sort()
+		assert_gt(float(lives[-1]) - float(lives[0]), 0.25, "lifetimes are staggered")
+
+
+func test_natural_splash_drag_rounding_and_staggered_fade() -> void:
+	var w := _world(true)
+	var field: BulletLiquidField = w["field"]
+	field._splash_rng.seed = 1357
+	_natural_test_spawn(field, 0)
+	var initial: Array = []
+	for d in field._splashes:
+		initial.append({"drop": d, "speed": (d["vel"] as Vector2).length(), "radius": float(d["radius"])})
+	var initial_items := field._lc_splash_items_world()
+	var stretched := 0
+	for it in initial_items:
+		if not bool(it.get("core", false)) and not bool(it.get("star", false)) and float(it["stretch"]) > 1.08:
+			stretched += 1
+	assert_gt(stretched, 0, "burst droplets initially stretch along their velocity")
+
+	for _i in 15:
+		field._step_splashes(0.01)
+	for entry in initial:
+		var d: Dictionary = entry["drop"]
+		assert_lt((d["vel"] as Vector2).length(), float(entry["speed"]) * 0.55, "air drag quickly slows each droplet")
+	for it in field._lc_splash_items_world():
+		if not bool(it.get("core", false)) and not bool(it.get("star", false)):
+			assert_between(float(it["stretch"]), 0.88, 1.12, "slowed droplets rebound toward round beads")
+
+	var counts: Array = [field._splashes.size()]
+	var saw_dither := false
+	for _i in 55:
+		field._step_splashes(0.01)
+		var n: int = field._splashes.size()
+		if counts[-1] != n:
+			counts.append(n)
+		for it in field._lc_splash_items_world():
+			if not bool(it.get("core", false)) and not bool(it.get("star", false)) and float(it["alpha"]) < 0.8:
+				saw_dither = true
+	assert_true(saw_dither, "late droplets fade through Bayer dithering")
+	assert_gt(counts.size(), 4, "droplets disappear gradually rather than together")
+	assert_eq(field._splashes.size(), 0, "all splash droplets expire")
+	assert_eq(field._splash_cores.size(), 0, "impact core expires")
+	for entry in initial:
+		var d: Dictionary = entry["drop"]
+		assert_lt(float(d["radius"]), float(entry["radius"]), "droplets shrink before disappearing")
+
+
+func test_natural_impact_flash_and_core_are_brief_in_2d_and_3d() -> void:
+	for stage in [false, true]:
+		for kind in 3:
+			var w := _stage_world(true) if stage else _world(true)
+			var field: BulletLiquidField = w["field"]
+			field._splash_rng.seed = 8642 + kind
+			_natural_test_spawn(field, kind)
+			var core: Dictionary = field._splash_cores[0]
+			assert_between(float(core["flash_life"]), 0.08, 0.14)
+			var first := field._lc_splash_items_world()
+			var first_star := 0.0
+			var first_core := 0.0
+			for it in first:
+				if bool(it.get("star", false)):
+					first_star = float(it["radius"])
+					assert_lt(first_star, float(core["r0"]) * 0.7, "flash is smaller than the liquid core")
+				elif bool(it.get("core", false)):
+					first_core = float(it["radius"])
+					assert_gt(float(it["stretch"]), 1.3, "impact core starts flattened")
+			assert_gt(first_star, 0.0)
+			assert_gt(first_core, 0.0)
+			for _i in 4:
+				field._step_splashes(0.02)
+			for it in field._lc_splash_items_world():
+				if bool(it.get("star", false)):
+					assert_lt(float(it["radius"]), first_star, "flash shrinks quickly")
+				elif bool(it.get("core", false)):
+					assert_lt(float(it["radius"]), first_core, "core collapses into flying droplets")
+			for _i in 4:
+				field._step_splashes(0.02)
+			field._sync_field(0.001)
+			field._update_perspective_overlay()
+			var renderer: LiquidLowCostRenderer = field._lc
+			var items: Array = renderer.last_items_ov if stage else renderer.last_items_2d
+			assert_gt(items.size(), 0, "liquid droplets remain after the flash")
+			for it in items:
+				assert_ne(int(it["variant"]), LiquidLowCostRenderer.STAR_VARIANT, "no lingering stars after 0.14 seconds")
+			for it in field._lc_splash_items_world():
+				assert_false(bool(it.get("core", false)), "core has handed over to droplets")
+				assert_false(bool(it.get("star", false)), "remaining splash consists of water droplets")
+			var batch: MultiMeshInstance2D = renderer.mm_ov if stage else renderer.mm_2d
+			assert_eq(batch.multimesh.visible_instance_count, items.size(), "remaining droplets use the same single batch")
