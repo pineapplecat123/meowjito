@@ -341,8 +341,8 @@ void fragment() {
 		vec2 q = p / unit;
 		vec2 b = box / unit;
 		vec2 e = min(q, b - q);
-		float lw = display_mode == 0 ? 2.8 : 3.6;
-		float arm = display_mode == 0 ? 6.0 : 8.0;
+		float lw = display_mode == 0 ? 2.0 : 3.6;
+		float arm = display_mode == 0 ? 5.0 : 8.0;
 		bool hl = e.y >= -0.3 && e.y <= lw && e.x >= -0.3 && e.x <= arm;
 		bool vl = e.x >= -0.3 && e.x <= lw && e.y >= -0.3 && e.y <= arm;
 		if ((hl || vl) && d < aa) fill = vec4(INK, 1.0);

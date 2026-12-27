@@ -494,10 +494,10 @@ func _draw() -> void:
 	var avail := size.x - 4.0 * u
 	var offset_x := 0.0
 	if kind == "hook":
-		avail = size.x - size.x * 0.30
-		offset_x = -0.5 * u
+		avail = size.x - size.x * 0.34
+		offset_x = 2.5 * u
 		if display_mode == "backpack":
-			offset_x = -1.5 * u
+			offset_x = 2.0 * u
 	var text_w := font.get_string_size(display_text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	while text_w > avail and fs > 6:
 		fs -= 1
