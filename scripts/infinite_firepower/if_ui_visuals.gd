@@ -1,8 +1,9 @@
 extends RefCounted
 ## 无限火力 UI 共用样式与独立运行时的兜底芯片。
 const Namer = preload("res://scripts/infinite_firepower/if_cocktail_namer.gd")
-const CHIP_PATH := "res://scripts/infinite_firepower/if_card_chip.gd"
-const MOTION_PATH := "res://scripts/infinite_firepower/if_hud_motion.gd"
+const CHIP_PATH := "res://scripts/ui/if_item_chip.gd"
+const MOTION_PATH := "res://scripts/ui/if_hud_motion.gd"
+const ItemChip = preload("res://scripts/ui/if_item_chip.gd")
 const FILTERS := ["全部", "载体", "修饰", "钩子", "宿主", "爆发", "指针"]
 const TYPE_ZH := {
 	"carrier": "载体", "modifier": "修饰", "hook": "钩子",
@@ -129,22 +130,17 @@ static func item_data(catalog: InfiniteFirepowerCatalog, cid: String, extra: Dic
 	return d
 
 static func make_chip(data: Dictionary, mode: String) -> Control:
-	var chip: Control = null
-	if ResourceLoader.exists(CHIP_PATH):
-		var scr: Variant = load(CHIP_PATH)
-		if scr is Script and (scr as Script).can_instantiate():
-			var obj: Variant = (scr as Script).new()
-			if obj is Control and (obj as Control).has_method("setup"):
-				chip = obj
-			elif obj is Node:
-				(obj as Node).free()
-			elif obj != null and not (obj is RefCounted) and obj is Object:
-				(obj as Object).free()
-	if chip == null:
-		chip = FallbackChip.new()
+	var m := "empty" if data.is_empty() else mode
+	var chip: Control = ItemChip.create(data, m)
 	chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bind_chip(chip, data, mode)
+	_set_chip_meta(chip, data, m)
 	return chip
+
+static func _set_chip_meta(chip: Control, data: Dictionary, m: String) -> void:
+	chip.set_meta("card_id", str(data.get("id", "")))
+	chip.set_meta("visual_type", str(data.get("visual_type", "empty")))
+	chip.set_meta("slot_index", int(data.get("slot_index", -1)))
+	chip.set_meta("chip_mode", m)
 
 static func bind_chip(chip: Control, data: Dictionary, mode: String) -> void:
 	var m := "empty" if data.is_empty() else mode

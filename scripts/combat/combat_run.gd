@@ -1270,8 +1270,15 @@ func _teardown_infinite_firepower() -> void:
 		if_spawner.queue_free()
 	if_spawner = null
 	if if_ui != null and is_instance_valid(if_ui):
+		var motion := if_ui.get_hud_motion() as IFHudMotion
+		if motion != null:
+			motion.clear()
+			motion.connect_runtime(null, null)
 		if_ui.queue_free()
 	if_ui = null
+	if _player != null and is_instance_valid(_player) and _player._visual != null:
+		if _player._visual.has_method("_cancel_brew_motion"):
+			_player._visual.call("_cancel_brew_motion")
 	for g in xp_gems():
 		if is_instance_valid(g):
 			(g as Node).queue_free()
@@ -2314,6 +2321,8 @@ func enter_infinite_firepower(seed_value: int = -1) -> void:
 	if_ui.backpack_toggled.connect(func(_open: bool) -> void: _sync_pause())
 	if_ui.sandbox_requested.connect(exit_infinite_firepower_to_sandbox)
 	add_child(if_ui)
+	var motion_cat: Node = _player._visual if _player != null and is_instance_valid(_player) else null
+	if_ui.bind_combat_visuals(if_engine, motion_cat)
 	_bridge_if_events()
 	_refresh_if_hud()
 

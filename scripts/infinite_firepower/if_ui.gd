@@ -53,6 +53,7 @@ var _shake_time: float = 0.0
 var _hook_cooldown: float = 0.0
 var _delayed: Array[Dictionary] = []
 var _hud_motion: Node = null
+var _motion_cat: Node = null
 var _standalone_paused: bool = false
 
 var _level_up_overlay: Control
@@ -122,101 +123,34 @@ func get_hud_motion() -> Node:
 
 
 func _attach_external_motion() -> void:
-	var motion_path := ""
-	for candidate in [V.MOTION_PATH, "res://scripts/ui/if_hud_motion.gd"]:
-		if ResourceLoader.exists(str(candidate)):
-			motion_path = str(candidate)
-			break
-	if motion_path.is_empty():
-		return
-	var scr: Variant = load(motion_path)
-	if not (scr is Script) or not (scr as Script).can_instantiate():
-		return
-	var obj: Variant = (scr as Script).new()
-	if not (obj is Node):
-		return
-	_hud_motion = obj
+	var motion := IFHudMotion.new()
+	_hud_motion = motion
 	_hud_motion.name = "IFHudMotion"
+	_hud_motion.process_mode = Node.PROCESS_MODE_PAUSABLE
 	_root.add_child(_hud_motion)
-	if _hud_motion is Control:
-		(_hud_motion as Control).set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		(_hud_motion as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
+	motion.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	motion.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.move_child(_hud_motion, 1)
+	motion.shake_duration = runtime.SHAKE_DURATION
+	_rebind_external_motion()
+	motion.connect_runtime(runtime, null)
 
-	var bound := false
-	if _hud_motion.has_method("bind_controls"):
-		_rebind_external_motion()
-		for sig in ["ingredient_tossed", "cup_shake_started", "cup_shaken", "shot_fired", "hook_triggered"]:
-			runtime.connect(str(sig), _forward_external_motion.bind(str(sig)))
+
+func bind_combat_visuals(engine: Node, cat: Node) -> void:
+	_motion_cat = cat
+	if not _external_motion_active():
 		return
-
-	for m in (scr as Script).get_script_method_list():
-		var method := str(m.get("name", ""))
-		if method not in ["bind", "bind_ui", "setup", "attach", "bind_hud"]:
-			continue
-		var args: Array = m.get("args", [])
-		var required := args.size() - (m.get("default_args", []) as Array).size()
-		if args.size() >= 1 and required <= 1:
-			var first := str((args[0] as Dictionary).get("name", ""))
-			if first in ["slots", "slot_chips", "slot_strip", "slots_control", "slot_nodes"]:
-				continue
-			_hud_motion.call(method, self)
-			bound = true
-			break
-		elif args.size() == 2:
-			_hud_motion.call(method, _cup_strip, get_logic_row_nodes())
-			bound = true
-			break
-		elif args.size() == 3:
-			_hud_motion.call(method, _cup_strip, _logic_rows[0], _logic_rows[1])
-			bound = true
-			break
-	if not bound:
-		push_warning("IFHudMotion: 未找到可用的绑定方法，请实现 bind(ui)")
-
-	var mapping := {
-		"cup_load_started": ["on_cup_load_started", "_on_cup_load_started"],
-		"ingredient_tossed": ["on_ingredient_tossed", "_on_ingredient_tossed"],
-		"cup_shake_started": ["on_cup_shake_started", "_on_cup_shake_started"],
-		"cup_shaken": ["on_cup_shaken", "_on_cup_shaken"],
-		"shot_fired": ["on_shot_fired", "_on_shot_fired"],
-		"hook_triggered": ["on_hook_triggered", "_on_hook_triggered"],
-	}
-	for sig in mapping:
-		for method in mapping[sig]:
-			if _hud_motion.has_method(str(method)):
-				var cb := Callable(_hud_motion, str(method))
-				if not runtime.is_connected(str(sig), cb):
-					runtime.connect(str(sig), cb)
-				break
+	_rebind_external_motion()
+	(_hud_motion as IFHudMotion).connect_runtime(runtime, engine)
 
 
 func _rebind_external_motion() -> void:
 	if not _external_motion_active():
 		return
-	_hud_motion.call("bind_controls", get_slot_chips(),
+	var cat: Node = _motion_cat if _motion_cat != null and is_instance_valid(_motion_cat) else null
+	(_hud_motion as IFHudMotion).bind_controls(get_slot_chips(),
 		[get_logic_row_chips(0), get_logic_row_chips(1)],
-		_shaker_icon, _cocktail_label, _ammo_bar, null)
-
-
-func _forward_external_motion(...args: Array) -> void:
-	if not _external_motion_active() or args.is_empty():
-		return
-	var sig := str(args.pop_back())
-	_rebind_external_motion()
-	if sig == "cup_shake_started":
-		if _hud_motion.has_method("play_shake_flow"):
-			_hud_motion.set("shake_duration", runtime.SHAKE_DURATION)
-			_hud_motion.call("play_shake_flow", get_slot_chips(),
-				[get_logic_row_chips(0), get_logic_row_chips(1)],
-				_shaker_icon, null, _ammo_bar)
-		return
-	if sig == "cup_shaken":
-		# 摇晃光流已在开始摇杯时播放；完成时只同步酒名。
-		return
-	var method := "_on_" + sig
-	if _hud_motion.has_method(method):
-		_hud_motion.callv(method, args)
+		_shaker_icon, _cocktail_label, _ammo_bar, cat)
 
 
 func _external_motion_active() -> bool:
@@ -770,6 +704,7 @@ func _build_logic(prod: Dictionary) -> void:
 		_set_logic_visibility(false, false)
 	else:
 		_set_logic_visibility(true, true)
+	_rebind_external_motion()
 
 
 func _add_logic_cards(row: int, cards: Array[String], limit: int) -> void:
@@ -1018,6 +953,7 @@ func _draw_energy() -> void:
 
 func _build_backpack_modal() -> void:
 	var modal := BackpackModal.new()
+	modal.z_index = 30
 	_root.add_child(modal)
 	modal.build(self)
 	_bag_overlay = modal
@@ -1044,6 +980,7 @@ func _build_level_up_modal() -> void:
 	_level_up_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_level_up_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
 	_level_up_overlay.visible = false
+	_level_up_overlay.z_index = 30
 	_root.add_child(_level_up_overlay)
 
 	var dim := ColorRect.new()

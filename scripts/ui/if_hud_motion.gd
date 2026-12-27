@@ -29,6 +29,9 @@ var _ammo: Control = null
 var _saved: Dictionary = {}
 var _connections: Array[Dictionary] = []
 var _last_liquid: Color = IFUITheme.motion("gold")
+var _staged_runtime: WeakRef = null
+var _staged_shake: bool = false
+var _integrated_hook_time: int = -1000
 
 
 func _init() -> void:
@@ -260,8 +263,10 @@ func play_hook_flash(hook_chip: Control, row2_chips: Array, burst_slot_chips: Ar
 
 
 ## Connect whichever of the four visual signals the runtime or engine exposes.
-func connect_runtime(runtime: Node, engine: Node = null) -> void:
+func connect_runtime(runtime: Object, engine: Object = null) -> void:
 	_disconnect_all()
+	_staged_runtime = null
+	_staged_shake = false
 	var handlers := {
 		"ingredient_tossed": _on_ingredient_tossed,
 		"cup_shaken": _on_cup_shaken,
@@ -278,6 +283,17 @@ func connect_runtime(runtime: Node, engine: Node = null) -> void:
 					source.connect(sig, cb)
 				_connections.append({"source": weakref(source), "signal": sig, "callback": cb})
 				break
+	# The game runtime starts shaking before it reveals the finished cocktail.
+	if runtime != null and is_instance_valid(runtime) and runtime.has_signal("cup_shake_started") and runtime.has_signal("cup_load_started"):
+		_staged_runtime = weakref(runtime)
+		var extra := {
+			"cup_load_started": _on_staged_load_started,
+			"cup_shake_started": _on_staged_shake_started,
+		}
+		for sig in extra:
+			var cb: Callable = extra[sig]
+			runtime.connect(sig, cb)
+			_connections.append({"source": weakref(runtime), "signal": sig, "callback": cb})
 
 
 func _disconnect_all() -> void:
@@ -289,8 +305,37 @@ func _disconnect_all() -> void:
 	_connections.clear()
 
 
+func _staged() -> Object:
+	return _staged_runtime.get_ref() if _staged_runtime != null else null
+
+
+func _on_staged_load_started(_cup_index: int) -> void:
+	clear()
+	_staged_shake = false
+	if _valid_node(bound_cat) and bound_cat.has_method("_cancel_brew_motion"):
+		bound_cat.call("_cancel_brew_motion")
+
+
+func _on_staged_shake_started(_cup_index: int) -> void:
+	var rt := _staged()
+	if rt == null or not bool(rt.get("animated_transitions")):
+		return
+	_staged_shake = true
+	if _valid_node(bound_cat) and bound_cat.has_method("play_cup_shake"):
+		bound_cat.call("play_cup_shake", shake_duration)
+	play_shake_flow(
+		bound_slots, bound_logic_rows,
+		bound_cup_icon if _valid(bound_cup_icon) else null,
+		bound_title_label if _valid(bound_title_label) else null,
+		bound_ammo_bar if _valid(bound_ammo_bar) else null
+	)
+
+
 func _on_ingredient_tossed(...args: Array) -> void:
 	if args.is_empty():
+		return
+	var rt := _staged()
+	if rt != null and not bool(rt.get("animated_transitions")):
 		return
 	var idx := int(args[0]) if (args[0] is int or args[0] is float) else -1
 	var col := Color(1.0, 0.55, 0.12)
@@ -315,6 +360,34 @@ func _on_cup_shaken(compiled_product: Variant = null, cocktail_name: Variant = "
 	# Supports both (compiled_product, cocktail_name) and the variant with cup_index.
 	var product: Dictionary = compiled_product if compiled_product is Dictionary else {}
 	var cocktail := str(cocktail_name) if cocktail_name != null else ""
+	var rt := _staged()
+	if rt != null:
+		set_meta("last_cup_index", cup_index)
+		if _staged_shake:
+			_staged_shake = false
+			if _shaking:
+				_shake_time = maxf(_shake_time, shake_duration)
+				if not _revealed:
+					_reveal()
+				_effects = _effects.filter(func(e: Dictionary) -> bool:
+					return not bool(e.get("shake", false)) or str(e.get("type", "")) == "ring")
+			else:
+				_cup = bound_cup_icon if _valid(bound_cup_icon) else null
+				_title = bound_title_label if _valid(bound_title_label) else null
+				_ammo = bound_ammo_bar if _valid(bound_ammo_bar) else null
+				for target in [_cup, _title]:
+					if _valid(target):
+						_save(target)
+				_shaking = true
+				_shake_time = shake_duration
+				_reveal()
+			if _valid_node(bound_cat) and bound_cat.has_method("_cancel_brew_motion"):
+				bound_cat.call("_cancel_brew_motion")
+			_wake()
+			return
+		# Instant transitions still reveal the completed cocktail.
+		if not bool(rt.get("animated_transitions")):
+			return
 	if _valid(bound_title_label) and not cocktail.is_empty():
 		if bound_title_label is Label:
 			(bound_title_label as Label).text = cocktail
@@ -370,6 +443,23 @@ func _on_shot_fired(..._args: Array) -> void:
 
 
 func _on_hook_triggered(...args: Array) -> void:
+	var rt := _staged()
+	if rt != null:
+		if str(rt.get("presentation_phase")) != "ready":
+			return
+		var now := Time.get_ticks_msec()
+		if now - _integrated_hook_time < 120:
+			return
+		_integrated_hook_time = now
+		if args.size() > 0 and (args[0] is String or args[0] is StringName):
+			var event := str(args[0])
+			for candidate in _flatten(bound_logic_rows):
+				if candidate is IFItemChip and (candidate as IFItemChip).kind == "hook":
+					var chip := candidate as IFItemChip
+					var params: Variant = chip.item.get("params", {})
+					if params is Dictionary and str(params.get("event", "")).trim_prefix("on_") == event:
+						args = [chip]
+						break
 	var rows := _logic_groups()
 	var second: Array = []
 	for i in range(1, rows.size()):
@@ -564,7 +654,7 @@ func advance(delta: float) -> void:
 				_cup.pivot_offset = _cup.size * 0.5
 				_cup.rotation = float(s["rotation"]) + deg_to_rad(w * 24.0)
 				_cup.scale = (s["scale"] as Vector2) * (1.0 + 0.08 * env)
-		if not _revealed and t >= 1.15:
+		if not _revealed and t >= 1.15 and not _staged_shake:
 			reveal_count = _effects.size()
 			reveal_step = (t - 1.15) / ratio
 			_reveal()
@@ -575,7 +665,7 @@ func advance(delta: float) -> void:
 				var x := clampf(d / 0.15, 0.0, 1.0) - 1.0
 				var back := 1.0 + 3.0 * x * x * x + 2.0 * x * x
 				_title.scale = (ts["scale"] as Vector2) * lerpf(0.78, 1.0, back)
-		if t >= 1.70:
+		if t >= 1.70 and not _staged_shake:
 			_restore_targets()
 			_shaking = false
 			_shake_time = -1.0

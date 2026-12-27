@@ -190,6 +190,13 @@ func setup(item_or_id: Variant, mode: String = "slot", catalog: InfiniteFirepowe
 		item.merge(item_or_id, true)
 	item_id = cid
 	kind = "empty" if display_mode == "empty" else classify_item(item)
+	# Keep the rendered type consistent with the HUD and backpack filters.
+	if kind != "empty" and item_or_id is Dictionary and item_or_id.has("visual_type"):
+		var supplied := str(item_or_id["visual_type"])
+		if supplied == "meta":
+			supplied = "pointer"
+		if supplied in KINDS and supplied != "empty":
+			kind = supplied
 	if kind == "empty":
 		item_id = ""
 		item = {}
@@ -216,6 +223,10 @@ func setup(item_or_id: Variant, mode: String = "slot", catalog: InfiniteFirepowe
 			if short_name.is_empty():
 				short_name = "道具"
 		display_text = full_name if display_mode == "logic" else short_name
+		if display_mode == "logic" and item_or_id is Dictionary:
+			var custom := str(item_or_id.get("display_text", "")).strip_edges()
+			if not custom.is_empty():
+				display_text = custom
 	else:
 		display_text = "空" if display_mode in ["slot", "empty"] else ""
 
