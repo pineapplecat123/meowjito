@@ -81,6 +81,13 @@ var _last_kill_pos: Vector2 = Vector2.ZERO
 
 ## ---- 无限火力模式（v3.5 95 卡 + 10 槽随机抽取 + 19 怪精英 + 吸血鬼幸存者升级）----
 var infinite_firepower_mode: bool = false
+signal ingredient_tossed(slot_idx: int, item_id: String)
+signal cup_shaken(compiled_product: Dictionary, cocktail_name: String, cup_index: int)
+signal shot_fired(slot_indices: Array)
+signal hook_triggered(hook_kind: String, payload_slots: Array)
+signal cup_load_started(cup_index: int)
+signal cup_shake_started(cup_index: int)
+
 var if_catalog: InfiniteFirepowerCatalog
 var if_runtime: InfiniteFirepowerShakerRuntime
 var if_engine: InfiniteFirepowerCombatEngine
@@ -2305,7 +2312,44 @@ func enter_infinite_firepower(seed_value: int = -1) -> void:
 	if_ui.backpack_toggled.connect(func(_open: bool) -> void: _sync_pause())
 	if_ui.sandbox_requested.connect(exit_infinite_firepower_to_sandbox)
 	add_child(if_ui)
+	_bridge_if_events()
 	_refresh_if_hud()
+
+
+func _bridge_if_events() -> void:
+	var rt := if_runtime
+	var cat: Node = _player._visual if _player != null and is_instance_valid(_player) else null
+	var cat_ref: WeakRef = weakref(cat) if cat != null else null
+	var call_cat := func(method: String, args: Array) -> void:
+		if cat_ref == null:
+			return
+		var target: Variant = cat_ref.get_ref()
+		if target != null and (target as Object).has_method(method):
+			(target as Object).callv(method, args)
+
+	rt.cup_load_started.connect(func(cup_index: int) -> void:
+		cup_load_started.emit(cup_index)
+		call_cat.call("on_cup_load_started", [cup_index]))
+	rt.ingredient_tossed.connect(func(slot_idx: int, item_id: String) -> void:
+		ingredient_tossed.emit(slot_idx, item_id)
+		call_cat.call("on_ingredient_tossed", [slot_idx, item_id]))
+	rt.cup_shake_started.connect(func(cup_index: int) -> void:
+		cup_shake_started.emit(cup_index)
+		call_cat.call("on_cup_shake_started", [cup_index]))
+	rt.cup_shaken.connect(func(product: Dictionary, cocktail_name: String, cup_index: int) -> void:
+		cup_shaken.emit(product, cocktail_name, cup_index)
+		call_cat.call("on_cup_shaken", [product, cocktail_name, cup_index]))
+	rt.shot_fired.connect(func(slots: Array) -> void:
+		shot_fired.emit(slots)
+		call_cat.call("on_shot_fired", [slots]))
+	rt.hook_triggered.connect(func(kind: String, slots: Array) -> void:
+		hook_triggered.emit(kind, slots)
+		call_cat.call("on_hook_triggered", [kind, slots]))
+
+	# 无头测试保持即时、确定性；实际渲染时播放两段式换杯。
+	if DisplayServer.get_name() != "headless":
+		rt.animated_transitions = true
+		rt.replay_cup_presentation()
 
 
 func _on_if_enemy_spawned(enemy: Enemy) -> void:

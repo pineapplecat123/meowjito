@@ -11,6 +11,27 @@ class_name InfiniteFirepowerShakerRuntime
 ## - 同杯多载体编译为多个 segments，整杯每一枪同时打出全部 segments
 ## - 每杯打满 8 发（含续杯加成）或 6.0 秒（先到为准）自动重抽 10 张、编译下一杯新酒
 
+signal cup_load_started(cup_index: int)
+signal ingredient_tossed(slot_idx: int, item_id: String)
+signal cup_shake_started(cup_index: int)
+signal cup_shaken(compiled_product: Dictionary, cocktail_name: String, cup_index: int)
+signal shot_fired(slot_indices: Array)
+signal hook_triggered(hook_kind: String, payload_slots: Array)
+
+const Namer = preload("res://scripts/infinite_firepower/if_cocktail_namer.gd")
+const TOSS_FIRST_DELAY := 0.12
+const TOSS_INTERVAL := 0.12
+const SHAKE_GAP := 0.15
+const SHAKE_DURATION := 0.75
+
+## 默认即时完成，保证直接调用与单元测试确定性；实机由 combat_run 开启分阶段演出。
+## 无论是否播放演出，编译产物都会立即就绪。
+var animated_transitions: bool = false
+var presentation_phase: String = "ready" ## ready / tossing / shaking
+var current_cocktail_name: String = ""
+var tossed_count: int = 0
+var _presentation_time: float = 0.0
+
 const DEFAULT_CUP_SHOTS := 8
 const DEFAULT_CUP_DURATION := 6.0
 const MAX_COMPILE_EXPANSION := 24
@@ -66,6 +87,9 @@ func setup(p_catalog: InfiniteFirepowerCatalog, seed_value: int = -1) -> void:
 	total_casts = 0
 	total_cups_drawn = 0
 	total_refreshes = 0
+	presentation_phase = "ready"
+	_presentation_time = 0.0
+	tossed_count = 0
 	for cid in catalog.starter_backpack_ids():
 		add_card_to_backpack(cid)
 	draw_new_cup()
@@ -125,6 +149,16 @@ func backpack_grouped() -> Array[Dictionary]:
 
 ## 从无限背包随机不重复抽取最多 10 张装入调酒器，并立即整杯编译成唯一 CocktailProduct。
 func draw_new_cup() -> Array[Dictionary]:
+	_draw_cup_data()
+	_begin_cup_presentation()
+	return current_cup
+
+
+func reroll_cup() -> Array[Dictionary]:
+	return draw_new_cup()
+
+
+func _draw_cup_data() -> void:
 	current_cup.clear()
 	deck.clear()
 	hand.clear()
@@ -138,7 +172,7 @@ func draw_new_cup() -> Array[Dictionary]:
 		current_product = compile_card_sequence([])
 		cup_shots_max = int(current_product.get("shots_max", DEFAULT_CUP_SHOTS))
 		cup_duration = float(current_product.get("cup_duration", DEFAULT_CUP_DURATION))
-		return current_cup
+		return
 
 	var indices: Array[int] = []
 	for i in range(n):
@@ -166,7 +200,6 @@ func draw_new_cup() -> Array[Dictionary]:
 	current_product = compile_cup(current_cup)
 	cup_shots_max = int(current_product.get("shots_max", DEFAULT_CUP_SHOTS))
 	cup_duration = float(current_product.get("cup_duration", DEFAULT_CUP_DURATION))
-	return current_cup
 
 
 ## 直接指定槽位顺序编译（供单测验证「顺序改变产物明显变化」与热重编译）。
@@ -196,7 +229,115 @@ func set_cup_cards(card_ids: Array[String]) -> Dictionary:
 	current_product = compile_cup(current_cup)
 	cup_shots_max = int(current_product.get("shots_max", DEFAULT_CUP_SHOTS))
 	cup_duration = float(current_product.get("cup_duration", DEFAULT_CUP_DURATION))
+	_begin_cup_presentation()
 	return current_product
+
+
+func get_cup_index() -> int:
+	return maxi(1, total_cups_drawn)
+
+
+func is_presenting_cup() -> bool:
+	return presentation_phase != "ready"
+
+
+func get_cocktail_name() -> String:
+	return current_cocktail_name
+
+
+func _begin_cup_presentation() -> void:
+	current_cocktail_name = Namer.generate(catalog, current_product)
+	current_product["cocktail_name"] = current_cocktail_name
+	_presentation_time = 0.0
+	tossed_count = 0
+	presentation_phase = "tossing"
+	cup_load_started.emit(get_cup_index())
+	if not animated_transitions:
+		finish_cup_presentation()
+
+
+func replay_cup_presentation() -> void:
+	_begin_cup_presentation()
+
+
+func get_shake_start_time() -> float:
+	if current_cup.is_empty():
+		return TOSS_FIRST_DELAY
+	return TOSS_FIRST_DELAY + float(current_cup.size() - 1) * TOSS_INTERVAL + SHAKE_GAP
+
+
+func advance_cup_presentation(delta: float) -> void:
+	if presentation_phase == "ready":
+		return
+	_presentation_time += maxf(0.0, delta)
+	var cup_id := total_cups_drawn
+	while tossed_count < current_cup.size():
+		var at := TOSS_FIRST_DELAY + float(tossed_count) * TOSS_INTERVAL
+		if _presentation_time + 0.00001 < at:
+			break
+		var idx := tossed_count
+		tossed_count += 1
+		ingredient_tossed.emit(idx, str(current_cup[idx].get("card_id", "")))
+		if cup_id != total_cups_drawn or presentation_phase == "ready":
+			return
+	var shake_at := get_shake_start_time()
+	if presentation_phase == "tossing" and _presentation_time + 0.00001 >= shake_at:
+		presentation_phase = "shaking"
+		cup_shake_started.emit(get_cup_index())
+		if cup_id != total_cups_drawn:
+			return
+	if presentation_phase == "shaking" and _presentation_time + 0.00001 >= shake_at + SHAKE_DURATION:
+		_complete_cup_presentation()
+
+
+func finish_cup_presentation() -> void:
+	if presentation_phase == "ready":
+		return
+	var cup_id := total_cups_drawn
+	while tossed_count < current_cup.size():
+		var idx := tossed_count
+		tossed_count += 1
+		ingredient_tossed.emit(idx, str(current_cup[idx].get("card_id", "")))
+		if cup_id != total_cups_drawn:
+			return
+	if presentation_phase == "tossing":
+		presentation_phase = "shaking"
+		cup_shake_started.emit(get_cup_index())
+		if cup_id != total_cups_drawn:
+			return
+	_complete_cup_presentation()
+
+
+func _complete_cup_presentation() -> void:
+	presentation_phase = "ready"
+	cup_shaken.emit(current_product, current_cocktail_name, get_cup_index())
+
+
+func slots_for_cards(cards: Array, source: Array = []) -> Array:
+	var raw: Array = source
+	if raw.is_empty():
+		for s in current_cup:
+			raw.append(str(s.get("card_id", "")))
+	var out: Array = []
+	for card in cards:
+		var cid := str(card)
+		for i in range(raw.size()):
+			if str(raw[i]) == cid and not out.has(i):
+				out.append(i)
+	out.sort()
+	return out
+
+
+func primary_slot_indices(product: Dictionary = {}) -> Array:
+	var p := current_product if product.is_empty() else product
+	var cards: Array = []
+	for seg in p.get("segments", []):
+		cards.append(str(seg.get("carrier", "")))
+		cards.append_array(seg.get("modifiers", []))
+	var raw: Array = p.get("raw_slots", [])
+	if raw.is_empty():
+		return []
+	return slots_for_cards(cards, raw)
 
 
 ## 纯函数式整杯编译：传入卡牌 ID 数组即可产出 CocktailProduct。
@@ -714,6 +855,9 @@ func _consume_charge(slot: Dictionary, free_override: bool) -> bool:
 
 ## 推进当前杯计时（6.0 秒到期自动换杯）。返回 true 表示本帧触发了自动换杯。
 func tick_cup(delta: float) -> bool:
+	if is_presenting_cup():
+		advance_cup_presentation(delta)
+		return false
 	if current_product.is_empty():
 		draw_new_cup()
 		return true
@@ -778,6 +922,8 @@ func cast_once(_has_near_enemy: bool = false, _is_low_hp: bool = false) -> Dicti
 	var prod_ids: Array = current_product.get("raw_slots", [])
 	if cur_ids != prod_ids:
 		current_product = compile_cup(current_cup)
+		current_cocktail_name = Namer.generate(catalog, current_product)
+		current_product["cocktail_name"] = current_cocktail_name
 		cup_shots_max = int(current_product.get("shots_max", DEFAULT_CUP_SHOTS))
 		cup_duration = float(current_product.get("cup_duration", DEFAULT_CUP_DURATION))
 	return consume_cup_shot()

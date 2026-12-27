@@ -8,6 +8,10 @@ class_name InfiniteFirepowerCombatEngine
 ## - 严格执行 9 项安全阀（max_active_entities=180 等）
 
 signal cup_cast_completed(cast_result: Dictionary)
+signal ingredient_tossed(slot_idx: int, item_id: String)
+signal cup_shaken(compiled_product: Dictionary, cocktail_name: String, cup_index: int)
+signal shot_fired(slot_indices: Array)
+signal hook_triggered(hook_kind: String, payload_slots: Array)
 
 var catalog: InfiniteFirepowerCatalog
 var runtime: InfiniteFirepowerShakerRuntime
@@ -82,6 +86,11 @@ func setup(
 ) -> void:
 	catalog = p_catalog
 	runtime = p_runtime
+	if runtime != null:
+		if not runtime.ingredient_tossed.is_connected(_relay_ingredient_tossed):
+			runtime.ingredient_tossed.connect(_relay_ingredient_tossed)
+		if not runtime.cup_shaken.is_connected(_relay_cup_shaken):
+			runtime.cup_shaken.connect(_relay_cup_shaken)
 	player = p_player
 	bullet_container = p_bullet_container
 	enemies_provider = p_enemies_provider
@@ -108,7 +117,17 @@ func setup(
 	z_index = 9
 
 
+func _relay_ingredient_tossed(slot_idx: int, item_id: String) -> void:
+	ingredient_tossed.emit(slot_idx, item_id)
+
+
+func _relay_cup_shaken(compiled_product: Dictionary, cocktail_name: String, cup_index: int) -> void:
+	cup_shaken.emit(compiled_product, cocktail_name, cup_index)
+
+
 func cast_now() -> void:
+	if runtime != null and runtime.is_presenting_cup():
+		runtime.finish_cup_presentation()
 	_perform_shaker_cast(_get_alive_enemies())
 
 
@@ -218,9 +237,10 @@ func _physics_process(delta: float) -> void:
 			"shots_max": runtime.cup_shots_max,
 			"cup_time_remaining": runtime.cup_time_remaining(),
 		})
-	_cast_timer -= delta
-	if _cast_timer <= 0.0:
-		_perform_shaker_cast(enemies)
+	if not runtime.is_presenting_cup():
+		_cast_timer -= delta
+		if _cast_timer <= 0.0:
+			_perform_shaker_cast(enemies)
 
 	# 2. 执行延迟调度任务
 	_step_scheduled(enemies)
@@ -254,6 +274,9 @@ func _perform_shaker_cast(enemies: Array) -> void:
 
 	if bool(res.get("fired", false)):
 		var product: Dictionary = res.get("product", runtime.current_product)
+		var fired_slots: Array = runtime.primary_slot_indices(product)
+		runtime.shot_fired.emit(fired_slots)
+		shot_fired.emit(fired_slots)
 		_sync_liquid_field_cup_fx(product.get("cup_liquid_fx", {}))
 		fire_product(product, player.global_position, aim_dir.angle(), enemies)
 
@@ -1529,6 +1552,22 @@ func _execute_hook_binding(hb: Dictionary, source: Dictionary, hit_enemy: Enemy,
 		sel = InfiniteFirepowerShakerRuntime.smart_default_host(str(hb.get("event", "")), hit_enemy != null and is_instance_valid(hit_enemy) and hit_enemy.is_alive())
 	var targets := _resolve_hosts(sel, source, hit_enemy, killed_enemy, false, enemies)
 	var payload: Array = hb.get("payload", [])
+	var event := str(hb.get("event", "on_hit"))
+	var hook_kind := event.trim_prefix("on_")
+	var payload_slots: Array = []
+	if runtime != null:
+		var cards: Array = payload.duplicate()
+		var host := str(hb.get("host_selector", ""))
+		if not host.is_empty():
+			cards.push_front(host)
+		var raw: Array = runtime.current_product.get("raw_slots", [])
+		var source_slots: Array = source.get("source_slots", [])
+		payload_slots = runtime.slots_for_cards(cards, source_slots if not source_slots.is_empty() else raw)
+		# 旧杯残留弹体只高亮当前杯中仍对应的同名槽位
+		if not source_slots.is_empty() and source_slots != raw:
+			payload_slots = runtime.slots_for_cards(cards, raw) if not raw.is_empty() else []
+		runtime.hook_triggered.emit(hook_kind, payload_slots)
+	hook_triggered.emit(hook_kind, payload_slots)
 	_apply_cards_to_hosts(payload, targets, source, enemies, depth + 1)
 
 

@@ -1,0 +1,212 @@
+extends GutTest
+
+const Namer = preload("res://scripts/infinite_firepower/if_cocktail_namer.gd")
+const V = preload("res://scripts/infinite_firepower/if_ui_visuals.gd")
+
+var cat: InfiniteFirepowerCatalog
+var rt: InfiniteFirepowerShakerRuntime
+
+func before_each() -> void:
+	cat = InfiniteFirepowerCatalog.new()
+	cat.reload()
+	rt = InfiniteFirepowerShakerRuntime.new()
+	rt.setup(cat, 123)
+
+func after_each() -> void:
+	get_tree().paused = false
+
+func _cards(ids: Array) -> Array[String]:
+	var out: Array[String] = []
+	for id in ids:
+		out.append(str(id))
+	return out
+
+func _make_ui() -> InfiniteFirepowerUI:
+	var ui := InfiniteFirepowerUI.new()
+	add_child_autofree(ui)
+	ui.setup(cat, rt)
+	return ui
+
+func test_cocktail_names_are_deterministic_and_reflect_product() -> void:
+	var p := rt.compile_card_sequence(["car_linear", "elem_fire", "hook_hit", "elem_ice", "dmg_shockwave"])
+	var n := Namer.generate(cat, p)
+	assert_eq(n, Namer.generate(cat, p))
+	assert_true(n.ends_with("特调"))
+	assert_true(n.contains("烈焰"))
+	var meteor := rt.compile_card_sequence(["car_linear", "elem_volt", "hook_kill", "fin_meteor_storm"])
+	assert_eq(Namer.generate(cat, meteor), "雷暴陨石特调")
+	var motion := rt.compile_card_sequence(["car_linear", "kin_pierce", "kin_homing"])
+	assert_eq(Namer.generate(cat, motion), "穿透追踪特调")
+	assert_eq(Namer.generate(cat, rt.compile_card_sequence([])), "小猫清爽特调")
+	assert_eq(Namer.cup_label(7), "第 7 杯")
+	for cid in cat.item_order:
+		assert_eq(Namer.short_name(cat, cid).length(), 2, cid)
+
+func test_instant_reroll_emits_ordered_two_stage_signals() -> void:
+	var events: Array = []
+	rt.ingredient_tossed.connect(func(i: int, id: String) -> void: events.append(["toss", i, id]))
+	rt.cup_shaken.connect(func(p: Dictionary, n: String, c: int) -> void: events.append(["shake", p, n, c]))
+	rt.reroll_cup()
+	assert_false(rt.is_presenting_cup())
+	assert_eq(events.size(), rt.current_cup.size() + 1)
+	for i in range(rt.current_cup.size()):
+		assert_eq(events[i], ["toss", i, str(rt.current_cup[i]["card_id"])])
+	var last: Array = events.back()
+	assert_eq(last[0], "shake")
+	assert_eq(last[2], rt.get_cocktail_name())
+	assert_eq(last[3], rt.total_cups_drawn)
+
+func test_animated_stages_update_hud_sequentially() -> void:
+	var ui := _make_ui()
+	rt.animated_transitions = true
+	var events: Array = []
+	rt.cup_shake_started.connect(func(_c: int) -> void: events.append("shaking"))
+	rt.cup_shaken.connect(func(_p: Dictionary, _n: String, _c: int) -> void: events.append("done"))
+	rt.set_cup_cards(_cards(["car_linear", "elem_fire", "hook_hit", "host_hit_enemy", "dmg_shockwave"]))
+	assert_false(rt.current_product.is_empty(), "动画期间编译结果仍立即可用")
+	assert_eq(rt.presentation_phase, "tossing")
+	assert_eq(str(ui.get_slot_chips()[0].get_meta("chip_mode")), "empty")
+	assert_false(ui._logic_containers[0].visible)
+
+	rt.advance_cup_presentation(rt.TOSS_FIRST_DELAY)
+	assert_eq(str(ui.get_slot_chips()[0].get_meta("card_id")), "car_linear")
+	assert_eq(str(ui.get_slot_chips()[1].get_meta("chip_mode")), "empty")
+	assert_false(ui._logic_containers[0].visible)
+
+	rt.advance_cup_presentation(rt.get_shake_start_time() - rt.TOSS_FIRST_DELAY)
+	assert_eq(rt.presentation_phase, "shaking")
+	assert_eq(events, ["shaking"])
+	rt.advance_cup_presentation(rt.SHAKE_DURATION)
+	assert_eq(events, ["shaking", "done"])
+	assert_eq(rt.presentation_phase, "ready")
+	assert_true(ui._logic_containers[0].visible)
+	assert_true(ui._logic_containers[1].visible)
+
+	rt.reroll_cup()
+	rt.finish_cup_presentation()
+	assert_false(rt.is_presenting_cup())
+	assert_eq(rt.tossed_count, rt.current_cup.size())
+
+func test_top_hud_binds_two_logic_rows_and_ten_slots() -> void:
+	rt.set_cup_cards(_cards(["car_linear", "elem_fire", "kin_homing", "hook_hit", "host_hit_enemy", "dmg_shockwave", "ptr_alpha"]))
+	var ui := _make_ui()
+	ui.refresh_hud(3, 5, 10, 80, 100, 12, 4)
+	assert_eq(ui.get_slot_chips().size(), 10)
+	assert_eq(ui.get_logic_row_nodes().size(), 2)
+	var first: Array = []
+	for ch in ui.get_logic_row_chips(0):
+		first.append(str(ch.get_meta("card_id")))
+	var second: Array = []
+	for ch in ui.get_logic_row_chips(1):
+		second.append(str(ch.get_meta("card_id")))
+	assert_eq(first[0], "car_linear")
+	assert_true(first.has("elem_fire"))
+	assert_eq(second[0], "hook_hit")
+	assert_true(second.has("dmg_shockwave"))
+	assert_true(second.has("host_hit_enemy"))
+	for i in range(10):
+		var ch: Control = ui.get_slot_chips()[i]
+		if i < rt.current_cup.size():
+			assert_eq(str(ch.get_meta("card_id")), str(rt.current_cup[i]["card_id"]))
+		else:
+			assert_eq(str(ch.get_meta("chip_mode")), "empty")
+	assert_eq(ui.get_cocktail_name_label().text, rt.get_cocktail_name())
+	assert_not_null(ui.get_shaker_icon_node())
+	assert_not_null(ui.get_ammo_bar_node())
+	assert_eq(ui._xp_label.text, "Lv.3")
+
+func test_combat_shot_and_hook_signals_bridge_to_run() -> void:
+	var run := CombatRun.new()
+	add_child_autofree(run)
+	run.enter_infinite_firepower(77)
+	run.if_runtime.finish_cup_presentation()
+	run.if_runtime.animated_transitions = false
+	run.if_runtime.set_cup_cards(_cards(["car_linear", "elem_fire", "hook_spawn", "host_self_proj", "dmg_shockwave"]))
+	var shots: Array = []
+	var hooks: Array = []
+	var bridged: Array = []
+	run.if_engine.shot_fired.connect(func(slots: Array) -> void: shots.append(slots))
+	run.if_engine.hook_triggered.connect(func(kind: String, slots: Array) -> void: hooks.append([kind, slots]))
+	run.shot_fired.connect(func(slots: Array) -> void: bridged.append(slots))
+	run.if_engine.cast_now()
+	assert_eq(shots.size(), 1)
+	assert_eq(bridged, shots)
+	if shots.size() > 0:
+		assert_true((shots[0] as Array).has(0))
+		assert_true((shots[0] as Array).has(1))
+		assert_false((shots[0] as Array).has(4))
+	assert_gt(hooks.size(), 0)
+	if hooks.size() > 0:
+		assert_eq(hooks[0][0], "spawn")
+		assert_true((hooks[0][1] as Array).has(4))
+
+func test_backpack_pause_filter_stack_badge_and_detail_transition() -> void:
+	var run := CombatRun.new()
+	add_child_autofree(run)
+	run.enter_infinite_firepower(77)
+	var r := run.if_runtime
+	r.finish_cup_presentation()
+	r.animated_transitions = false
+	for id in ["fin_meteor_storm", "hook_kill", "host_ground", "ptr_gamma", "dmg_shockwave", "dmg_shockwave"]:
+		r.add_card_to_backpack(id)
+	r.set_cup_cards(_cards(["car_linear", "dmg_shockwave", "hook_kill"]))
+	var ui := run.if_ui
+	ui.set_backpack_open(true)
+	assert_true(get_tree().paused)
+	var bag = ui._bag_overlay
+	assert_true(bag.visible)
+	assert_eq(bag.grid.columns, 4)
+	assert_eq(bag.filters.get_child_count(), 7)
+	assert_eq(bag._cup_strip.get_child_count(), 10)
+
+	var shock: Button = bag.grid.get_node("BagCell_dmg_shockwave")
+	assert_not_null(shock.get_node_or_null("InCupBadge"))
+	assert_true(shock.get_node("StackBadge").visible)
+	assert_eq((shock.get_node("StackBadge").get_child(0) as Label).text, "×2")
+	assert_not_null(shock.get_node_or_null("RarityBar"))
+	var meteor: Button = bag.grid.get_node("BagCell_fin_meteor_storm")
+	assert_null(meteor.get_node_or_null("InCupBadge"))
+
+	ui.set_backpack_filter("爆发")
+	assert_eq(bag.grid.get_child_count(), 2)
+	for tile in bag.grid.get_children():
+		assert_eq(Namer.visual_type(cat.get_item(str(tile.get_meta("card_id")))), "burst")
+	ui.set_backpack_filter("全部")
+
+	# 完成筛选引起的过渡，再检查一次独立切换。
+	bag.advance_detail_transition(1.0)
+	bag.select_item("car_linear")
+	bag.advance_detail_transition(1.0)
+	assert_eq(bag.displayed_id, "car_linear")
+	bag.select_item("fin_meteor_storm")
+	bag.advance_detail_transition(0.06)
+	assert_eq(bag.displayed_id, "car_linear")
+	assert_lt(bag.detail_content.modulate.a, 1.0)
+	assert_gt(bag.detail_content.modulate.a, 0.0)
+	bag.select_item("dmg_shockwave") # 快速切换只保留最后选择
+	bag.advance_detail_transition(0.07)
+	assert_eq(bag.displayed_id, "dmg_shockwave")
+	assert_false(bag.detail_content.visible)
+	assert_almost_eq(bag.detail_content.modulate.a, 0.0, 0.001)
+	bag.advance_detail_transition(0.10)
+	assert_true(bag.detail_content.visible)
+	assert_gt(bag.detail_content.modulate.a, 0.0)
+	bag.advance_detail_transition(0.20)
+	assert_eq(bag.transition_phase, "idle")
+	assert_almost_eq(bag.detail_content.modulate.a, 1.0, 0.001)
+
+	bag.resume_button.pressed.emit()
+	assert_false(ui.backpack_open)
+	assert_false(get_tree().paused)
+
+func test_backpack_loads_large_inventory_incrementally() -> void:
+	for cid in cat.item_order:
+		rt.add_card_to_backpack(cid)
+	var ui := _make_ui()
+	ui.set_backpack_open(true)
+	var bag = ui._bag_overlay
+	assert_eq(bag.grid.get_child_count(), bag.PAGE_SIZE)
+	bag.load_all_items()
+	assert_eq(bag.grid.get_child_count(), cat.item_count())
+	ui.set_backpack_open(false)
+	assert_false(get_tree().paused)
