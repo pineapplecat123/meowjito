@@ -22,7 +22,12 @@ func test_start_pick_has_sandbox_entry() -> void:
 	var btn := run.find_child("SandboxButton", true, false)
 	assert_not_null(btn, "opening has a Sandbox button")
 	assert_eq((btn as Button).text, "沙盘")
-	assert_true((btn as Button).visible, "sandbox entry is visible before entering")
+	# v5: default Infinite Firepower hides the old bottom-left sandbox button; the top-right one is used.
+	assert_true(run.infinite_firepower_mode, "opening defaults to Infinite Firepower")
+	assert_false((btn as Button).visible, "duplicate bottom-left sandbox button hidden in Infinite Firepower")
+	var top_btn := run.if_ui.find_child("InfiniteSandboxButton", true, false) as Button
+	assert_not_null(top_btn, "top-right v5 sandbox button exists")
+	assert_true(top_btn.is_visible_in_tree(), "top-right v5 sandbox button is visible")
 
 
 func test_enter_sandbox_lays_all_ingredients_including_base_spirit() -> void:

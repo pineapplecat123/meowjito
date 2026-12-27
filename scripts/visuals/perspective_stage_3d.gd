@@ -10,6 +10,9 @@ class_name PerspectiveStage3D
 
 const WORLD_SCALE := 0.01 ## 100 2D px = 1.0 3D unit
 const PAPER_COLOR := Color("f2efe6")
+## v5 paper ground: always show the warm paper ground even when an old settings.cfg
+## has cloud_effect=true. The toggle state itself is still saved/loaded as before.
+const V5_PAPER_GROUND := true
 const CAMERA_FOV := 48.0
 const CAMERA_PITCH_DEG := 43.0
 const CAMERA_DISTANCE := 13.4
@@ -214,7 +217,7 @@ func setup(
 		_cloud_textures = _ridge_textures_for_blend()
 		cloud_effect_enabled = cloud_ground.is_cloud_effect_enabled()
 		if _cloud_root != null:
-			_cloud_root.visible = cloud_effect_enabled
+			_cloud_root.visible = cloud_effect_enabled and not V5_PAPER_GROUND
 	if player != null and is_instance_valid(player):
 		_cam_world = player.global_position
 		_cam_initialized = true
@@ -225,7 +228,7 @@ func setup(
 func set_cloud_effect_enabled(enabled: bool) -> void:
 	cloud_effect_enabled = enabled
 	if _cloud_root != null:
-		_cloud_root.visible = enabled
+		_cloud_root.visible = enabled and not V5_PAPER_GROUND
 
 
 func is_cloud_effect_enabled() -> bool:
@@ -576,15 +579,16 @@ func _sync_palette() -> void:
 		sky = dusk_sky.lerp(night_sky, k)
 		gnd = dusk_gnd.lerp(night_gnd, k)
 
+	var sea_on := cloud_effect_enabled and not V5_PAPER_GROUND
 	if _env != null:
-		if cloud_effect_enabled:
+		if sea_on:
 			_env.background_color = sky
 			_env.fog_light_color = sky.lerp(_current_tint, 0.35)
 		else:
 			_env.background_color = PAPER_COLOR
 			_env.fog_light_color = PAPER_COLOR
 	if _ground_mat != null:
-		if cloud_effect_enabled:
+		if sea_on:
 			var day_sea := Color(0.725, 0.824, 0.949, 1.0)
 			var dusk_sea := Color(0.66, 0.56, 0.74, 1.0)
 			var night_sea := Color(0.227, 0.282, 0.471, 1.0)
@@ -649,7 +653,7 @@ func _sync_camera_transform() -> void:
 
 
 func _cloud_sea_sink() -> float:
-	return CLOUD_SEA_SINK if cloud_effect_enabled else 0.0
+	return CLOUD_SEA_SINK if (cloud_effect_enabled and not V5_PAPER_GROUND) else 0.0
 
 
 func _sync_ground_snap() -> void:

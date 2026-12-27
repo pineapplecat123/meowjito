@@ -9,9 +9,12 @@ signal direction_changed(direction: Vector2)
 var base_radius: float = 96.0
 var knob_radius: float = 42.0
 var deadzone: float = 0.12
-var base_color: Color = Color(1, 1, 1, 0.18)
-var ring_color: Color = Color(1, 1, 1, 0.45)
-var knob_color: Color = Color(0.95, 0.55, 0.4, 0.9)
+## v5 MISSION BOARD paper-and-ink palette: white paper + charcoal ink + olive guide ticks, no orange, no glow.
+var base_color: Color = Color("#FCFFFF")
+var ring_color: Color = Color("#2E2E2E")
+var knob_color: Color = Color("#FCFFFF")
+var knob_outline_color: Color = Color("#2E2E2E")
+var guide_color: Color = Color("#756C41")
 
 var _active: bool = false
 var _pointer_id: int = -9999
@@ -104,6 +107,16 @@ func _release() -> void:
 
 func _draw() -> void:
 	var c := _center()
+	# Outer ring: white paper fill + 2px charcoal ink outline
 	draw_circle(c, base_radius, base_color)
-	draw_arc(c, base_radius, 0.0, TAU, 48, ring_color, 3.0, true)
-	draw_circle(c + _knob_offset, knob_radius, knob_color)
+	draw_arc(c, base_radius - 1.0, 0.0, TAU, 64, ring_color, 2.0, false)
+	# Four olive guide ticks
+	var tick_outer := base_radius - 6.0
+	var tick_inner := base_radius - 16.0
+	for d: Vector2 in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
+		draw_line(c + d * tick_inner, c + d * tick_outer, guide_color, 1.5, false)
+	# Knob: white fill + thick charcoal outline + small ink center dot
+	var k := c + _knob_offset
+	draw_circle(k, knob_radius, knob_color)
+	draw_arc(k, knob_radius - 1.5, 0.0, TAU, 48, knob_outline_color, 3.0, false)
+	draw_circle(k, 5.0, knob_outline_color)

@@ -568,6 +568,10 @@ func _mount_chip(holder: Control, chip: Control) -> void:
 	chip.custom_minimum_size = Vector2.ZERO
 	chip.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	V.ignore_mouse(chip)
+	# v5: lift slot/logic chips above the shake motion layer (IFHudMotion z=20)
+	# so the green connection arcs pass behind the chips instead of covering their text.
+	holder.z_as_relative = false
+	holder.z_index = 21
 	holder.add_child(chip)
 
 

@@ -2275,6 +2275,9 @@ func enter_infinite_firepower(seed_value: int = -1) -> void:
 		cloud_ground.sandbox_mode = true
 	if perspective_stage:
 		perspective_stage.sandbox_mode = true
+	# v5: the IF top bar already has a sandbox entry; hide the old bottom-left duplicate button.
+	if _sandbox_button:
+		_sandbox_button.visible = false
 
 	# 停掉旧 Player 装填/射击，保留移动、受击、血量与猫猫外观
 	if _player:
