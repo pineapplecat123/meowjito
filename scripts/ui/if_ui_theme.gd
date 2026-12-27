@@ -6,93 +6,104 @@ class_name IFUITheme
 ## Skin format: {"styles": {kind: {...}}, "palettes": {name: [...]}, "motion": {name: Color}}.
 
 const PALETTES := {
-	"fire": ["#ff8f52", "#e84e24", "#a82812", 255, 104, 54, 0.45, 0.42],
-	"green": ["#3ee09e", "#159e6a", "#0c6948", 56, 218, 152, 0.42, 0.40],
-	"gold": ["#f5c342", "#d48817", "#99580b", 244, 186, 56, 0.42, 0.40],
-	"ice": ["#74bfff", "#367de0", "#204ea6", 108, 182, 255, 0.45, 0.42],
-	"blue": ["#74bfff", "#367de0", "#204ea6", 108, 182, 255, 0.45, 0.42],
-	"volt": ["#ffe066", "#d99b08", "#8f5c00", 255, 216, 72, 0.42, 0.42],
-	"poison": ["#98ec58", "#44a820", "#23690c", 126, 224, 72, 0.40, 0.40],
+	"fire": ["#fcffff", "#fcffff", "#fcffff", 46, 46, 46, 0.0, 0.0],
+	"green": ["#fcffff", "#fcffff", "#fcffff", 46, 46, 46, 0.0, 0.0],
+	"gold": ["#fcffff", "#fcffff", "#fcffff", 46, 46, 46, 0.0, 0.0],
+	"ice": ["#fcffff", "#fcffff", "#fcffff", 46, 46, 46, 0.0, 0.0],
+	"blue": ["#fcffff", "#fcffff", "#fcffff", 46, 46, 46, 0.0, 0.0],
+	"volt": ["#fcffff", "#fcffff", "#fcffff", 46, 46, 46, 0.0, 0.0],
+	"poison": ["#fcffff", "#fcffff", "#fcffff", 46, 46, 46, 0.0, 0.0],
 }
 
 
+## v5 MISSION BOARD palette.
+const PAPER := Color("#f2efe6")
+const SURFACE := Color("#fcffff")
+const INK := Color("#2e2e2e")
+const INK_SMALL := Color("#1e1e1e")
+const MUTED := Color("#756c41")
+const CRIMSON := Color("#d33a3d")
+const TERMINAL_GREEN := Color("#1ca84c")
+const GOLD := Color("#ccb356")
+const PALE_STAR := Color("#f1ebb1")
+const EMPTY_LINE := Color("#bfb9a4")
+
 const DEFAULT_STYLES := {
 	"carrier": {
-		"colors": [Color("#62cfff"), Color("#2588eb"), Color("#1562c4"), Color("#1562c4")],
-		"accent": Color("#62cfff"), "text": Color.WHITE, "shadow": Color8(6, 28, 68, 184),
-		"border": Color("#ddf5ff"), "border_width": 1.5, "radius": 5.0,
-		"glow": Color(72.0 / 255.0, 190.0 / 255.0, 1.0, 0.52), "glow_radius": 8.0,
-		"bag_glow_alpha": 0.48, "bag_glow_radius": 8.0, "scale": 1.0
+		"colors": [Color("#2e2e2e"), Color("#2e2e2e"), Color("#2e2e2e"), Color("#2e2e2e")],
+		"accent": Color("#2e2e2e"), "text": Color("#fcffff"), "shadow": Color(0, 0, 0, 0),
+		"border": Color("#2e2e2e"), "border_width": 0.0, "radius": 0.0,
+		"glow": Color(0, 0, 0, 0), "glow_radius": 1.0,
+		"bag_glow_alpha": -1.0, "bag_glow_radius": 1.0, "scale": 1.0
 	},
 	"modifier": {
-		"accent": Color("#3ee09e"), "text": Color.WHITE, "shadow": Color8(10, 12, 20, 184),
-		"border": Color(0, 0, 0, 0), "border_width": 0.0, "radius": 5.0, "bag_radius": 6.0,
-		"glow": Color(0, 0, 0, 0), "glow_radius": 3.0,
-		"bag_glow_alpha": -1.0, "bag_glow_radius": 3.0, "scale": 1.0
+		"colors": [Color("#fcffff"), Color("#fcffff"), Color("#fcffff"), Color("#fcffff")],
+		"accent": Color("#2e2e2e"), "text": Color("#2e2e2e"), "shadow": Color(0, 0, 0, 0),
+		"border": Color("#2e2e2e"), "border_width": 1.2, "radius": 0.0, "bag_radius": 0.0,
+		"glow": Color(0, 0, 0, 0), "glow_radius": 1.0,
+		"bag_glow_alpha": -1.0, "bag_glow_radius": 1.0, "scale": 1.0
 	},
 	"burst": {
-		"colors": [Color("#ffbd4a"), Color("#ff3366"), Color("#c90c4c"), Color("#6d0430")],
-		"accent": Color("#ff5a7a"), "text": Color("#fffef5"), "shadow": Color8(82, 0, 24, 235),
-		"border": Color("#ffe799"), "border_width": 2.0, "radius": 4.0,
-		"glow": Color(1.0, 48.0 / 255.0, 108.0 / 255.0, 0.92), "glow_radius": 12.0,
-		"bag_glow_alpha": 0.85, "bag_glow_radius": 11.0,
-		"glow2": Color(1.0, 224.0 / 255.0, 118.0 / 255.0, 0.85), "glow2_radius": 5.0,
-		"bag_glow2_alpha": 0.80, "bag_glow2_radius": 4.0, "scale": 1.07
+		"colors": [Color("#d33a3d"), Color("#d33a3d"), Color("#d33a3d"), Color("#d33a3d")],
+		"accent": Color("#d33a3d"), "text": Color("#fcffff"), "shadow": Color(0, 0, 0, 0),
+		"border": Color("#2e2e2e"), "border_width": 1.5, "radius": 0.0,
+		"glow": Color(0, 0, 0, 0), "glow_radius": 1.0,
+		"bag_glow_alpha": -1.0, "bag_glow_radius": 1.0, "scale": 1.03
 	},
 	"hook": {
-		"colors": [Color(1.0, 196.0 / 255.0, 62.0 / 255.0, 0.25), Color(1.0, 174.0 / 255.0, 38.0 / 255.0, 0.94), Color("#ffe699"), Color("#ffe699")],
-		"accent": Color("#ffc43e"), "text": Color("#2b1600"), "shadow": Color(0, 0, 0, 0),
-		"border": Color(0, 0, 0, 0), "border_width": 0.0, "radius": 0.0,
-		"glow": Color(1.0, 196.0 / 255.0, 68.0 / 255.0, 0.65), "glow_radius": 4.0,
-		"bag_glow_alpha": 0.62, "bag_glow_radius": 4.0, "scale": 1.0
+		"colors": [Color("#f1ebb1"), Color("#ccb356"), Color("#ccb356"), Color("#ccb356")],
+		"accent": Color("#ccb356"), "text": Color("#1e1e1e"), "shadow": Color(0, 0, 0, 0),
+		"border": Color("#2e2e2e"), "border_width": 1.5, "radius": 0.0,
+		"glow": Color(0, 0, 0, 0), "glow_radius": 1.0,
+		"bag_glow_alpha": -1.0, "bag_glow_radius": 1.0, "scale": 1.0
 	},
 	"host": {
-		"colors": [Color(186.0 / 255.0, 122.0 / 255.0, 1.0, 0.07)],
-		"accent": Color("#c58cff"), "text": Color("#e8c8ff"), "shadow": Color(0, 0, 0, 0),
-		"border": Color(216.0 / 255.0, 162.0 / 255.0, 1.0, 0.92), "border_width": 1.5, "radius": 5.0,
+		"colors": [Color(0, 0, 0, 0)],
+		"accent": Color("#2e2e2e"), "text": Color("#2e2e2e"), "shadow": Color(0, 0, 0, 0),
+		"border": Color("#2e2e2e"), "border_width": 1.8, "radius": 0.0,
 		"glow": Color(0, 0, 0, 0), "glow_radius": 1.0,
 		"bag_glow_alpha": -1.0, "bag_glow_radius": 1.0, "scale": 1.0
 	},
 	"pointer": {
-		"colors": [Color(76.0 / 255.0, 232.0 / 255.0, 248.0 / 255.0, 0.05)],
-		"accent": Color("#74f6ff"), "text": Color("#9bf7ff"), "shadow": Color(0, 0, 0, 0),
-		"border": Color(102.0 / 255.0, 238.0 / 255.0, 1.0, 0.42), "border_width": 1.0, "radius": 3.0,
-		"bracket": Color("#74f6ff"),
+		"colors": [Color(0, 0, 0, 0)],
+		"accent": Color("#1ca84c"), "text": Color("#2e2e2e"), "shadow": Color(0, 0, 0, 0),
+		"border": Color(0, 0, 0, 0), "border_width": 0.0, "radius": 0.0,
+		"bracket": Color("#1ca84c"),
 		"glow": Color(0, 0, 0, 0), "glow_radius": 1.0,
 		"bag_glow_alpha": -1.0, "bag_glow_radius": 1.0, "scale": 1.0
 	},
 	"empty": {
-		"colors": [Color(1, 1, 1, 0.02)],
-		"accent": Color(1, 1, 1, 0.20), "text": Color(1, 1, 1, 0.20), "shadow": Color(0, 0, 0, 0),
-		"border": Color(1, 1, 1, 0.14), "border_width": 1.0, "radius": 5.0,
+		"colors": [Color(0, 0, 0, 0)],
+		"accent": Color("#bfb9a4"), "text": Color("#bfb9a4"), "shadow": Color(0, 0, 0, 0),
+		"border": Color("#bfb9a4"), "border_width": 1.5, "radius": 0.0,
 		"glow": Color(0, 0, 0, 0), "glow_radius": 1.0,
 		"bag_glow_alpha": -1.0, "bag_glow_radius": 1.0, "scale": 1.0
 	}
 }
 
 const DEFAULT_MOTION := {
-	"gold": Color("#ffd45c"),
-	"cyan": Color("#65efff"),
-	"red_gold": Color("#ff6a5c"),
-	"spark": Color("#fff6cc"),
-	"drop": Color("#8ff5ff"),
-	"drop_gold": Color("#ffe078"),
-	"pulse": Color(1.0, 0.92, 0.55, 1.0),
-	"burst": Color("#ff5a7a"),
-	"ammo_start": Color("#ff8f5c"),
-	"ammo_end": Color("#ffd166"),
-	"ammo_shine": Color(1, 248.0 / 255.0, 214.0 / 255.0, 0.95),
-	"badge": Color("#ffcc64"),
-	"badge_border": Color("#fff6d6"),
-	"badge_shadow": Color(1, 190.0 / 255.0, 70.0 / 255.0, 0.55),
-	"badge_text": Color("#3a1d00"),
-	"ding_flash": Color(1.0, 0.82, 0.40, 0.075),
-	"title_shine": Color(1, 225.0 / 255.0, 130.0 / 255.0, 0.30),
-	"ding_outline": Color(1, 0.65, 0.16, 0.55),
-	"ding_text": Color("#fff7d0"),
-	"ding_star": Color("#fff3ad"),
-	"pop_sweep": Color(1, 1, 1, 0.85),
-	"hook_sweep": Color(1.0, 252.0 / 255.0, 226.0 / 255.0, 0.98)
+	"gold": Color("#ccb356"),
+	"cyan": Color("#1ca84c"),
+	"red_gold": Color("#d33a3d"),
+	"spark": Color("#2e2e2e"),
+	"drop": Color("#2e2e2e"),
+	"drop_gold": Color("#ccb356"),
+	"pulse": Color(0.827, 0.227, 0.239, 1.0),
+	"burst": Color("#d33a3d"),
+	"ammo_start": Color("#d33a3d"),
+	"ammo_end": Color("#d33a3d"),
+	"ammo_shine": Color(0.988, 1.0, 1.0, 0.9),
+	"badge": Color("#fcffff"),
+	"badge_border": Color("#2e2e2e"),
+	"badge_shadow": Color(0, 0, 0, 0),
+	"badge_text": Color("#2e2e2e"),
+	"ding_flash": Color(0.827, 0.227, 0.239, 0.08),
+	"title_shine": Color(0.8, 0.702, 0.337, 0.30),
+	"ding_outline": Color(0.988, 1.0, 1.0, 0.9),
+	"ding_text": Color("#d33a3d"),
+	"ding_star": Color("#d33a3d"),
+	"pop_sweep": Color(0.988, 1.0, 1.0, 0.85),
+	"hook_sweep": Color(0.988, 1.0, 1.0, 0.9)
 }
 
 static var _skin: Dictionary = {}
@@ -191,6 +202,9 @@ static func apply_chip(mat: ShaderMaterial, kind: String, palette_name: String, 
 const SHADER_CODE := '''shader_type canvas_item;
 render_mode unshaded;
 
+// v5 MISSION BOARD print skin: flat ink fills, crisp edges, Bayer 4x4 pixel dither.
+// No smooth gradients, no soft glow.
+
 varying vec2 p;
 uniform vec2 box = vec2(32.0, 23.0);
 uniform float unit = 1.0;
@@ -215,13 +229,20 @@ uniform vec4 pulse_color : source_color = vec4(1.0, 0.92, 0.55, 1.0);
 uniform float sweep = -1.0;
 uniform vec4 sweep_color : source_color = vec4(1.0);
 
+const vec3 INK = vec3(0.180392, 0.180392, 0.180392);
+const vec3 PAPER_WHITE = vec3(0.988235, 1.0, 1.0);
+const vec3 PALE_STAR = vec3(0.945098, 0.921569, 0.694118);
+const vec3 GOLD = vec3(0.8, 0.701961, 0.337255);
+
 void vertex() {
 	p = VERTEX;
 }
 
-float rr(vec2 q, vec2 b, float r) {
-	vec2 d = abs(q) - b + vec2(r);
-	return length(max(d, vec2(0.0))) + min(max(d.x, d.y), 0.0) - r;
+float bayer4(vec2 cell) {
+	ivec2 c = ivec2(mod(floor(cell), 4.0));
+	int idx = c.x + c.y * 4;
+	int m[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
+	return (float(m[idx]) + 0.5) / 16.0;
 }
 
 float seg(vec2 q, vec2 a, vec2 b) {
@@ -254,18 +275,10 @@ float arrow(vec2 q) {
 }
 
 float shape(vec2 q) {
-	if (kind == 1) {
-		float c = skin_radius * unit;
-		c = min(c, min(box.x, box.y) * 0.3);
-		vec2 d = abs(q - box * 0.5) - box * 0.5;
-		float rect = max(d.x, d.y);
-		float cut = (d.x + d.y + c) * 0.70710678;
-		return max(rect, cut);
-	}
 	if (kind == 3) return arrow(q);
-	float r = skin_radius;
-	r = min(r * unit, min(box.x, box.y) * 0.5);
-	return rr(q - box * 0.5, box * 0.5, r);
+	// All other cards are plain rectangles (modifier: no octagon cuts).
+	vec2 d = abs(q - box * 0.5) - box * 0.5;
+	return max(d.x, d.y);
 }
 
 vec4 over(vec4 dst, vec4 src) {
@@ -274,79 +287,38 @@ vec4 over(vec4 dst, vec4 src) {
 	return vec4(rgb, a);
 }
 
-vec4 mixc(vec4 a, vec4 b, float t) {
-	float al = mix(a.a, b.a, t);
-	vec3 rgb = mix(a.rgb * a.a, b.rgb * b.a, t) / max(al, 0.00001);
-	return vec4(rgb, al);
-}
-
-float lin(float angle) {
-	float a = radians(angle);
-	vec2 dir = vec2(sin(a), -cos(a));
-	float len = abs(box.x * dir.x) + abs(box.y * dir.y);
-	return clamp(dot(p - box * 0.5, dir) / max(len, 0.001) + 0.5, 0.0, 1.0);
-}
-
-vec4 stops(float t, float s1, float s2) {
-	if (t < s1) return mixc(c0, c1, t / s1);
-	return mixc(c1, c2, clamp((t - s1) / (s2 - s1), 0.0, 1.0));
-}
-
-float halo(float d, float blur) {
-	float x = max(d, 0.0) / max(blur * unit, 0.001);
-	return exp(-4.0 * x * x);
-}
-
 void fragment() {
 	float d = shape(p);
 	float aa = max(fwidth(d), 0.35);
-	float inside = 1.0 - smoothstep(-aa * 0.5, aa * 0.5, d);
-	vec4 col = vec4(0.0);
-	vec4 fill = c0;
-	vec4 border = vec4(0.0);
-	float bw = 0.0;
-	bool bag = display_mode == 2;
-	border = skin_border;
-	bw = skin_border_width;
-	col = vec4(skin_glow.rgb, skin_glow.a * halo(d, skin_glow_radius));
-	col = over(col, vec4(skin_glow2.rgb, skin_glow2.a * halo(d, skin_glow2_radius)));
+	// Crisp print edge: narrow transition instead of a soft halo.
+	float inside = 1.0 - smoothstep(-aa * 0.35, aa * 0.35, d);
+	vec4 fill = vec4(0.0);
+	float bw = skin_border_width;
+	vec4 border = skin_border;
 
 	if (kind == 0) {
-		fill = stops(lin(180.0), 0.58, 1.0);
+		fill = vec4(c0.rgb, 1.0);
 	} else if (kind == 1) {
-		fill = stops(lin(155.0), 0.55, 1.0);
-		if (p.y < box.y * 0.45) {
-			float h = mix(0.34, 0.05, clamp(p.y / (box.y * 0.45), 0.0, 1.0));
-			fill = over(fill, vec4(1.0, 1.0, 1.0, h));
-		}
+		fill = vec4(c0.rgb, 1.0);
 	} else if (kind == 2) {
-		float t = lin(135.0);
-		if (t < 0.42) fill = mixc(c0, c1, t / 0.42);
-		else if (t < 0.78) fill = mixc(c1, c2, (t - 0.42) / 0.36);
-		else fill = mixc(c2, c3, (t - 0.78) / 0.22);
-		vec2 center = box * vec2(0.24, 0.20);
-		float far = length(box - center);
-		float rt = length(p - center) / max(far * 0.52, 0.001);
-		vec4 hi = mixc(vec4(1.0, 248.0 / 255.0, 186.0 / 255.0, 0.78), vec4(1.0, 142.0 / 255.0, 82.0 / 255.0, 0.0), clamp(rt, 0.0, 1.0));
-		fill = over(fill, hi);
+		fill = vec4(c1.rgb, 1.0);
 	} else if (kind == 3) {
-		fill = stops(lin(90.0), 0.84, 1.0);
+		// Bayer 4x4 pixel dither gradient: pale star (left) -> sheriff gold (tip).
+		float grain = (display_mode == 0 ? 2.5 : 3.0) * unit;
+		float t = clamp(p.x / max(box.x, 0.001), 0.0, 1.0);
+		float dens = smoothstep(0.18, 0.96, t);
+		float gold = step(bayer4(p / grain), dens);
+		fill = vec4(mix(PALE_STAR, GOLD, gold), 1.0);
 	} else if (kind == 4) {
-		fill = c0;
+		fill = vec4(c0.rgb, 0.0);
 	} else if (kind == 5) {
-		fill = c0;
+		fill = vec4(c0.rgb, 0.0);
 	} else {
-		fill = c0;
+		fill = vec4(c0.rgb, 0.0);
 	}
 
-	if (kind == 0 || kind == 2) {
-		float top = bw * unit;
-		float inset = 1.0 - smoothstep(top, top + (kind == 2 ? 2.0 : 1.0) * unit, p.y);
-		fill = over(fill, vec4(1.0, 1.0, 1.0, inset * (kind == 0 ? 0.65 : 0.85) * step(top - aa, p.y)));
-	}
-
-	if (bw > 0.0) {
-		float edge = smoothstep(-bw * unit - aa * 0.5, -bw * unit + aa * 0.5, d);
+	if (bw > 0.0 && kind != 5) {
+		float edge = smoothstep(-bw * unit - aa * 0.35, -bw * unit + aa * 0.35, d);
 		if (kind == 4 || kind == 6) {
 			vec2 q = p / unit;
 			vec2 b = box / unit;
@@ -355,40 +327,66 @@ void fragment() {
 			float dt = q.y;
 			float db = b.y - q.y;
 			float along;
-			float period = kind == 4 ? 7.0 : 5.0;
+			float period = kind == 4 ? 6.0 : 5.0;
 			if (min(dt, db) <= min(dl, dr)) along = q.x;
 			else along = q.y;
 			float phase = mod(along, period);
-			edge *= 1.0 - smoothstep(period * 0.58, period * 0.58 + 0.6, phase);
+			edge *= 1.0 - step(period * 0.55, phase);
 		}
 		fill = over(fill, vec4(border.rgb, border.a * edge));
+	}
+
+	if (kind == 1) {
+		// Four corner L-brackets, thickened (3.6 css px, 2.8 in small slots).
+		vec2 q = p / unit;
+		vec2 b = box / unit;
+		vec2 e = min(q, b - q);
+		float lw = display_mode == 0 ? 2.8 : 3.6;
+		float arm = display_mode == 0 ? 6.0 : 8.0;
+		bool hl = e.y >= -0.3 && e.y <= lw && e.x >= -0.3 && e.x <= arm;
+		bool vl = e.x >= -0.3 && e.x <= lw && e.y >= -0.3 && e.y <= arm;
+		if ((hl || vl) && d < aa) fill = vec4(INK, 1.0);
 	}
 
 	if (kind == 5) {
 		vec2 q = p / unit;
 		vec2 b = box / unit;
 		vec2 e = min(q, b - q);
-		bool h = e.x >= -0.2 && e.x <= 6.0 && e.y >= -0.2 && e.y <= 2.0;
-		bool v = e.y >= -0.2 && e.y <= 6.0 && e.x >= -0.2 && e.x <= 2.0;
-		if (h || v) fill = skin_bracket;
+		float lw = 2.6;
+		bool h = e.x >= -0.3 && e.x <= 6.5 && e.y >= -0.3 && e.y <= lw;
+		bool v = e.y >= -0.3 && e.y <= 6.5 && e.x >= -0.3 && e.x <= lw;
+		if (h || v) fill = vec4(skin_bracket.rgb, 1.0);
 	}
 
-	if (flash > 0.0) fill = over(fill, vec4(1.0, 0.98, 0.88, flash * 0.72));
+	if (kind == 3) {
+		// Left charcoal node dot.
+		float notch = display_mode == 0 ? 0.10 : 0.12;
+		vec2 c = vec2(box.x * notch + 4.2 * unit, box.y * 0.5);
+		float dd = length(p - c) - 3.0 * unit;
+		float dot_in = 1.0 - smoothstep(-aa * 0.35, aa * 0.35, dd);
+		fill = over(fill, vec4(INK, dot_in));
+	}
+
+	if (kind == 6) {
+		float dd = length(p - box * 0.5) - 2.5 * unit;
+		float dot_in = 1.0 - smoothstep(-aa * 0.35, aa * 0.35, dd);
+		fill = over(fill, vec4(0.749, 0.725, 0.643, dot_in));
+	}
+
+	if (flash > 0.0) fill = over(fill, vec4(PAPER_WHITE, flash * 0.6 * fill.a));
 	if (pulse > 0.0) {
-		fill = over(fill, vec4(pulse_color.rgb, pulse * 0.38));
-		col = over(col, vec4(pulse_color.rgb, pulse * 0.9 * halo(d, 7.0)));
+		fill = over(fill, vec4(pulse_color.rgb, pulse * 0.30 * max(fill.a, 0.6)));
 	}
 	if (sweep > 0.0 && sweep < 1.0) {
-		// Diagonal band, 45% wide, travelling from left -60% to 120%.
 		float left = mix(-0.60, 1.20, sweep);
 		float skew = (p.y - box.y * 0.5) * 0.176327 / max(box.x, 0.001);
 		float sx = (p.x / max(box.x, 0.001) - skew - left) / 0.45;
-		float band = clamp(1.0 - abs(sx * 2.0 - 1.0), 0.0, 1.0);
-		fill = over(fill, vec4(sweep_color.rgb, sweep_color.a * band));
+		// Stepped pixel band instead of a smooth sweep.
+		float band = step(abs(sx * 2.0 - 1.0), 0.55) * step(bayer4(p / (2.0 * unit)), 0.6);
+		fill = over(fill, vec4(sweep_color.rgb, sweep_color.a * band * 0.8 * inside));
 	}
 
-	col = over(col, vec4(fill.rgb, fill.a * inside));
-	COLOR = col;
+	COLOR = vec4(fill.rgb, fill.a * inside);
 }
 '''
 

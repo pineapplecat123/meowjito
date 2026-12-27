@@ -484,7 +484,9 @@ func _draw() -> void:
 		var rc := _pulse_tint
 		rc.a *= _pulse * 0.85
 		draw_polyline(ring, rc, 1.5 * u, true)
-	if display_text.is_empty():
+	if kind == "burst":
+		_draw_burst_stars(u)
+	if display_text.is_empty() or kind == "empty":
 		return
 
 	var font := _font()
@@ -512,3 +514,24 @@ func _draw() -> void:
 	draw_string(font, pos, display_text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, color)
 
 
+
+
+func _star_points(c: Vector2, r: float) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	var waist := r * 0.26
+	for i in 8:
+		var a := -PI * 0.5 + float(i) * PI * 0.25
+		var rr := r if i % 2 == 0 else waist
+		pts.append(c + Vector2(cos(a), sin(a)) * rr)
+	return pts
+
+
+## Burst card: white Y2K four-point star on the left, small charcoal star
+## spilling past the top-right corner.
+func _draw_burst_stars(u: float) -> void:
+	var big := (4.6 if display_mode != "slot" else 3.4) * u
+	var left := Vector2(big + 2.0 * u, size.y * 0.5)
+	if size.x > big * 7.0:
+		draw_colored_polygon(_star_points(left, big), Color("#fcffff"))
+	var small := big * 0.62
+	draw_colored_polygon(_star_points(Vector2(size.x - small * 0.4, small * 0.2), small), Color("#2e2e2e"))

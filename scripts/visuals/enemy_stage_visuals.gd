@@ -65,18 +65,13 @@ static func get_elite_aura_texture() -> Texture2D:
 		for x in sz:
 			var p := Vector2(float(x) + 0.5, float(y) + 0.5) - c
 			var d := p.length() / max_r
-			if d > 1.0:
-				continue
-			# Crisp outer golden ring + soft inner glow + 8 subtle radial ticks
-			var ring := exp(-pow((d - 0.80) / 0.085, 2.0))
-			var inner := exp(-pow((d - 0.58) / 0.18, 2.0)) * 0.28
-			var ang := atan2(p.y, p.x)
-			var ticks := maxf(0.0, cos(ang * 8.0)) * exp(-pow((d - 0.90) / 0.06, 2.0)) * 0.45
-			var a := clampf(ring * 0.92 + inner + ticks, 0.0, 1.0)
-			if a <= 0.005:
-				continue
-			var col := ELITE_AURA_COLOR.lerp(Color(1.0, 0.97, 0.80, 1.0), ring * 0.45)
-			img.set_pixel(x, y, Color(col.r, col.g, col.b, a))
+			# v5: crisp charcoal ink ring with a Bayer dithered inner band.
+			if d >= 0.76 and d <= 0.86:
+				img.set_pixel(x, y, PRINT_INK)
+			elif d > 0.56 and d < 0.76:
+				var dens := (0.76 - d) / 0.20 * 0.6
+				if bayer_threshold(x, y) < dens:
+					img.set_pixel(x, y, PRINT_INK)
 	_elite_ring_tex = ImageTexture.create_from_image(img)
 	return _elite_ring_tex
 
@@ -219,7 +214,88 @@ static func _bake_enemy_texture(enemy_id: String, is_elite: bool, asleep: bool) 
 		_draw_pill(img, left_eye, ew, eh, eye_c)
 		_draw_pill(img, right_eye, ew, eh, eye_c)
 
+	_apply_print_style(img, is_elite, is_boss or is_sin)
 	return ImageTexture.create_from_image(img)
+
+
+const PRINT_INK := Color("#2e2e2e")
+const PRINT_WHITE := Color("#fcffff")
+const PRINT_CRIMSON := Color("#d33a3d")
+const BAYER4 := [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+const INK_RADIUS := 4 ## texture px; ~4-4.5 screen px at stage scale
+const DITHER_CELL := 3 ## 3x3 px Bayer grains
+
+
+static func bayer_threshold(x: int, y: int) -> float:
+	var cx := int(floor(float(x) / float(DITHER_CELL)))
+	var cy := int(floor(float(y) / float(DITHER_CELL)))
+	return (float(BAYER4[(cx % 4) + (cy % 4) * 4]) + 0.5) / 16.0
+
+
+## v5 print pass: keep each archetype silhouette, repaint as charcoal ink line
+## (#2E2E2E, ~4 px) + white body (#FCFFFF) + lower crescent Bayer 4x4 dither shade.
+## Interior dark details (eyes, mouths) stay ink. Boss / sin marks turn crimson.
+static func _apply_print_style(img: Image, is_elite: bool, boss_mark: bool) -> void:
+	var w := img.get_width()
+	var h := img.get_height()
+	var solid := PackedByteArray()
+	solid.resize(w * h)
+	var min_y := h
+	var max_y := 0
+	for y in h:
+		for x in w:
+			var c := img.get_pixel(x, y)
+			var on := 1 if c.a >= 0.45 else 0
+			solid[y * w + x] = on
+			if on == 1:
+				min_y = mini(min_y, y)
+				max_y = maxi(max_y, y)
+	if max_y <= min_y:
+		return
+	var body_h := float(max_y - min_y)
+	var out := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	var r2 := INK_RADIUS * INK_RADIUS
+	for y in h:
+		for x in w:
+			var src := img.get_pixel(x, y)
+			if solid[y * w + x] == 0:
+				if src.a > 0.01:
+					# Soft fringe becomes a crisp ink edge.
+					out.set_pixel(x, y, Color(PRINT_INK.r, PRINT_INK.g, PRINT_INK.b, 1.0 if src.a >= 0.25 else 0.0))
+				continue
+			var edge := false
+			for dy in range(-INK_RADIUS, INK_RADIUS + 1):
+				if edge:
+					break
+				for dx in range(-INK_RADIUS, INK_RADIUS + 1):
+					if dx * dx + dy * dy > r2:
+						continue
+					var nx := x + dx
+					var ny := y + dy
+					if nx < 0 or ny < 0 or nx >= w or ny >= h or solid[ny * w + nx] == 0:
+						edge = true
+						break
+			var lum := src.r * 0.299 + src.g * 0.587 + src.b * 0.114
+			var col := PRINT_WHITE
+			if edge:
+				col = PRINT_INK
+			elif lum < 0.30:
+				col = PRINT_INK
+			else:
+				var rel := (float(y) - float(min_y)) / body_h
+				# Lower crescent: density grows toward the bottom.
+				var dens := clampf((rel - 0.52) / 0.42, 0.0, 1.0) * 0.85
+				if dens > 0.0 and bayer_threshold(x, y) < dens:
+					col = PRINT_INK
+			# Boss / sin aura rings and crowns: crimson marker.
+			if boss_mark and not edge and src.r > 0.85 and src.g < 0.45 and src.b < 0.40:
+				col = PRINT_CRIMSON
+			if boss_mark and float(y) < float(min_y) + body_h * 0.22 and src.r > 0.75 and src.g > 0.55 and src.b < 0.55 and lum > 0.5:
+				col = PRINT_CRIMSON if src.r > src.g + 0.05 else col
+			out.set_pixel(x, y, Color(col.r, col.g, col.b, 1.0))
+	for y in h:
+		for x in w:
+			img.set_pixel(x, y, out.get_pixel(x, y))
 
 
 static func _blend_px(img: Image, x: int, y: int, col: Color) -> void:

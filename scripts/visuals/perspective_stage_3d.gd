@@ -936,6 +936,7 @@ func _get_enemy_vis(idx: int) -> EnemyVis3D:
 		v.sprite.shaded = false
 		v.sprite.transparent = true
 		v.sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISABLED
+		v.sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 		_entity_root.add_child(v.sprite)
 
 		v.shadow = _make_shadow_disc(1.0)
@@ -945,8 +946,8 @@ func _get_enemy_vis(idx: int) -> EnemyVis3D:
 		v.elite_ring.visible = false
 		_entity_root.add_child(v.elite_ring)
 
-		v.hp_bg = _make_billboard_bar(0.48, 0.07, Color(0.12, 0.12, 0.16, 0.85))
-		v.hp_fill = _make_billboard_bar(0.46, 0.05, Color(0.95, 0.30, 0.28, 0.96))
+		v.hp_bg = _make_billboard_bar(0.48, 0.07, Color("#2e2e2e"))
+		v.hp_fill = _make_billboard_bar(0.46, 0.05, Color("#d33a3d"))
 		_entity_root.add_child(v.hp_bg)
 		_entity_root.add_child(v.hp_fill)
 
@@ -1339,7 +1340,8 @@ func _make_shadow_disc(size_units: float) -> MeshInstance3D:
 	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	mat.render_priority = -1
 	mat.albedo_texture = _tex_shadow
-	mat.albedo_color = Color(0.0, 0.0, 0.0, 0.42)
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	mat.albedo_color = Color(0.180, 0.180, 0.180, 0.55)
 	mi.mesh = pm
 	mi.material_override = mat
 	return mi
@@ -1376,16 +1378,24 @@ static func _ensure_shared_textures() -> void:
 
 
 static func _bake_shadow_tex() -> Texture2D:
+	# v5: Bayer 4x4 dithered ellipse shadow, crisp 3x3 px grains, charcoal ink.
 	var sz := 48
 	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
 	var c := float(sz) * 0.5
+	var bayer := [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
 	for y in sz:
 		for x in sz:
 			var dx := (float(x) + 0.5 - c) / c
 			var dy := (float(y) + 0.5 - c) / c
 			var r := sqrt(dx * dx + dy * dy)
-			var a := clampf(1.0 - r * r, 0.0, 1.0)
-			img.set_pixel(x, y, Color(1.0, 1.0, 1.0, a * a))
+			if r > 1.0:
+				continue
+			var dens := clampf(1.05 - r * 0.95, 0.0, 1.0)
+			var gx := x / 3
+			var gy := y / 3
+			var th := (float(bayer[(gx % 4) + (gy % 4) * 4]) + 0.5) / 16.0
+			if th < dens:
+				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, 1.0))
 	return ImageTexture.create_from_image(img)
 
 

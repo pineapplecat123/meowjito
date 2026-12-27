@@ -3076,6 +3076,15 @@ class _OverlaySplashFx extends Node2D:
 			var kind := str(fx.get("kind", ""))
 			var p1: Vector2 = fx.get("pos", Vector2.ZERO)
 			var base_w := maxf(1.0, float(fx.get("width", 3.0)))
+			if kind == "ring" and bool(fx.get("print_hit", false)):
+				var prh: Dictionary = field.project_world_to_overlay(p1)
+				if not bool(prh["ok"]):
+					continue
+				var jh: Transform2D = field.overlay_jacobian(p1)
+				var hs := sqrt(absf(jh.x.x * jh.y.y - jh.y.x * jh.x.y))
+				_draw_print_hit(prh["screen"], float(fx.get("hit_r", 64.0)) * maxf(hs, 0.25), t, int(fx.get("hit_pct", 100)), fx_alpha)
+				drawn += 1
+				continue
 			if kind == "ring":
 				var r := float(fx.get("radius", 32.0)) * lerpf(0.35, 1.05, t)
 				var j: Transform2D = field.overlay_jacobian(p1)
@@ -3099,6 +3108,55 @@ class _OverlaySplashFx extends Node2D:
 				draw_line(sp1, sp2, Color(base_col.r, base_col.g, base_col.b, alpha), w_beam, true)
 				draw_line(sp1, sp2, Color(lerpf(base_col.r, 1.0, 0.72), lerpf(base_col.g, 1.0, 0.72), lerpf(base_col.b, 1.0, 0.72), minf(1.0, alpha * 1.05)), maxf(1.0, w_beam * 0.42), true)
 				drawn += 1
+
+	const PRINT_BAYER := [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+
+	## v5 compact HIT ring (screen space): ink ring, radial Bayer 4x4 outer band,
+	## one crimson Y2K star on the rim and an inverted "HIT · xxx%" label.
+	func _draw_print_hit(c: Vector2, hit_r: float, t: float, pct: int, alpha_mul: float) -> void:
+		var fade := alpha_mul * (1.0 - smoothstep(0.55, 1.0, t))
+		if fade <= 0.02:
+			return
+		var ink := Color(0.180, 0.180, 0.180, fade)
+		var grow := lerpf(0.72, 1.0, 1.0 - pow(1.0 - clampf(t * 3.0, 0.0, 1.0), 2.0))
+		var r := hit_r * grow
+		var band := maxf(18.0, 30.0 * (hit_r / maxf(hit_r, 1.0)))
+		var grain := 4.0
+		var outer := r + band
+		var fade_step := 1.0 - smoothstep(0.5, 1.0, t)
+		var x := floorf((c.x - outer) / grain) * grain
+		while x < c.x + outer:
+			var y := floorf((c.y - outer) / grain) * grain
+			while y < c.y + outer:
+				var pc := Vector2(x + grain * 0.5, y + grain * 0.5)
+				var d := pc.distance_to(c)
+				if d > r + 1.0 and d < outer:
+					var dens := 1.0 - (d - r) / band
+					var gx := int(floor(pc.x / grain))
+					var gy := int(floor(pc.y / grain))
+					var th := (float(PRINT_BAYER[(gx % 4 + 4) % 4 + ((gy % 4 + 4) % 4) * 4]) + 0.5) / 16.0
+					if th < dens * fade_step:
+						draw_rect(Rect2(Vector2(x, y), Vector2(grain, grain)), ink)
+				y += grain
+			x += grain
+		draw_arc(c, r, 0.0, TAU, 48, ink, 3.5, false)
+		var sc := c + Vector2(r + band * 0.35, band * 0.15)
+		var sr := 11.0 * (1.0 - 0.4 * t)
+		var star := PackedVector2Array()
+		for i in 8:
+			var a := -PI * 0.5 + float(i) * PI * 0.25
+			var rr := sr if i % 2 == 0 else sr * 0.26
+			star.append(sc + Vector2(cos(a), sin(a)) * rr)
+		draw_colored_polygon(star, Color(0.827, 0.227, 0.239, fade))
+		var font := ThemeDB.fallback_font
+		var text := "HIT · %d%%" % pct
+		var fs := 15
+		var ts := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+		var lp := c + Vector2(r * 0.55, -r - band * 0.35 - ts.y)
+		var box := Rect2(lp - Vector2(5, 2), ts + Vector2(10, 6))
+		draw_rect(box, ink)
+		draw_string(font, Vector2(lp.x, lp.y + ts.y - 3.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.988, 1.0, 1.0, fade))
+
 
 # ---------------------------------------------------------------- low-cost mode
 ## Low-overhead liquid bullets (gameplay default, enabled by combat_run.gd).

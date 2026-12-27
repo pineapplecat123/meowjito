@@ -117,7 +117,7 @@ func test_all_types_render_in_all_modes() -> void:
 				assert_eq(c.kind, "empty")
 				assert_eq(c.display_text, "空")
 			elif id == "dmg_shockwave":
-				assert_almost_eq(c.scale.x, 1.07, 0.0001)
+				assert_almost_eq(c.scale.x, 1.03, 0.0001)
 		var empty := _chip(null, mode)
 		assert_eq(empty.kind, "empty")
 		if mode == "slot":
@@ -366,4 +366,4 @@ func test_shared_theme_updates_existing_chips_and_resets() -> void:
 	assert_eq(border, Color.RED)
 	assert_eq(float(width), 3.0)
 	assert_eq(accent, Color.RED)
-	assert_eq(c._mat.get_shader_parameter("skin_border"), Color("#ddf5ff"))
+	assert_eq(c._mat.get_shader_parameter("skin_border"), Color("#2e2e2e"))

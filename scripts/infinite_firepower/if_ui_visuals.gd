@@ -159,7 +159,7 @@ static func box(bg: Color, border: Color = Color(0, 0, 0, 0), width: int = 0, ra
 	s.content_margin_bottom = pad.y
 	return s
 
-static func label(text: String, size: int = 20, color: Color = Color.html("#f6f2ea"), bold: bool = false) -> Label:
+static func label(text: String, size: int = 20, color: Color = Color.html("#2e2e2e"), bold: bool = false) -> Label:
 	var l := Label.new()
 	l.text = text
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -200,12 +200,13 @@ static func style_button(b: Button, gold: bool) -> void:
 
 
 static func rarity(catalog: InfiniteFirepowerCatalog, rar: String) -> Color:
+	# v5: rarity is shown with ink / gold diamond pips, never rainbow bars.
 	match rar:
-		"common": return Color(0.68, 0.74, 0.83, 0.55)
-		"uncommon": return Color.html("#4cc46a")
-		"rare": return Color.html("#52b8ff")
-		"epic": return Color.html("#c578ff")
-		"legendary": return Color.html("#ffd152")
+		"common": return Color.html("#756c41")
+		"uncommon": return Color.html("#2e2e2e")
+		"rare": return Color.html("#ccb356")
+		"epic": return Color.html("#d33a3d")
+		"legendary": return Color.html("#d33a3d")
 	return catalog.rarity_color(rar) if catalog != null else Color.WHITE
 
 static func item_data(catalog: InfiniteFirepowerCatalog, cid: String, extra: Dictionary = {}) -> Dictionary:

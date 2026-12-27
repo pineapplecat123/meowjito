@@ -952,6 +952,8 @@ func _attach_card_to_target(target: Dictionary, cid: String, power_mult: float, 
 	match cid:
 		"dmg_shockwave":
 			_trigger_aoe_damage(tpos, float(p.get("radius", 150.0)), float(p.get("damage", 42.0)) * power_mult, float(p.get("knockback", 360.0)), Color.html("#FFB199"), source, enemies)
+			if not _fx_list.is_empty() and bool(_fx_list[_fx_list.size() - 1].get("print_hit", false)) and float(_fx_list[_fx_list.size() - 1].get("age", 1.0)) == 0.0:
+				_fx_list[_fx_list.size() - 1]["hit_pct"] = int(round(power_mult * 100.0))
 		"dmg_chain_jump":
 			_trigger_chain_jump(tpos, int(round(float(p.get("jumps", 5)) * power_mult)), float(p.get("range", 240.0)), float(p.get("damage", 26.0)) * power_mult, source, enemies)
 		"dmg_stun_quake":
@@ -1603,6 +1605,20 @@ func _trigger_aoe_damage(center: Vector2, radius: float, damage: float, knockbac
 		return
 	_aoe_calls_this_frame += 1
 	_add_fx("ring", center, center, radius, color, 0.28, 4.0)
+	var hit_fx: Dictionary = _fx_list[_fx_list.size() - 1]
+	hit_fx["print_hit"] = true
+	var near_r := 24.0
+	var best_d := INF
+	for e in _query_enemies_in_radius(center, radius, enemies):
+		if not is_instance_valid(e) or not (e as Enemy).is_alive():
+			continue
+		var dd: float = (e as Enemy).global_position.distance_squared_to(center)
+		if dd < best_d:
+			best_d = dd
+			near_r = maxf(10.0, (e as Enemy).radius)
+	# v5 compact HIT ring: main ink ring radius ~= 2.7x the struck enemy radius.
+	hit_fx["hit_r"] = near_r * 2.7
+	hit_fx["hit_pct"] = 100
 	_emit_liquid_splash(center, Vector2.RIGHT, 320.0, clampf(radius * 0.22, 10.0, 28.0), source, null)
 	for e in _query_enemies_in_radius(center, radius, enemies):
 		if not is_instance_valid(e) or not (e as Enemy).is_alive():
@@ -1859,8 +1875,59 @@ func _draw() -> void:
 		var t := clampf(float(fx["age"]) / maxf(0.01, float(fx["life"])), 0.0, 1.0)
 		var c: Color = fx["color"]
 		c.a = (1.0 - t) * 0.85
-		if str(fx["kind"]) == "ring":
+		if str(fx["kind"]) == "ring" and bool(fx.get("print_hit", false)):
+			_draw_print_hit(to_local(fx["pos"]), float(fx.get("hit_r", 64.0)), t, int(fx.get("hit_pct", 100)), 1.0)
+		elif str(fx["kind"]) == "ring":
 			var r := float(fx["radius"]) * lerpf(0.35, 1.05, t)
 			draw_arc(to_local(fx["pos"]), r, 0.0, TAU, 32, c, float(fx["width"]), true)
 		elif str(fx["kind"]) == "beam":
 			draw_line(to_local(fx["pos"]), to_local(fx["pos2"]), c, float(fx["width"]) * (1.0 - 0.5 * t), true)
+
+
+const PRINT_BAYER := [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+
+
+## v5 compact HIT ring: charcoal ink ring, outer radial Bayer 4x4 dither band
+## (4px grains), one crimson Y2K star on the rim, inverted mono "HIT · xxx%".
+func _draw_print_hit(c: Vector2, hit_r: float, t: float, pct: int, alpha: float) -> void:
+	var ink := Color(0.180, 0.180, 0.180, alpha * (1.0 - smoothstep(0.55, 1.0, t)))
+	var grow := lerpf(0.72, 1.0, 1.0 - pow(1.0 - clampf(t * 3.0, 0.0, 1.0), 2.0))
+	var r := hit_r * grow
+	var band := 30.0
+	var grain := 4.0
+	var outer := r + band
+	var x := c.x - outer
+	var fade_step := 1.0 - smoothstep(0.5, 1.0, t)
+	while x < c.x + outer:
+		var y := c.y - outer
+		while y < c.y + outer:
+			var pc := Vector2(x + grain * 0.5, y + grain * 0.5)
+			var d := pc.distance_to(c)
+			if d > r + 1.0 and d < outer:
+				var dens := 1.0 - (d - r) / band
+				var gx := int(floor(pc.x / grain))
+				var gy := int(floor(pc.y / grain))
+				var th := (float(PRINT_BAYER[(gx % 4 + 4) % 4 + ((gy % 4 + 4) % 4) * 4]) + 0.5) / 16.0
+				if th < dens * fade_step:
+					draw_rect(Rect2(Vector2(x, y), Vector2(grain, grain)), ink)
+			y += grain
+		x += grain
+	draw_arc(c, r, 0.0, TAU, 48, ink, 3.5, false)
+	# Crimson four-point star on the right rim.
+	var sc := c + Vector2(r + band * 0.35, band * 0.15)
+	var sr := 11.0 * (1.0 - 0.4 * t)
+	var star := PackedVector2Array()
+	for i in 8:
+		var a := -PI * 0.5 + float(i) * PI * 0.25
+		var rr := sr if i % 2 == 0 else sr * 0.26
+		star.append(sc + Vector2(cos(a), sin(a)) * rr)
+	draw_colored_polygon(star, Color(0.827, 0.227, 0.239, ink.a))
+	# Inverted monospace-style label hugging the upper-right rim.
+	var font := ThemeDB.fallback_font
+	var text := "HIT · %d%%" % pct
+	var fs := 15
+	var ts := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+	var lp := c + Vector2(r * 0.55, -r - band * 0.55 - ts.y)
+	var box := Rect2(lp - Vector2(5, 2), ts + Vector2(10, 6))
+	draw_rect(box, ink)
+	draw_string(font, Vector2(lp.x, lp.y + ts.y - 3.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.988, 1.0, 1.0, ink.a))
