@@ -611,7 +611,9 @@ func _sync_palette() -> void:
 				_ground_mat.render_priority = 0
 				_last_ground_on = 0
 			if _cloud_tile_mat != null:
-				_cloud_tile_mat.set_shader_parameter("tint", Vector3(gnd.r, gnd.g, gnd.b))
+				# 黑白云地面保留昼夜明暗，但不叠加彩色色调。
+				var mono_tint := gnd.r * 0.299 + gnd.g * 0.587 + gnd.b * 0.114
+				_cloud_tile_mat.set_shader_parameter("tint", Vector3(mono_tint, mono_tint, mono_tint))
 			else:
 				_ground_mat.albedo_color = gnd
 
