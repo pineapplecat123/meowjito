@@ -53,33 +53,14 @@ func build(p_ui: CanvasLayer) -> void:
 	blur.name = "BlurBackdrop"
 	blur.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	blur.mouse_filter = Control.MOUSE_FILTER_STOP
-	var sh := Shader.new()
-	sh.code = """shader_type canvas_item;
-uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap;
-void fragment() {
-	vec3 col = vec3(0.0);
-	vec2 px = SCREEN_PIXEL_SIZE * 3.0;
-	for (int x = -1; x <= 1; x++) {
-		for (int y = -1; y <= 1; y++) {
-			col += texture(screen_tex, SCREEN_UV + vec2(float(x), float(y)) * px).rgb;
-		}
-	}
-	col /= 9.0;
-	vec4 tint = mix(vec4(0.039, 0.055, 0.094, 0.72), vec4(0.047, 0.063, 0.110, 0.84), UV.y);
-	COLOR = vec4(mix(col, tint.rgb, tint.a), 1.0);
-}
-"""
-	var mat := ShaderMaterial.new()
-	mat.shader = sh
-	blur.material = mat
+	# v5：整页暖米白纸底，去掉深色模糊与过渡。
+	blur.color = V.PAPER
 	add_child(blur)
 
 	panel = PanelContainer.new()
 	panel.name = "BackpackPanel"
 	panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var ps := V.box(Color(0.085, 0.105, 0.16, 0.97), Color(1, 0.84, 0.58, 0.40), 2, 30, Vector2(18, 16))
-	ps.shadow_color = Color(0, 0, 0, 0.45)
-	ps.shadow_size = 18
+	var ps := V.ink_box(V.PAPER, Color.TRANSPARENT, 0, Vector2(18, 16))
 	panel.add_theme_stylebox_override("panel", ps)
 	add_child(panel)
 
@@ -100,13 +81,13 @@ void fragment() {
 	var title_row := HBoxContainer.new()
 	title_row.add_theme_constant_override("separation", 12)
 	titles.add_child(title_row)
-	title_row.add_child(V.label("无限背包", 28, Color.html("#fff6e5"), true))
+	title_row.add_child(V.label("无限背包", 28, V.INK, true))
 	var pause_panel := PanelContainer.new()
 	pause_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	pause_panel.add_theme_stylebox_override("panel", V.box(Color(1, .81, .42, .16), Color(1, .81, .42, .4), 1, 12, Vector2(10, 1)))
-	pause_panel.add_child(V.label("已暂停", 16, Color.html("#ffd479"), true))
+	pause_panel.add_theme_stylebox_override("panel", V.ink_box(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 0, Vector2(4, 1)))
+	pause_panel.add_child(V.label("已暂停", 16, V.CRIMSON, true))
 	title_row.add_child(pause_panel)
-	_subtitle = V.label("", 18, Color.html("#9aa8c4"))
+	_subtitle = V.label("", 18, V.OLIVE)
 	titles.add_child(_subtitle)
 	var close := V.button("×", 28)
 	close.name = "CloseBackpackButton"
@@ -114,20 +95,22 @@ void fragment() {
 	close.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	close.pressed.connect(func() -> void: ui.call("set_backpack_open", false))
 	hdr.add_child(close)
+	V.attach_dither_shadow(close, V.INK, 5.0)
 
 	var preview := PanelContainer.new()
-	preview.add_theme_stylebox_override("panel", V.box(Color(.04, .055, .094, .5), Color(1,1,1,.08), 1, 14, Vector2(10, 10)))
+	preview.add_theme_stylebox_override("panel", V.ink_box(V.SURFACE, V.INK, 2, Vector2(10, 10)))
+	V.attach_dither_shadow(preview, V.INK, 5.0)
 	col.add_child(preview)
 	var pv := VBoxContainer.new()
 	pv.add_theme_constant_override("separation", 8)
 	preview.add_child(pv)
 	var pr := HBoxContainer.new()
 	pv.add_child(pr)
-	_cup_title = V.label("", 19, Color.html("#fff2d6"), true)
+	_cup_title = V.label("", 19, V.INK, true)
 	_cup_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_cup_title.clip_text = true
 	pr.add_child(_cup_title)
-	_cup_hint = V.label("", 17, Color.html("#9aa8c4"))
+	_cup_hint = V.label("", 17, V.OLIVE)
 	pr.add_child(_cup_hint)
 	_cup_strip = HBoxContainer.new()
 	_cup_strip.name = "BackpackCupStrip"
@@ -165,7 +148,7 @@ void fragment() {
 	grid.add_theme_constant_override("h_separation", 12)
 	grid.add_theme_constant_override("v_separation", 12)
 	grid_holder.add_child(grid)
-	_empty_label = V.label("这一类暂时没有道具", 21, Color.html("#9aa8c4"))
+	_empty_label = V.label("这一类暂时没有道具", 21, V.OLIVE)
 	_empty_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_empty_label.custom_minimum_size.y = 100
 	grid_holder.add_child(_empty_label)
@@ -175,21 +158,21 @@ void fragment() {
 
 	resume_button = Button.new()
 	resume_button.name = "ContinueCombatButton"
-	resume_button.text = "▶  继续战斗"
+	resume_button.text = "▶  继续战斗 // RESUME"
 	resume_button.focus_mode = Control.FOCUS_NONE
 	resume_button.custom_minimum_size = Vector2(0, 76)
 	UiFont.apply_to_control(resume_button, 28)
 	resume_button.add_theme_font_override("font", V.bold_font())
-	var rs := V.box(Color.html("#ffad4d"), Color.html("#fff0c2"), 2, 22)
-	rs.shadow_color = Color(1, .53, .27, .30)
-	rs.shadow_size = 8
-	var rp := rs.duplicate() as StyleBoxFlat
-	rp.bg_color = Color.html("#f28c3e")
+	# v5 主 CTA：红色实心 + 墨色硬墨线 + 6px 方格网点投影，反白字。
+	var rs := V.ink_box(V.CRIMSON, V.INK, 2)
+	var rp := V.ink_box(Color("#B82E31"), V.INK, 2)
 	resume_button.add_theme_stylebox_override("normal", rs)
 	resume_button.add_theme_stylebox_override("hover", rs)
 	resume_button.add_theme_stylebox_override("pressed", rp)
+	resume_button.add_theme_stylebox_override("focus", rs)
 	for k in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
-		resume_button.add_theme_color_override(k, Color.html("#261204"))
+		resume_button.add_theme_color_override(k, V.SURFACE)
+	V.attach_dither_shadow(resume_button, V.INK, 6.0)
 	resume_button.pressed.connect(func() -> void: ui.call("set_backpack_open", false))
 	col.add_child(resume_button)
 
@@ -201,7 +184,8 @@ func _build_detail(col: VBoxContainer) -> void:
 	detail_panel = PanelContainer.new()
 	detail_panel.name = "BackpackDetailPanel"
 	detail_panel.custom_minimum_size.y = 238
-	detail_panel.add_theme_stylebox_override("panel", V.box(Color(.12, .10, .16, .98), Color(1, .84, .53, .48), 2, 22, Vector2(18, 14)))
+	detail_panel.add_theme_stylebox_override("panel", V.ink_box(V.SURFACE, V.INK, 2, Vector2(18, 14)))
+	V.attach_dither_shadow(detail_panel, V.INK, 6.0)
 	col.add_child(detail_panel)
 
 	detail_content = VBoxContainer.new()
@@ -222,15 +206,15 @@ func _build_detail(col: VBoxContainer) -> void:
 	var name_row := HBoxContainer.new()
 	name_row.add_theme_constant_override("separation", 8)
 	meta.add_child(name_row)
-	_detail_name = V.label("", 26, Color.html("#fff7e8"), true)
+	_detail_name = V.label("", 26, V.INK, true)
 	_detail_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_detail_name.clip_text = true
 	name_row.add_child(_detail_name)
-	_detail_tag = V.label("", 17, Color.html("#ebd0ff"), true)
+	_detail_tag = V.label("", 17, V.CRIMSON, true)
 	name_row.add_child(_detail_tag)
-	_detail_count = V.label("", 17, Color.html("#e2e9f8"))
+	_detail_count = V.label("", 17, V.OLIVE)
 	name_row.add_child(_detail_count)
-	_detail_sub = V.label("", 18, Color.html("#ffcf86"), true)
+	_detail_sub = V.label("", 18, V.OLIVE, true)
 	_detail_sub.clip_text = true
 	meta.add_child(_detail_sub)
 
@@ -239,7 +223,7 @@ func _build_detail(col: VBoxContainer) -> void:
 	desc_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	desc_scroll.custom_minimum_size.y = 58
 	detail_content.add_child(desc_scroll)
-	detail_description = V.label("", 19, Color.html("#dce4f5"))
+	detail_description = V.label("", 19, V.INK_SMALL)
 	detail_description.name = "BackpackTooltip"
 	detail_description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	detail_description.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -247,9 +231,9 @@ func _build_detail(col: VBoxContainer) -> void:
 	desc_scroll.add_child(detail_description)
 
 	var syn := PanelContainer.new()
-	syn.add_theme_stylebox_override("panel", V.box(Color(.34, .84, 1, .10), Color(.34, .84, 1, .26), 1, 12, Vector2(12, 6)))
+	syn.add_theme_stylebox_override("panel", V.ink_box(Color(0, 0, 0, 0), V.DASH, 0, Vector2(0, 4)))
 	detail_content.add_child(syn)
-	_detail_synergy = V.label("", 17, Color.html("#9de8ff"))
+	_detail_synergy = V.label("", 17, V.OLIVE)
 	_detail_synergy.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_detail_synergy.custom_minimum_size.y = 44
 	_detail_synergy.max_lines_visible = 2
@@ -422,7 +406,7 @@ func _make_tile(catalog: InfiniteFirepowerCatalog, e: Dictionary) -> Button:
 	V.ignore_mouse(chip)
 	b.add_child(chip)
 
-	var nm := V.label(catalog.item_name(cid), 18, Color.html("#c8d3e8"))
+	var nm := V.label(catalog.item_name(cid), 18, V.INK)
 	nm.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	nm.anchor_right = 1.0
 	nm.offset_left = 5
@@ -449,21 +433,37 @@ func _make_tile(catalog: InfiniteFirepowerCatalog, e: Dictionary) -> Button:
 	stack.resized.connect(place_stack)
 	stack.visible = count > 1
 
-	var rc := V.rarity(catalog, catalog.item_rarity(cid))
-	var light := Panel.new()
+	# v5：稀有度改为底部 1–3 颗像素方块点（普通/优秀灰绿，稀有以上沙金），去掉彩色底条。
+	var rar := catalog.item_rarity(cid)
+	var light := Control.new()
 	light.name = "RarityBar"
 	light.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	light.anchor_left = 0.20
 	light.anchor_right = 0.80
 	light.anchor_top = 1.0
 	light.anchor_bottom = 1.0
-	light.offset_top = -6
-	light.offset_bottom = -1
-	var ls := V.box(rc, Color.TRANSPARENT, 0, 3)
-	ls.shadow_color = Color(rc.r, rc.g, rc.b, rc.a * 0.55)
-	ls.shadow_size = 4
-	light.add_theme_stylebox_override("panel", ls)
+	light.offset_top = -18
+	light.offset_bottom = -6
+	var pips := 1
+	match rar:
+		"uncommon", "rare":
+			pips = 2
+		"epic", "legendary":
+			pips = 3
+	var pip_col := V.GOLD if rar in ["rare", "epic", "legendary"] else V.OLIVE
+	light.set_meta("pips", pips)
+	light.draw.connect(func() -> void:
+		var d := 4.0
+		var gap := 5.0
+		var total := float(pips) * d * 2.0 + float(pips - 1) * gap
+		var cx := (light.size.x - total) * 0.5 + d
+		var cy := light.size.y * 0.5
+		for i in range(pips):
+			var c := Vector2(cx + float(i) * (d * 2.0 + gap), cy)
+			light.draw_colored_polygon(PackedVector2Array([c + Vector2(0, -d), c + Vector2(d, 0), c + Vector2(0, d), c + Vector2(-d, 0)]), pip_col))
+	light.resized.connect(light.queue_redraw)
 	b.add_child(light)
+	V.attach_dither_shadow(b, V.INK, 5.0)
 
 	b.gui_input.connect(func(event: InputEvent) -> void:
 		if event is InputEventScreenDrag:
@@ -484,10 +484,12 @@ func _make_tile(catalog: InfiniteFirepowerCatalog, e: Dictionary) -> Button:
 func _badge(text: String, gold: bool) -> PanelContainer:
 	var p := PanelContainer.new()
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var bg := Color(1, .77, .27, .18) if gold else Color(.055, .07, .12, .90)
-	var bd := Color(1, .81, .38, .45) if gold else Color(1, 1, 1, .22)
-	p.add_theme_stylebox_override("panel", V.box(bg, bd, 1, 9, Vector2(6, 0)))
-	p.add_child(V.label(text, 15, Color.html("#ffe294") if gold else Color.html("#f6f8ff"), true))
+	# 「本杯」= 墨色实心反白；数量 = 亮白底 + 灰绿细墨线。
+	if gold:
+		p.add_theme_stylebox_override("panel", V.ink_box(V.INK, V.INK, 1, Vector2(6, 0)))
+	else:
+		p.add_theme_stylebox_override("panel", V.ink_box(V.SURFACE, V.OLIVE, 1, Vector2(6, 0)))
+	p.add_child(V.label(text, 15, V.SURFACE if gold else V.INK, true))
 	return p
 
 
@@ -495,12 +497,14 @@ func _update_selection() -> void:
 	for cid in _tiles:
 		var b: Button = _tiles[cid]
 		var selected: bool = str(cid) == selected_id
-		var s := V.box(Color(1, .82, .49, .13), Color.html("#ffe08a"), 2, 20) if selected else V.box(Color(1,1,1,.045), Color(1,1,1,.11), 1, 20)
-		if selected:
-			s.shadow_color = Color(1, .81, .40, .25)
-			s.shadow_size = 7
+		# v5 选中态：红色硬描边 + 红色方格网点投影。
+		var s := V.ink_box(V.SURFACE, V.CRIMSON, 3) if selected else V.ink_box(V.SURFACE, V.INK, 2)
 		for state in ["normal", "hover", "pressed", "focus"]:
 			b.add_theme_stylebox_override(state, s)
+		V.set_shadow_color(b, V.CRIMSON if selected else V.INK)
+		var shadow := b.get_node_or_null("DitherShadow") as Control
+		if shadow != null:
+			shadow.visible = selected
 
 
 func select_item(cid: String, force: bool = false) -> void:
@@ -599,8 +603,8 @@ func _apply_detail(cid: String) -> void:
 	V.fit_label(_detail_name, maxf(120.0, _detail_name.size.x), 26, 17)
 	var rar := catalog.item_rarity(cid)
 	_detail_tag.text = "%s · %s" % [str(data["type_zh"]), catalog.rarity_name_zh(rar)]
-	var rc := V.rarity(catalog, rar)
-	_detail_tag.add_theme_color_override("font_color", Color(rc.r, rc.g, rc.b, 1).lightened(.25))
+
+	_detail_tag.add_theme_color_override("font_color", V.CRIMSON if rar in ["rare", "epic", "legendary"] or str(data["visual_type"]) == "burst" else V.OLIVE)
 	_detail_count.text = "持有 ×%d" % count
 	_detail_sub.text = catalog.item_short_desc(cid)
 	var desc := catalog.item_full_desc(cid)

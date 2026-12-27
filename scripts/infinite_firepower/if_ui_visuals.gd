@@ -12,6 +12,128 @@ const TYPE_ZH := {
 
 static var _bold: FontVariation = null
 
+# ---- v5 MISSION BOARD 色板 × Bayer 4×4 像素网点（HUD / 背包外层结构） ----
+const PAPER := Color("#F2EFE6")
+const SURFACE := Color("#FCFFFF")
+const INK := Color("#2E2E2E")
+const INK_SMALL := Color("#1E1E1E")
+const OLIVE := Color("#756C41")
+const CRIMSON := Color("#D33A3D")
+const GREEN := Color("#1CA84C")
+const GOLD := Color("#CCB356")
+const PALE_STAR := Color("#F1EBB1")
+const DASH := Color("#BFB9A4")
+const BAYER4 := [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+
+
+static func ink_box(bg: Color, border: Color = INK, width: int = 2, pad: Vector2 = Vector2.ZERO) -> StyleBoxFlat:
+	## 直角硬墨线边：无圆角、无柔和投影。
+	var s := StyleBoxFlat.new()
+	s.bg_color = bg
+	s.border_color = border
+	s.set_border_width_all(width)
+	s.set_corner_radius_all(0)
+	s.anti_aliasing = false
+	s.content_margin_left = pad.x
+	s.content_margin_right = pad.x
+	s.content_margin_top = pad.y
+	s.content_margin_bottom = pad.y
+	return s
+
+
+static func draw_checker(ci: CanvasItem, r: Rect2, col: Color, cell: float = 3.0, origin: Vector2 = Vector2.ZERO) -> void:
+	## 1-bit 方格网点：按全局像素格对齐，保证颗粒清楚。
+	if r.size.x <= 0.0 or r.size.y <= 0.0:
+		return
+	var x0 := int(floor((r.position.x - origin.x) / cell))
+	var y0 := int(floor((r.position.y - origin.y) / cell))
+	var x1 := int(ceil((r.end.x - origin.x) / cell))
+	var y1 := int(ceil((r.end.y - origin.y) / cell))
+	for iy in range(y0, y1):
+		for ix in range(x0, x1):
+			if (ix + iy) % 2 != 0:
+				continue
+			var p := origin + Vector2(ix * cell, iy * cell)
+			var q := Rect2(p, Vector2(cell, cell)).intersection(r)
+			if q.size.x > 0.0 and q.size.y > 0.0:
+				ci.draw_rect(q, col)
+
+
+static func draw_bayer(ci: CanvasItem, r: Rect2, col: Color, cell: float = 3.0, level: int = 8, origin: Vector2 = Vector2.ZERO) -> void:
+	## Bayer 4×4 有序网点点阵，level/16 为覆盖率。
+	if r.size.x <= 0.0 or r.size.y <= 0.0:
+		return
+	var x0 := int(floor((r.position.x - origin.x) / cell))
+	var y0 := int(floor((r.position.y - origin.y) / cell))
+	var x1 := int(ceil((r.end.x - origin.x) / cell))
+	var y1 := int(ceil((r.end.y - origin.y) / cell))
+	for iy in range(y0, y1):
+		for ix in range(x0, x1):
+			var b: int = BAYER4[(iy % 4 + 4) % 4 * 4 + (ix % 4 + 4) % 4]
+			if b >= level:
+				continue
+			var p := origin + Vector2(ix * cell, iy * cell)
+			var q := Rect2(p, Vector2(cell, cell)).intersection(r)
+			if q.size.x > 0.0 and q.size.y > 0.0:
+				ci.draw_rect(q, col)
+
+
+static func attach_dither_shadow(target: Control, col: Color = INK, offset: float = 6.0, cell: float = 3.0) -> Control:
+	## 在面板 / 按钮背后挂 5–7px 硬偏移的 1-bit 方格网点投影。
+	var sh := DitherShadow.new()
+	sh.name = "DitherShadow"
+	sh.shadow_color = col
+	sh.offset_px = clampf(offset, 5.0, 7.0)
+	sh.cell = cell
+	sh.show_behind_parent = true
+	sh.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	target.add_child(sh)
+	target.move_child(sh, 0)
+	return sh
+
+
+static func set_shadow_color(target: Control, col: Color) -> void:
+	if target == null:
+		return
+	var sh := target.get_node_or_null("DitherShadow")
+	if sh != null:
+		sh.set("shadow_color", col)
+		sh.queue_redraw()
+
+
+class DitherShadow extends Control:
+	var shadow_color: Color = Color("#2E2E2E"):
+		set(v):
+			shadow_color = v
+			queue_redraw()
+	var offset_px: float = 6.0
+	var cell: float = 3.0
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		show_behind_parent = true
+		resized.connect(queue_redraw)
+
+	func _draw() -> void:
+		var o := Vector2(offset_px, offset_px)
+		var r := Rect2(o, size)
+		# 方格按投影自身左上角对齐。
+		var y := r.position.y
+		var iy := 0
+		while y < r.end.y:
+			var x := r.position.x
+			var ix := 0
+			var h := minf(cell, r.end.y - y)
+			while x < r.end.x:
+				if (ix + iy) % 2 == 0:
+					var w := minf(cell, r.end.x - x)
+					draw_rect(Rect2(x, y, w, h), shadow_color)
+				x += cell
+				ix += 1
+			y += cell
+			iy += 1
+
+
 static func c(hex: String) -> Color:
 	return Color.html(hex)
 
@@ -65,17 +187,17 @@ static func button(text: String, size: int = 20, gold: bool = false) -> Button:
 	return b
 
 static func style_button(b: Button, gold: bool) -> void:
-	var bg := Color(1.0, 0.81, 0.42, 0.18) if gold else Color(1, 1, 1, 0.08)
-	var bd := Color(1.0, 0.81, 0.42, 0.50) if gold else Color(1, 1, 1, 0.18)
-	var s := box(bg, bd, 1, 13, Vector2(10, 3))
-	var h := box(bg.lightened(0.12), bd.lightened(0.15), 1, 13, Vector2(10, 3))
-	h.bg_color.a = minf(1.0, bg.a + 0.10)
+	## v5：亮白内底 + 墨色硬墨线；gold=true 表示选中 / 主按钮态（墨色实心反白字）。
+	var s := ink_box(INK if gold else SURFACE, INK, 2, Vector2(10, 3))
+	var h := ink_box(Color("#E6E2D6") if not gold else Color("#1E1E1E"), INK, 2, Vector2(10, 3))
 	b.add_theme_stylebox_override("normal", s)
 	b.add_theme_stylebox_override("hover", h)
 	b.add_theme_stylebox_override("pressed", h)
-	var fg := Color.html("#ffe5a6") if gold else Color.html("#f5f2eb")
+	b.add_theme_stylebox_override("focus", s)
+	var fg := SURFACE if gold else INK
 	for k in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
 		b.add_theme_color_override(k, fg)
+
 
 static func rarity(catalog: InfiniteFirepowerCatalog, rar: String) -> Color:
 	match rar:
@@ -475,37 +597,27 @@ class Icon extends Control:
 		if icon == "cocktail" or icon == "bag":
 			var r := Rect2(center-Vector2(s,s)*0.5, Vector2(s,s))
 			var sb := StyleBoxFlat.new()
-			sb.bg_color = Color.html("#f76d60") if icon == "cocktail" else Color.html("#f5ad40")
-			sb.border_color = Color(1,0.91,0.73,0.8)
+			sb.bg_color = Color("#FCFFFF")
+			sb.border_color = Color("#2E2E2E")
 			sb.set_border_width_all(2)
-			sb.set_corner_radius_all(int(s*0.28))
-			sb.shadow_color = Color(1,0.46,0.34,0.30) if icon == "cocktail" else Color(1,0.74,0.28,0.25)
-			sb.shadow_size = 6
+			sb.set_corner_radius_all(0)
 			draw_style_box(sb,r)
-			var pts := rounded(r, s*0.28)
-			var cols := PackedColorArray()
-			for p in pts:
-				var t := clampf(((p.x-r.position.x)+(p.y-r.position.y))/(2.0*s),0.0,1.0)
-				cols.append(Color.html("#ff9966").lerp(Color.html("#b83478"),t) if icon == "cocktail" else Color.html("#ffd166").lerp(Color.html("#d98520"),t))
-			draw_polygon(pts, cols)
-			draw_polyline(pts + PackedVector2Array([pts[0]]), sb.border_color, 2.0, true)
-
 		draw_set_transform(center, 0.0, Vector2(s,s)/32.0)
 		match icon:
 			"cocktail":
 				var glass := PackedVector2Array([Vector2(-10,-8),Vector2(10,-8),Vector2(0,3)])
-				draw_colored_polygon(PackedVector2Array([Vector2(-6,-4),Vector2(6,-4),Vector2(0,2)]), Color.html("#fff0b8"))
-				draw_polyline(PackedVector2Array([Vector2(-10,-8),Vector2(10,-8),Vector2(0,3),Vector2(-10,-8)]), Color.WHITE, 2.0, true)
-				draw_line(Vector2(0,3),Vector2(0,10),Color.WHITE,2.0,true)
-				draw_line(Vector2(-6,10),Vector2(6,10),Color.WHITE,2.0,true)
+				draw_colored_polygon(PackedVector2Array([Vector2(-6,-4),Vector2(6,-4),Vector2(0,2)]), Color("#D33A3D"))
+				draw_polyline(PackedVector2Array([Vector2(-10,-8),Vector2(10,-8),Vector2(0,3),Vector2(-10,-8)]), Color("#2E2E2E"), 2.0, true)
+				draw_line(Vector2(0,3),Vector2(0,10),Color("#2E2E2E"),2.0,true)
+				draw_line(Vector2(-6,10),Vector2(6,10),Color("#2E2E2E"),2.0,true)
 			"bag":
-				draw_arc(Vector2(0,-7),5,PI,TAU,12,Color.html("#3b2108"),2.2,true)
+				draw_arc(Vector2(0,-7),5,PI,TAU,12,Color("#2E2E2E"),2.2,true)
 				var body := StyleBoxFlat.new()
 				body.bg_color = Color.html("#fff4d6")
 				body.set_corner_radius_all(1)
-				draw_rect(Rect2(-8,-7,16,17),Color.html("#fff4d6"))
-				draw_rect(Rect2(-5,2,10,6),Color.html("#e99b32"))
-				draw_line(Vector2(-8,-2),Vector2(8,-2),Color.html("#e99b32"),1.5,true)
+				draw_rect(Rect2(-8,-7,16,17),Color("#FCFFFF"))
+				draw_rect(Rect2(-8,-7,16,17),Color("#2E2E2E"),false,1.6)
+				draw_line(Vector2(-8,-2),Vector2(8,-2),Color("#2E2E2E"),1.5,true)
 			"heart":
 				var hp := PackedVector2Array()
 				for i in range(32):
@@ -513,10 +625,10 @@ class Icon extends Control:
 					var x := 16.0*pow(sin(a),3)
 					var y := -(13.0*cos(a)-5.0*cos(2*a)-2.0*cos(3*a)-cos(4*a))
 					hp.append(Vector2(x,y)*0.85)
-				draw_colored_polygon(hp,Color.html("#ff5d73"))
+				draw_colored_polygon(hp,Color("#D33A3D"))
 			"branch":
-				draw_polyline(PackedVector2Array([Vector2(-8,-13),Vector2(-8,3),Vector2(11,3)]),Color.html("#ffcb6b"),3.0,true)
-				draw_polyline(PackedVector2Array([Vector2(4,-4),Vector2(11,3),Vector2(4,10)]),Color.html("#ffcb6b"),3.0,true)
+				draw_polyline(PackedVector2Array([Vector2(-8,-13),Vector2(-8,3),Vector2(11,3)]),Color("#2E2E2E"),3.0,true)
+				draw_polyline(PackedVector2Array([Vector2(4,-4),Vector2(11,3),Vector2(4,10)]),Color("#2E2E2E"),3.0,true)
 		draw_set_transform(Vector2.ZERO,0.0,Vector2.ONE)
 
 	func rounded(r: Rect2, radius: float) -> PackedVector2Array:
@@ -530,31 +642,58 @@ class Icon extends Control:
 
 
 class Bar extends Control:
+	## v5 分段像素条：filled 为实心色块，其余格为灰绿 Bayer 4×4 点阵，外边硬墨线。
 	var value: float = 1.0:
 		set(v):
 			value = clampf(v,0.0,1.0)
 			queue_redraw()
-	var left_color := Color.html("#ff8f5c")
-	var right_color := Color.html("#ffd166")
-	func _init(a: String = "#ff8f5c", b: String = "#ffd166") -> void:
+	var left_color := Color("#D33A3D")
+	var right_color := Color("#D33A3D")
+	var segments: int = 10
+	var gap: float = 2.0
+	var framed: bool = true
+	func _init(a: String = "#D33A3D", b: String = "#D33A3D") -> void:
 		left_color = Color.html(a)
 		right_color = Color.html(b)
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		resized.connect(queue_redraw)
 	func _draw() -> void:
 		if size.x <= 0 or size.y <= 0:
 			return
-		var bg := StyleBoxFlat.new()
-		bg.bg_color = Color(1,1,1,0.13)
-		bg.set_corner_radius_all(int(size.y*0.5))
-		draw_style_box(bg,Rect2(Vector2.ZERO,size))
-		if value <= 0.0:
+		var ink := Color("#2E2E2E")
+		var inner := Rect2(Vector2.ZERO, size)
+		if framed:
+			draw_rect(inner, Color("#FCFFFF"))
+			draw_rect(inner, ink, false, 1.5)
+			inner = inner.grow(-2.5)
+		var n := maxi(1, segments)
+		var filled := int(round(value * float(n)))
+		if value > 0.0:
+			filled = maxi(1, filled)
+		var seg_w := (inner.size.x - gap * float(n - 1)) / float(n)
+		if seg_w <= 0.0:
 			return
-		var w := size.x*value
-		var segments := 12
-		for i in range(segments):
-			var x0 := w*float(i)/segments
-			var x1 := w*float(i+1)/segments
-			var c0 := left_color.lerp(right_color,float(i)/segments)
-			var c1 := left_color.lerp(right_color,float(i+1)/segments)
-			draw_polygon(PackedVector2Array([Vector2(x0,0),Vector2(x1,0),Vector2(x1,size.y),Vector2(x0,size.y)]),PackedColorArray([c0,c1,c1,c0]))
+		for i in range(n):
+			var x := inner.position.x + float(i) * (seg_w + gap)
+			var r := Rect2(Vector2(x, inner.position.y), Vector2(seg_w, inner.size.y))
+			if i < filled:
+				draw_rect(r, left_color)
+			else:
+				var dot := 2.0 if size.y < 16.0 else 3.0
+				_bayer(r, Color("#756C41"), dot)
+
+	func _bayer(r: Rect2, col: Color, cell: float) -> void:
+		const B := [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+		var y := r.position.y
+		var iy := 0
+		while y < r.end.y - 0.01:
+			var x := r.position.x
+			var ix := 0
+			while x < r.end.x - 0.01:
+				if int(B[(iy % 4) * 4 + (ix % 4)]) < 8:
+					draw_rect(Rect2(x, y, minf(cell, r.end.x - x), minf(cell, r.end.y - y)), col)
+				x += cell
+				ix += 1
+			y += cell
+			iy += 1

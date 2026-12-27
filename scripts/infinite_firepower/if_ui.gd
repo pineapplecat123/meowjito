@@ -334,10 +334,20 @@ func _build_hud() -> void:
 	status.name = "StatusBar"
 	status.custom_minimum_size.y = 72
 	status.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var ss := V.box(Color(.071, .086, .133, .86), Color(1,1,1,.15), 1, 22, Vector2(16, 10))
-	ss.shadow_color = Color(.04,.055,.094,.28)
-	ss.shadow_size = 10
+	# v5：状态行直接落在暖米白纸面上，底部一条硬墨线分隔。
+	var ss := V.ink_box(Color(V.PAPER, 0.0), Color.TRANSPARENT, 0, Vector2(4, 8))
 	status.add_theme_stylebox_override("panel", ss)
+	var status_rule := Control.new()
+	status_rule.name = "StatusRule"
+	status_rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	status_rule.show_behind_parent = true
+	status_rule.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	status_rule.draw.connect(func() -> void:
+		var w := status_rule.size.x
+		var y := status_rule.size.y - 2.0
+		status_rule.draw_rect(Rect2(0, y, w, 2.0), V.INK))
+	status_rule.resized.connect(status_rule.queue_redraw)
+	status.add_child(status_rule)
 	_hud.add_child(status)
 
 	var info := HBoxContainer.new()
@@ -348,8 +358,8 @@ func _build_hud() -> void:
 	var lv := PanelContainer.new()
 	lv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	lv.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	lv.add_theme_stylebox_override("panel", V.box(Color.html("#ffc454"), Color.TRANSPARENT, 0, 18, Vector2(12, 2)))
-	_xp_label = V.label("Lv.1", 21, Color.html("#241608"), true)
+	lv.add_theme_stylebox_override("panel", V.ink_box(V.INK, V.INK, 0, Vector2(10, 2)))
+	_xp_label = V.label("Lv.1", 21, V.SURFACE, true)
 	_xp_label.name = "XpLabel"
 	lv.add_child(_xp_label)
 	info.add_child(lv)
@@ -358,26 +368,27 @@ func _build_hud() -> void:
 	heart.custom_minimum_size = Vector2(25, 25)
 	heart.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	info.add_child(heart)
-	_hp_label = V.label("100", 21, Color.html("#f6eaea"), true)
+	_hp_label = V.label("100", 21, V.INK, true)
 	_hp_label.name = "HpLabel"
 	info.add_child(_hp_label)
-	_hp_bar = V.Bar.new("#ff5d73", "#ff8b6a")
-	_hp_bar.custom_minimum_size = Vector2(54, 12)
+	_hp_bar = V.Bar.new("#D33A3D", "#D33A3D")
+	_hp_bar.custom_minimum_size = Vector2(96, 16)
 	_hp_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	info.add_child(_hp_bar)
 
-	_stats_label = V.label("击杀 0", 20, Color.html("#d6e2f5"), true)
+	_stats_label = V.label("击杀 0", 20, V.INK, true)
 	_stats_label.name = "KillsLabel"
 	_stats_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_stats_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info.add_child(_stats_label)
 
-	_bag_btn = V.button("背包 0", 20, true)
+	_bag_btn = V.button("背包 0", 20, false)
 	_bag_btn.name = "InfiniteBagButton"
 	_bag_btn.custom_minimum_size = Vector2(100, 46)
 	_bag_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_bag_btn.pressed.connect(toggle_backpack)
 	info.add_child(_bag_btn)
+	V.attach_dither_shadow(_bag_btn, V.INK, 5.0)
 
 	_sandbox_btn = V.button("沙盘", 20)
 	_sandbox_btn.name = "InfiniteSandboxButton"
@@ -385,8 +396,12 @@ func _build_hud() -> void:
 	_sandbox_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_sandbox_btn.pressed.connect(func() -> void: sandbox_requested.emit())
 	info.add_child(_sandbox_btn)
+	V.attach_dither_shadow(_sandbox_btn, V.INK, 5.0)
 
-	_xp_bar_fill = V.Bar.new("#56d6ff", "#7c8cff")
+	_xp_bar_fill = V.Bar.new("#2E2E2E", "#2E2E2E")
+	_xp_bar_fill.set("framed", false)
+	_xp_bar_fill.set("segments", 20)
+	_xp_bar_fill.set("gap", 1.0)
 	_xp_bar_fill.name = "XpBarFill"
 	_xp_bar_fill.set("value", 0.0)
 	var xp_overlay := Control.new()
@@ -403,10 +418,10 @@ func _build_hud() -> void:
 	_cup_panel = PanelContainer.new()
 	_cup_panel.name = "CupStripPanel"
 	_cup_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var cs := V.box(Color(.082, .102, .157, .93), Color(1, .84, .58, .36), 2, 28, Vector2(18, 16))
-	cs.shadow_color = Color(.04,.055,.094,.40)
-	cs.shadow_size = 16
+	# v5：特调编译卡 = 亮白内底 + 2px 墨色硬墨线 + 6px 硬偏移 1-bit 方格网点投影。
+	var cs := V.ink_box(V.SURFACE, V.INK, 2, Vector2(18, 16))
 	_cup_panel.add_theme_stylebox_override("panel", cs)
+	V.attach_dither_shadow(_cup_panel, V.INK, 6.0)
 	_hud.add_child(_cup_panel)
 
 	var cup := VBoxContainer.new()
@@ -435,28 +450,30 @@ func _build_hud() -> void:
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	mid.add_child(title)
 
-	_cocktail_label = V.label("", 25, Color.html("#fff6e5"), true)
+	_cocktail_label = V.label("", 25, V.INK, true)
 	_cocktail_label.name = "CocktailNameLabel"
 	_cocktail_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_cocktail_label.clip_text = true
 	title.add_child(_cocktail_label)
 
-	_cup_index_label = V.label("第 1 杯", 19, Color.html("#ffd479"), true)
+	_cup_index_label = V.label("第 1 杯", 19, V.OLIVE, true)
 	_cup_index_label.name = "CupIndexLabel"
 	title.add_child(_cup_index_label)
 
-	_cup_progress_label = V.label("剩余 8/8 发 · 6.0s", 19, Color.html("#e4e8f2"))
+	_cup_progress_label = V.label("剩余 8/8 发 · 6.0s", 19, V.INK_SMALL)
 	_cup_progress_label.name = "CupProgressLabel"
 	_cup_progress_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	title.add_child(_cup_progress_label)
 
-	_ammo_bar = V.Bar.new("#ff8f5c", "#ffd166")
+	_ammo_bar = V.Bar.new("#2E2E2E", "#2E2E2E")
 	_ammo_bar.name = "AmmoBar"
-	_ammo_bar.custom_minimum_size.y = 10
+	_ammo_bar.set("segments", 8)
+	_ammo_bar.set("gap", 3.0)
+	_ammo_bar.custom_minimum_size.y = 12
 	mid.add_child(_ammo_bar)
 
 	# 保留旧摘要节点，供已有调试与兼容代码读取。
-	_product_summary_label = V.label("产物：直线弹", 16)
+	_product_summary_label = V.label("产物：直线弹", 16, V.OLIVE)
 	_product_summary_label.name = "ProductSummaryLabel"
 	_product_summary_label.visible = false
 	cup.add_child(_product_summary_label)
@@ -485,9 +502,8 @@ func _build_hud() -> void:
 		var seg := PanelContainer.new()
 		seg.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		seg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var sb := V.box(Color(.306,.682,1,.10), Color(.447,.776,1,.34), 1, 17, Vector2(10,9))
-		if row == 1:
-			sb = V.box(Color(1,.298,.518,.10), Color(1,.533,.690,.36), 1, 17, Vector2(10,9))
+		# v5：逻辑行不再套彩色底边，芯片直接排在亮白卡面上。
+		var sb := V.ink_box(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 0, Vector2(4, 9))
 		seg.add_theme_stylebox_override("panel", sb)
 		line.add_child(seg)
 		var stack := Control.new()
@@ -503,7 +519,7 @@ func _build_hud() -> void:
 		stack.add_child(chips)
 		_logic_containers.append(chips)
 		chips.resized.connect(_layout_logic_row.bind(row))
-		var wait := V.label("等待原料入杯…" if row == 0 else "等待串联触发效果…", 19, Color.html("#9aa8c4"))
+		var wait := V.label("等待原料入杯…" if row == 0 else "等待串联触发效果…", 19, V.OLIVE)
 		wait.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		wait.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		wait.visible = false
@@ -529,20 +545,20 @@ func _build_hud() -> void:
 		_mount_chip(holder, chip)
 		_cup_chips.append({"panel": chip, "holder": holder, "last_cid": "", "bound": false})
 
-	_ding = V.label("叮!", 23, Color.html("#ffe799"), true)
+	_ding = V.label("叮!", 23, V.CRIMSON, true)
 	_ding.name = "DingLabel"
-	_ding.add_theme_color_override("font_outline_color", Color.html("#2b1600"))
+	_ding.add_theme_color_override("font_outline_color", V.SURFACE)
 	_ding.add_theme_constant_override("outline_size", 5)
 	_ding.visible = false
 	_root.add_child(_ding)
 
-	_toast_label = V.label("", 24, Color.html("#FFD24A"), true)
+	_toast_label = V.label("", 24, V.INK, true)
 	_toast_label.name = "ToastLabel"
 	_toast_label.anchor_left = .05
 	_toast_label.anchor_right = .95
 	_toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_toast_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_toast_label.add_theme_color_override("font_outline_color", Color(.04,.05,.09,.95))
+	_toast_label.add_theme_color_override("font_outline_color", V.PAPER)
 	_toast_label.add_theme_constant_override("outline_size", 6)
 	_toast_label.visible = false
 	_root.add_child(_toast_label)
@@ -692,11 +708,11 @@ func _build_logic(prod: Dictionary) -> void:
 	_hook_holder.visible = not hooks.is_empty()
 	_add_logic_cards(1, secondary, 6 if not hooks.is_empty() else 8)
 	if hooks.is_empty():
-		var none := V.label("无触发效果 · 全部原料参与主射击", 18, Color.html("#9aa8c4"))
+		var none := V.label("无触发效果 · 全部原料参与主射击", 18, V.OLIVE)
 		none.name = "NoHookLabel"
 		_logic_containers[1].add_child(none)
 	elif secondary.is_empty():
-		var none2 := V.label("无附加效果", 18, Color.html("#9aa8c4"))
+		var none2 := V.label("无附加效果", 18, V.OLIVE)
 		none2.name = "NoHookLabel"
 		_logic_containers[1].add_child(none2)
 
@@ -746,7 +762,7 @@ func _add_logic_cards(row: int, cards: Array[String], limit: int) -> void:
 		_mount_chip(holder, chip)
 		(_logic_chips[row] as Array).append(chip)
 	if overflow > 0:
-		var more := V.label("+%d" % overflow, 20, Color.html("#d6e2f5"), true)
+		var more := V.label("+%d" % overflow, 20, V.OLIVE, true)
 		more.custom_minimum_size.x = 42
 		more.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		var rest: Array[String] = []
@@ -811,7 +827,7 @@ func _on_cup_load_started(_cup_index: int) -> void:
 	_refresh_cup_strip([])
 	if runtime.is_presenting_cup():
 		_set_cocktail_text("装填原料中…")
-		_cocktail_label.modulate = Color(.75,.80,.90,1)
+		_cocktail_label.modulate = V.OLIVE
 
 
 func _on_ingredient_tossed(slot_idx: int, item_id: String) -> void:
@@ -827,7 +843,7 @@ func _on_cup_shake_started(_cup_index: int) -> void:
 		return
 	_shake_time = 0.0
 	_set_cocktail_text("摇一摇!")
-	_cocktail_label.modulate = Color(1, .88, .55, 1)
+	_cocktail_label.modulate = V.CRIMSON
 
 
 func _on_cup_shaken(_product: Dictionary, cocktail_name: String, cup_index: int) -> void:
@@ -855,7 +871,7 @@ func _on_cup_shaken(_product: Dictionary, cocktail_name: String, cup_index: int)
 	_title_tween.tween_property(_cocktail_label, "modulate:a", 0.0, .08)
 	_title_tween.tween_callback(func() -> void:
 		_set_cocktail_text(cocktail_name)
-		_cocktail_label.modulate = Color(1.0, .88, .52, 0.0)
+		_cocktail_label.modulate = Color(V.CRIMSON, 0.0)
 	)
 	_title_tween.tween_interval(.02)
 	_title_tween.tween_property(_cocktail_label, "modulate:a", 1.0, .14)
@@ -870,7 +886,7 @@ func _on_cup_shaken(_product: Dictionary, cocktail_name: String, cup_index: int)
 		dt.tween_interval(.25)
 		dt.tween_property(_ding, "modulate:a", 0.0, .25)
 		dt.tween_callback(func() -> void: _ding.visible = false)
-		_ammo_bar.modulate = Color(1.6, 1.4, .9, 1)
+		_ammo_bar.modulate = Color(1.25, 1.1, 1.1, 1)
 		var at := create_tween()
 		at.tween_property(_ammo_bar, "modulate", Color.WHITE, .30)
 
@@ -938,7 +954,7 @@ func _draw_energy() -> void:
 		var a: Vector2 = line["a"]
 		var b: Vector2 = line["b"]
 		var t: float = line["t"]
-		var col := Color.html("#65efff") if int(line["row"]) == 0 else Color.html("#ffd45c")
+		var col := V.INK if int(line["row"]) == 0 else V.CRIMSON
 		var pts := PackedVector2Array()
 		for j in range(13):
 			var u := t * float(j) / 12.0
@@ -946,9 +962,9 @@ func _draw_energy() -> void:
 			var c2 := b + Vector2(0, 65)
 			pts.append(a.bezier_interpolate(c1, c2, b, u))
 		var alpha := sin(t * PI)
-		_energy.draw_polyline(pts, Color(col.r, col.g, col.b, .25 * alpha), 8.0, true)
-		_energy.draw_polyline(pts, Color(col.r, col.g, col.b, .9 * alpha), 2.5, true)
-		_energy.draw_circle(pts[pts.size()-1], 4.0, Color(1,1,1,alpha))
+		_energy.draw_polyline(pts, Color(col.r, col.g, col.b, .9 * alpha), 2.0, false)
+		var head := pts[pts.size()-1]
+		_energy.draw_rect(Rect2(head - Vector2(3, 3), Vector2(6, 6)), Color(col.r, col.g, col.b, alpha))
 
 
 func _build_backpack_modal() -> void:
@@ -985,7 +1001,7 @@ func _build_level_up_modal() -> void:
 
 	var dim := ColorRect.new()
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	dim.color = Color(0.03, 0.04, 0.08, 0.78)
+	dim.color = Color(V.PAPER, 0.94)
 	dim.mouse_filter = Control.MOUSE_FILTER_STOP
 	_level_up_overlay.add_child(dim)
 
@@ -1003,6 +1019,8 @@ func _build_level_up_modal() -> void:
 	_level_up_title_label.text = "升级！三选一"
 	_level_up_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	UiFont.apply_to_control(_level_up_title_label, 34)
+	_level_up_title_label.add_theme_color_override("font_color", V.INK)
+	_level_up_title_label.add_theme_font_override("font", V.bold_font())
 	outer.add_child(_level_up_title_label)
 
 	_level_up_cards_box = HBoxContainer.new()
@@ -1016,18 +1034,12 @@ func _build_level_up_modal() -> void:
 		var slot := _create_level_up_slot()
 		_level_up_slots.append(slot)
 		_level_up_cards_box.add_child(slot["btn"])
+		V.attach_dither_shadow(slot["btn"], V.INK, 6.0)
 
 	var detail_panel := PanelContainer.new()
-	var dsb := StyleBoxFlat.new()
-	dsb.bg_color = Color(0.1, 0.12, 0.18, 0.95)
-	dsb.border_color = Color(0.5, 0.65, 0.9, 0.6)
-	dsb.set_border_width_all(2)
-	dsb.set_corner_radius_all(12)
-	dsb.content_margin_left = 16
-	dsb.content_margin_right = 16
-	dsb.content_margin_top = 12
-	dsb.content_margin_bottom = 12
+	var dsb := V.ink_box(V.SURFACE, V.INK, 2, Vector2(16, 12))
 	detail_panel.add_theme_stylebox_override("panel", dsb)
+	V.attach_dither_shadow(detail_panel, V.INK, 6.0)
 	outer.add_child(detail_panel)
 
 	_level_up_detail_label = Label.new()
@@ -1035,6 +1047,7 @@ func _build_level_up_modal() -> void:
 	_level_up_detail_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_level_up_detail_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	UiFont.apply_to_control(_level_up_detail_label, 18)
+	_level_up_detail_label.add_theme_color_override("font_color", V.INK_SMALL)
 	detail_panel.add_child(_level_up_detail_label)
 
 
@@ -1045,17 +1058,8 @@ func _create_level_up_slot() -> Dictionary:
 	btn.focus_mode = Control.FOCUS_NONE
 	btn.visible = false
 
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.12, 0.14, 0.2, 0.97)
-	sb.border_color = Color(0.6, 0.7, 0.85, 1.0)
-	sb.set_border_width_all(4)
-	sb.set_corner_radius_all(16)
-	sb.content_margin_left = 12
-	sb.content_margin_right = 12
-	sb.content_margin_top = 14
-	sb.content_margin_bottom = 14
-	var sb_h := sb.duplicate() as StyleBoxFlat
-	sb_h.bg_color = Color(0.19, 0.22, 0.31, 0.99)
+	var sb := V.ink_box(V.SURFACE, V.INK, 2, Vector2(12, 14))
+	var sb_h := V.ink_box(V.SURFACE, V.CRIMSON, 3, Vector2(12, 14))
 	btn.add_theme_stylebox_override("normal", sb)
 	btn.add_theme_stylebox_override("hover", sb_h)
 	btn.add_theme_stylebox_override("pressed", sb_h)
@@ -1077,6 +1081,7 @@ func _create_level_up_slot() -> Dictionary:
 	var tag_l := Label.new()
 	tag_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	UiFont.apply_to_control(tag_l, 16)
+	tag_l.add_theme_color_override("font_color", V.INK)
 	top_row.add_child(tag_l)
 
 	var rar_l := Label.new()
@@ -1084,12 +1089,14 @@ func _create_level_up_slot() -> Dictionary:
 	rar_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	rar_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	UiFont.apply_to_control(rar_l, 16)
+	rar_l.add_theme_color_override("font_color", V.INK)
 	top_row.add_child(rar_l)
 
 	var name_l := Label.new()
 	name_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	name_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	UiFont.apply_to_control(name_l, 24)
+	name_l.add_theme_color_override("font_color", V.INK)
 	col.add_child(name_l)
 
 	var short_l := Label.new()
@@ -1097,10 +1104,11 @@ func _create_level_up_slot() -> Dictionary:
 	short_l.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	short_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	UiFont.apply_to_control(short_l, 16)
+	short_l.add_theme_color_override("font_color", V.INK)
 	col.add_child(short_l)
 
 	var meta_l := Label.new()
-	meta_l.modulate = Color(0.75, 0.82, 0.95, 1.0)
+	meta_l.modulate = V.OLIVE
 	meta_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	meta_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	UiFont.apply_to_control(meta_l, 14)
@@ -1146,19 +1154,20 @@ func _bind_level_up_slot(slot: Dictionary, cid: String) -> void:
 	slot["cid"] = cid
 	var item := catalog.get_item(cid)
 	var rar := catalog.item_rarity(cid)
-	var rar_col := catalog.rarity_color(rar)
+
 	var btn: Button = slot["btn"]
 	btn.name = "PickCard_%s" % cid
 	var sb: StyleBoxFlat = slot["sb"]
 	var sb_h: StyleBoxFlat = slot["sb_h"]
-	sb.border_color = rar_col
-	sb_h.border_color = rar_col
+	# v5：取消彩色稀有度描边，统一墨线；悬停 / 按下为红色。
+	sb.border_color = V.INK
+	sb_h.border_color = V.CRIMSON
 	var tag_l: Label = slot["tag_l"]
 	tag_l.text = "[%s]" % catalog.item_grid_tag(cid)
-	tag_l.modulate = rar_col
+	tag_l.modulate = V.OLIVE
 	var rar_l: Label = slot["rar_l"]
 	rar_l.text = catalog.rarity_name_zh(rar)
-	rar_l.modulate = rar_col
+	rar_l.modulate = V.GOLD if rar in ["rare", "epic", "legendary"] else V.OLIVE
 	var name_l: Label = slot["name_l"]
 	name_l.text = catalog.item_name(cid)
 	var short_l: Label = slot["short_l"]
