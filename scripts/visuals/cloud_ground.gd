@@ -122,6 +122,18 @@ var _prev_units: PackedVector4Array = PackedVector4Array()
 var _prev_unit_count: int = -1
 const BUCKET := 160.0
 var _last_update_usec: int = 0
+## v5 paper ground: opacity of the four cloud tiles. 0.0 = pure #F2EFE6 paper.
+@export_range(0.0, 1.0, 0.01) var cloud_texture_opacity: float = 0.10:
+	set(value):
+		cloud_texture_opacity = clampf(value, 0.0, 1.0)
+
+## Alias for the shader uniform name.
+var cloud_opacity: float:
+	get:
+		return cloud_texture_opacity
+	set(value):
+		cloud_texture_opacity = value
+
 var _cloud_tint: Color = Color.WHITE
 var _bake_usec: int = 0
 

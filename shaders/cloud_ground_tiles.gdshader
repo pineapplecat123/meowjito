@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode unshaded;
+render_mode unshaded, fog_disabled;
 
 // 模拟云关闭时的云彩地面：按世界坐标格子哈希，确定性地从 4 张同边缘贴图里挑一张，
 // 任意相邻格子都能无缝拼接。1 次绘制。
@@ -10,7 +10,10 @@ uniform sampler2D tile1 : source_color, filter_linear, repeat_enable;
 uniform sampler2D tile2 : source_color, filter_linear, repeat_enable;
 uniform sampler2D tile3 : source_color, filter_linear, repeat_enable;
 uniform float tile_world_size = 16.0; // 3D units per tile
-uniform vec3 tint = vec3(1.0);
+uniform vec3 tint = vec3(1.0); // Legacy day/night tint; v5 paper stays consistent.
+uniform float cloud_opacity : hint_range(0.0, 1.0, 0.01) = 0.10;
+uniform float coordinate_cross_spacing = 280.0; // 2D world pixels
+uniform float coordinate_cross_opacity : hint_range(0.0, 1.0, 0.01) = 0.25;
 
 varying vec3 world_pos;
 
@@ -18,6 +21,16 @@ float hash21(vec2 p) {
 	p = fract(p * vec2(123.34, 456.21));
 	p += dot(p, p + 45.32);
 	return fract(p.x * p.y);
+}
+
+vec3 linear_to_srgb(vec3 c) {
+	c = clamp(c, vec3(0.0), vec3(1.0));
+	return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
+}
+
+vec3 srgb_to_linear(vec3 c) {
+	c = clamp(c, vec3(0.0), vec3(1.0));
+	return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
 }
 
 void vertex() {
@@ -44,5 +57,36 @@ void fragment() {
 	} else {
 		col = textureGrad(tile3, f, dx, dy).rgb;
 	}
-	ALBEDO = col * tint;
+	// Blend in display space so 10% reads as a subtle warm-paper texture.
+	vec3 paper = vec3(242.0, 239.0, 230.0) / 255.0; // #F2EFE6
+	// GL Compatibility shades in sRGB; Forward+/Mobile shade in linear space.
+	vec3 display_col = col;
+#if CURRENT_RENDERER != RENDERER_COMPATIBILITY
+	display_col = linear_to_srgb(col);
+#endif
+	float lum = dot(display_col, vec3(0.2126, 0.7152, 0.0722));
+	vec3 warm_cloud = paper * lum;
+	vec3 ground = mix(paper, warm_cloud, clamp(cloud_opacity, 0.0, 1.0));
+
+	// Sparse crosses anchored to world coordinates, with crisp 1-2 screen-pixel arms.
+	vec2 world_px = world_pos.xz * 100.0;
+	float spacing = max(coordinate_cross_spacing, 1.0);
+	vec2 local = (fract(world_px / spacing + vec2(0.5)) - vec2(0.5)) * spacing;
+	vec2 wx = dFdx(world_px);
+	vec2 wy = dFdy(world_px);
+	// Convert the world offset to screen pixels so each + stays upright in perspective.
+	float det = wx.x * wy.y - wy.x * wx.y;
+	det = abs(det) < 0.000001 ? (det < 0.0 ? -0.000001 : 0.000001) : det;
+	vec2 screen_offset = vec2(wy.y * local.x - wy.x * local.y, -wx.y * local.x + wx.x * local.y) / det;
+	vec2 q = abs(screen_offset);
+	float horizontal = (1.0 - step(0.8, q.y)) * (1.0 - step(5.5, q.x));
+	float vertical = (1.0 - step(0.8, q.x)) * (1.0 - step(5.5, q.y));
+	float cross_mask = max(horizontal, vertical);
+	vec3 olive = vec3(117.0, 108.0, 65.0) / 255.0; // #756C41
+	ground = mix(ground, olive, cross_mask * clamp(coordinate_cross_opacity, 0.0, 1.0));
+#if CURRENT_RENDERER != RENDERER_COMPATIBILITY
+	ALBEDO = srgb_to_linear(ground);
+#else
+	ALBEDO = ground;
+#endif
 }

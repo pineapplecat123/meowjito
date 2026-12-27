@@ -9,6 +9,7 @@ class_name PerspectiveStage3D
 ##   soft-edge 3D ground clouds that the cat genuinely walks behind and in front of.
 
 const WORLD_SCALE := 0.01 ## 100 2D px = 1.0 3D unit
+const PAPER_COLOR := Color("f2efe6")
 const CAMERA_FOV := 48.0
 const CAMERA_PITCH_DEG := 43.0
 const CAMERA_DISTANCE := 13.4
@@ -316,13 +317,13 @@ func _build_camera_and_env() -> void:
 
 	_env = Environment.new()
 	_env.background_mode = Environment.BG_COLOR
-	_env.background_color = Color(0.56, 0.72, 0.88, 1.0)
+	_env.background_color = PAPER_COLOR
 	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	_env.ambient_light_color = Color(0.95, 0.96, 1.0, 1.0)
 	_env.ambient_light_energy = 1.0
 	_env.fog_enabled = true
 	_env.fog_mode = Environment.FOG_MODE_DEPTH
-	_env.fog_light_color = Color(0.76, 0.84, 0.94, 1.0)
+	_env.fog_light_color = PAPER_COLOR
 	_env.fog_depth_begin = 22.0
 	_env.fog_depth_end = 44.0
 	_env.fog_depth_curve = 1.15
@@ -375,6 +376,7 @@ func _build_cloud_tile_material() -> void:
 			return
 		mat.set_shader_parameter("tile%d" % i, load(path) as Texture2D)
 	mat.set_shader_parameter("tile_world_size", CLOUD_TILE_WORLD_SIZE * WORLD_SCALE)
+	mat.set_shader_parameter("cloud_opacity", 0.10)
 	_cloud_tile_mat = mat
 
 
@@ -575,8 +577,12 @@ func _sync_palette() -> void:
 		gnd = dusk_gnd.lerp(night_gnd, k)
 
 	if _env != null:
-		_env.background_color = sky
-		_env.fog_light_color = sky.lerp(_current_tint, 0.35)
+		if cloud_effect_enabled:
+			_env.background_color = sky
+			_env.fog_light_color = sky.lerp(_current_tint, 0.35)
+		else:
+			_env.background_color = PAPER_COLOR
+			_env.fog_light_color = PAPER_COLOR
 	if _ground_mat != null:
 		if cloud_effect_enabled:
 			var day_sea := Color(0.725, 0.824, 0.949, 1.0)
@@ -611,9 +617,8 @@ func _sync_palette() -> void:
 				_ground_mat.render_priority = 0
 				_last_ground_on = 0
 			if _cloud_tile_mat != null:
-				# 黑白云地面保留昼夜明暗，但不叠加彩色色调。
-				var mono_tint := gnd.r * 0.299 + gnd.g * 0.587 + gnd.b * 0.114
-				_cloud_tile_mat.set_shader_parameter("tint", Vector3(mono_tint, mono_tint, mono_tint))
+				if cloud_ground != null:
+					_cloud_tile_mat.set_shader_parameter("cloud_opacity", cloud_ground.cloud_texture_opacity)
 			else:
 				_ground_mat.albedo_color = gnd
 
