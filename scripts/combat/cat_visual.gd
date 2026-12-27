@@ -213,6 +213,7 @@ func begin_reload_slots(slot_count: int = 3) -> void:
 
 
 func begin_show_ammo(ammo_visual: String, ammo_color: Color = ORANGE, slot_index: int = 0) -> void:
+	_cancel_brew_motion()
 	_commit_active_slot_if_needed()
 	anim = Anim.SHOW_AMMO
 	show_ammo_visual = ammo_visual
@@ -254,6 +255,7 @@ func _remember_slot_id(index: int) -> void:
 
 
 func begin_shake() -> void:
+	_cancel_brew_motion()
 	commit_current_slot()
 	anim = Anim.SHAKE
 	shake_active = true
@@ -267,6 +269,8 @@ func begin_shake() -> void:
 
 func begin_fire() -> void:
 	## 倾倒/喷射短姿态；杯子闭合。
+	_cancel_brew_motion()
+	_recoil_time = 0.0
 	anim = Anim.FIRE
 	shake_active = false
 	show_ammo_visual = ""
@@ -277,6 +281,7 @@ func begin_fire() -> void:
 
 
 func end_weapon_anim(moving: bool) -> void:
+	_cancel_brew_motion()
 	shake_active = false
 	show_ammo_visual = ""
 	show_progress = 0.0
@@ -410,6 +415,7 @@ func _process(delta: float) -> void:
 	var want_run := 1.0 if (anim == Anim.WALK or (is_weapon_anim() and locomotion_moving)) else 0.0
 	_run_blend = move_toward(_run_blend, want_run, delta / 0.12)
 	_sec_delta = delta
+	_advance_brew_motion(delta)
 	_update_pose()
 	queue_redraw()
 
@@ -605,6 +611,7 @@ func _update_pose() -> void:
 		# reach 含杯子二次位移；扣掉后再按 0.85 跟随杯子的二次位移，保持握持
 		_spr["arm_r"].position = _BODY_POS + _ARM_R_OFF + reach * 0.15 - cup_sec * 0.15 * cup_sec_mul + cup_sec * 0.85 * cup_sec_mul
 		_spr["arm_r"].rotation = -0.15 + shaker_rot * 0.4 - arm_swing * 0.5
+	_apply_brew_pose()
 
 
 func _place(key: String, delta_pos: Vector2, delta_rot: float) -> void:
@@ -659,6 +666,7 @@ class ShowAmmoLayer extends Node2D:
 
 
 func _draw_show_ammo(ci: CanvasItem) -> void:
+	_draw_brew_effects(ci)
 	var cup := _cup_mouth_local()
 	# 举杯期间：玩家头顶 3 个虚线白圈（横向微拱）；有缩略图的槽不画虚线
 	if slots_visible and not slot_colors.is_empty():
@@ -751,3 +759,329 @@ func _draw_dashed_circle(ci: CanvasItem, center: Vector2, radius: float, color: 
 		var a0 := TAU * float(i) / float(segs)
 		var a1 := TAU * float(i + 1) / float(segs)
 		ci.draw_line(center + Vector2(cos(a0), sin(a0)) * radius, center + Vector2(cos(a1), sin(a1)) * radius, color, width, true)
+
+
+## ---- UI_SPEC_V1：呼吸、开火后坐力、逐颗抛料与双手摇杯 ----
+const BREATH_PERIOD := 1.5
+const RECOIL_DURATION := 0.28
+const TOSS_FLIGHT_DURATION := 0.28
+const TOSS_SPLASH_DURATION := 0.38
+
+var alive: bool = true
+var breathing_enabled: bool = true
+var breath_value: float = 0.0
+var recoil_value: float = 0.0
+
+var _recoil_time: float = -1.0
+var _tosses: Array[Dictionary] = []
+var _cup_shake_time: float = -1.0
+var _cup_shake_duration: float = 0.65
+var _cup_shake_liquid: Color = ORANGE
+var _brew_texture_owned: bool = false
+
+
+func play_ingredient_toss(slot_idx: int, item_color: Color = ORANGE) -> void:
+	_cup_shake_time = -1.0
+	if _tosses.size() >= 10:
+		_tosses.pop_front()
+	_tosses.append({"slot": slot_idx, "color": item_color, "t": 0.0})
+	_cup_shake_liquid = item_color
+	_brew_texture_owned = true
+	_apply_shaker_tex(true)
+	if _rig != null:
+		_update_pose()
+
+
+func play_cup_shake(duration: float = 0.65) -> void:
+	# Finish any in-flight tosses visually by replacing them with the shake.
+	_tosses.clear()
+	_cup_shake_duration = maxf(duration, 0.05)
+	_cup_shake_time = 0.0
+	_brew_texture_owned = true
+	_apply_shaker_tex(false)
+	if _rig != null:
+		_update_pose()
+
+
+func _cancel_brew_motion() -> void:
+	_tosses.clear()
+	_cup_shake_time = -1.0
+	if _brew_texture_owned:
+		_brew_texture_owned = false
+		_apply_shaker_tex(false)
+
+
+func _visual_alive() -> bool:
+	if not alive:
+		return false
+	var parent := get_parent()
+	if parent != null and parent.has_method("is_alive"):
+		return bool(parent.call("is_alive"))
+	return true
+
+
+func _advance_brew_motion(delta: float) -> void:
+	var dt := maxf(delta, 0.0)
+	if _recoil_time >= 0.0:
+		_recoil_time += dt
+		if _recoil_time >= RECOIL_DURATION:
+			_recoil_time = -1.0
+	var had_tosses := not _tosses.is_empty()
+	for toss in _tosses:
+		toss["t"] = float(toss["t"]) + dt
+	_tosses = _tosses.filter(func(toss: Dictionary) -> bool:
+		return float(toss["t"]) < TOSS_FLIGHT_DURATION + TOSS_SPLASH_DURATION
+	)
+	if had_tosses and _tosses.is_empty() and _cup_shake_time < 0.0:
+		_restore_brew_texture()
+	if _cup_shake_time >= 0.0:
+		_cup_shake_time += dt
+		if _cup_shake_time >= _cup_shake_duration:
+			_cup_shake_time = -1.0
+			_restore_brew_texture()
+
+
+func _restore_brew_texture() -> void:
+	if _brew_texture_owned:
+		_brew_texture_owned = false
+		_apply_shaker_tex(anim == Anim.SHOW_AMMO)
+
+
+func _apply_brew_pose() -> void:
+	if _rig == null:
+		return
+	var living := _visual_alive()
+	breath_value = sin(_time * TAU / BREATH_PERIOD) if living and breathing_enabled else 0.0
+	recoil_value = 0.0
+	if living and _recoil_time >= 0.0:
+		if _recoil_time < 0.035:
+			recoil_value = lerpf(0.65, 1.0, _recoil_time / 0.035)
+		else:
+			recoil_value = pow(1.0 - (_recoil_time - 0.035) / 0.245, 1.6)
+
+	var b := breath_value
+	var f := recoil_value
+	if _spr.has("body"):
+		var body: Sprite2D = _spr["body"]
+		var bs := float(_base_scale["body"])
+		body.scale = Vector2(bs * (1.0 - 0.018 * b), bs * (1.0 + 0.035 * b))
+	if _spr.has("head"):
+		var head: Sprite2D = _spr["head"]
+		var hs := float(_base_scale["head"])
+		head.position += Vector2(sin(_time * 2.1 - 0.4) * 0.5 if living and breathing_enabled else 0.0, -b * 1.2)
+		# Ears are part of the head sprite; a subtle delayed tilt gives them secondary motion.
+		var ear := sin(_time * TAU / BREATH_PERIOD - 0.5) * 0.018 if living and breathing_enabled else 0.0
+		head.rotation += ear
+		head.scale = Vector2(hs * (1.0 - 0.008 * b), hs * (1.0 + 0.012 * b))
+	if _spr.has("halo"):
+		(_spr["halo"] as Sprite2D).position.y -= b * 1.5
+
+	if f > 0.0:
+		var jitter := sin(_recoil_time * TAU * 18.0) * f
+		_rig.position += Vector2(-3.0 * f + jitter * 1.2, 4.0 * f)
+		_rig.rotation -= deg_to_rad(5.0) * f
+		_rig.scale += Vector2(0.06 * f, -0.07 * f)
+		if _spr.has("shaker"):
+			var cup: Sprite2D = _spr["shaker"]
+			cup.position += Vector2(-4.0 * f, -8.0 * f)
+			cup.rotation -= deg_to_rad(16.0) * f
+		if _spr.has("arm_r"):
+			(_spr["arm_r"] as Sprite2D).position += Vector2(-4.0 * f, -8.0 * f) * 0.85
+
+	if not _spr.has("shaker"):
+		return
+	var shaker: Sprite2D = _spr["shaker"]
+	var arm_l: Sprite2D = _spr.get("arm_l")
+	var arm_r: Sprite2D = _spr.get("arm_r")
+
+	if not _tosses.is_empty():
+		var latest: Dictionary = _tosses[-1]
+		var t := float(latest["t"])
+		var toss_amount := 0.0
+		var land := 0.0
+		if t < TOSS_FLIGHT_DURATION:
+			var u := t / TOSS_FLIGHT_DURATION
+			toss_amount = sin(PI * u)
+			if u < 0.22:
+				_rig.position.y += 3.0 * sin(PI * u / 0.22)
+				_rig.scale += Vector2(0.045, -0.055)
+			else:
+				_rig.position.y -= 5.0 * sin(PI * (u - 0.22) / 0.78)
+				_rig.scale += Vector2(-0.025, 0.035) * toss_amount
+		else:
+			var q := clampf((t - TOSS_FLIGHT_DURATION) / 0.28, 0.0, 1.0)
+			land = cos(q * TAU) * (1.0 - q)
+			_rig.position.y += land * 3.0
+			_rig.scale += Vector2(0.055, -0.065) * land
+		var env := 1.0
+		if t >= TOSS_FLIGHT_DURATION:
+			env = 1.0 - smoothstep(TOSS_FLIGHT_DURATION, TOSS_FLIGHT_DURATION + TOSS_SPLASH_DURATION, t)
+		var shift := Vector2(8.0, -10.0) * env
+		shaker.position += shift
+		shaker.rotation += deg_to_rad(-12.0 + sin(t / TOSS_FLIGHT_DURATION * PI) * 7.0) * env
+		shaker.scale *= 1.0 + land * 0.16
+		if arm_r:
+			arm_r.position += shift * 0.85
+			arm_r.rotation += deg_to_rad(-12.0) * 0.35 * env
+		if arm_l:
+			arm_l.position += Vector2(-2.0, -2.0 - 8.0 * toss_amount) * env
+			arm_l.rotation += deg_to_rad(15.0 + 30.0 * toss_amount) * env
+
+	if _cup_shake_time >= 0.0:
+		var t2 := _cup_shake_time
+		var d := _cup_shake_duration
+		var edge := minf(0.10, d * 0.2)
+		var lift := smoothstep(0.0, edge, t2) * (1.0 - smoothstep(d - edge, d, t2))
+		var phase := t2 * TAU * 5.0
+		var w := cos(phase) * lift
+		var v := sin(phase) * lift
+		_rig.position += Vector2(w * 3.0, -lift * (4.0 + absf(w) * 7.0))
+		_rig.rotation += deg_to_rad(w * 5.0)
+		_rig.scale += Vector2(-0.025, 0.045) * absf(w)
+		var target := Vector2(10.0 + w * 7.0, -58.0 + v * 10.0)
+		shaker.position = shaker.position.lerp(target, lift)
+		shaker.rotation = lerpf(shaker.rotation, deg_to_rad(24.0) * cos(phase), lift)
+		shaker.scale *= 1.0 + lift * 0.08
+		if arm_l:
+			var left_target := shaker.position + Vector2(-20.0, 5.0).rotated(shaker.rotation)
+			arm_l.position = arm_l.position.lerp(left_target, lift)
+			arm_l.rotation = lerpf(arm_l.rotation, deg_to_rad(125.0 + w * 22.0), lift)
+		if arm_r:
+			var right_target := shaker.position + Vector2(18.0, 5.0).rotated(shaker.rotation)
+			arm_r.position = arm_r.position.lerp(right_target, lift)
+			arm_r.rotation = lerpf(arm_r.rotation, deg_to_rad(-125.0 + w * 22.0), lift)
+		if _spr.has("head"):
+			(_spr["head"] as Sprite2D).rotation -= deg_to_rad(w * 4.0)
+
+
+## Copy the additive animation state to the 3D stage's mirrored cat.
+func sync_brew_motion_from(src: CatVisual) -> void:
+	if src == null:
+		return
+	alive = src._visual_alive()
+	breathing_enabled = src.breathing_enabled
+	_time = src._time
+	_recoil_time = src._recoil_time
+	_tosses = src._tosses.duplicate(true)
+	_cup_shake_time = src._cup_shake_time
+	_cup_shake_duration = src._cup_shake_duration
+	_cup_shake_liquid = src._cup_shake_liquid
+	if src._brew_texture_owned:
+		_brew_texture_owned = true
+		_apply_shaker_tex(not _tosses.is_empty())
+	elif _brew_texture_owned:
+		_restore_brew_texture()
+
+
+func _rig_to_layer(p: Vector2) -> Vector2:
+	if _rig == null:
+		return p + Vector2(0, FOOT_Y)
+	return _rig.transform * p
+
+
+func _brew_mouth() -> Vector2:
+	if _spr.has("shaker"):
+		var shaker: Sprite2D = _spr["shaker"]
+		var open_ := not _tosses.is_empty()
+		return _rig_to_layer(shaker.position + Vector2(0, -10.0 if open_ else -23.0).rotated(shaker.rotation))
+	return _cup_mouth_local()
+
+
+func _toss_point(toss: Dictionary, u: float) -> Vector2:
+	var v := clampf(u, 0.0, 1.0)
+	var idx := posmod(int(toss["slot"]), 10)
+	var start := Vector2(-43.0 - float(idx % 3) * 3.0, -5.0)
+	var end := _brew_mouth()
+	var c1 := Vector2(-95.0, -105.0)
+	var c2 := Vector2(85.0, -125.0)
+	return start.bezier_interpolate(c1, c2, end, v)
+
+
+func _brew_star(ci: CanvasItem, pos: Vector2, radius: float, color: Color) -> void:
+	var pts := PackedVector2Array()
+	for i in 8:
+		var a := -PI * 0.5 + float(i) * PI / 4.0
+		pts.append(pos + Vector2(cos(a), sin(a)) * radius * (1.0 if i % 2 == 0 else 0.36))
+	ci.draw_colored_polygon(pts, color)
+
+
+func _brew_ellipse(ci: CanvasItem, center: Vector2, radii: Vector2, color: Color, width: float) -> void:
+	var pts := PackedVector2Array()
+	for i in 33:
+		var a := TAU * float(i) / 32.0
+		pts.append(center + Vector2(cos(a), sin(a)) * radii)
+	ci.draw_polyline(pts, color, width, true)
+
+
+func _draw_brew_effects(ci: CanvasItem) -> void:
+	var mouth := _brew_mouth()
+	for toss in _tosses:
+		var t := float(toss["t"])
+		var col: Color = toss["color"]
+		if t < TOSS_FLIGHT_DURATION:
+			var u := t / TOSS_FLIGHT_DURATION
+			for k in range(4, -1, -1):
+				var tv := u - float(k + 1) * 0.055
+				if tv >= 0.0:
+					var tc := Color(col, (1.0 - float(k) / 5.0) * 0.65 * minf(1.0, u * 5.0))
+					ci.draw_circle(_toss_point(toss, tv), (9.0 - float(k) * 1.3) * 0.35, tc, true, -1.0, true)
+			var sc := 1.0
+			if u < 0.22:
+				sc = lerpf(0.25, 1.18, 1.0 - pow(1.0 - u / 0.22, 3.0))
+			elif u > 0.78:
+				sc = lerpf(1.05, 0.55, (u - 0.78) / 0.22)
+			else:
+				sc = lerpf(1.18, 1.05, (u - 0.22) / 0.56)
+			var pos := _toss_point(toss, u)
+			var radius := 10.5 * sc
+			ci.draw_circle(pos, radius * 1.65, Color(col, 0.16), true, -1.0, true)
+			ci.draw_circle(pos, radius * 1.30, Color(col, 0.28), true, -1.0, true)
+			ci.draw_circle(pos, radius, col.darkened(0.18), true, -1.0, true)
+			ci.draw_circle(pos + Vector2(-radius * 0.12, -radius * 0.12), radius * 0.78, col, true, -1.0, true)
+			ci.draw_circle(pos + Vector2(-radius * 0.35, -radius * 0.38), radius * 0.30, Color(1, 1, 1, 0.85), true, -1.0, true)
+			ci.draw_arc(pos, radius, 0.0, TAU, 32, Color(1, 1, 1, 0.95), 1.5, true)
+		else:
+			var v2 := clampf((t - TOSS_FLIGHT_DURATION) / TOSS_SPLASH_DURATION, 0.0, 1.0)
+			var e := 1.0 - pow(1.0 - v2, 3.0)
+			_brew_ellipse(ci, mouth, Vector2(lerpf(12.0, 48.0, e), lerpf(6.0, 24.0, e)) * 0.5, Color(col, 1.0 - v2), 2.0)
+			for k in 9:
+				var a := -PI + (0.08 + 0.84 * float(k) / 8.0) * PI
+				var dist := e * (23.0 + float(k % 3) * 8.0)
+				var dp := mouth + Vector2(cos(a) * dist, sin(a) * dist + 35.0 * v2 * v2)
+				var dc := Color("#fff8d6") if k % 3 == 0 else col
+				dc.a *= 1.0 - v2
+				if k % 2 == 1:
+					_brew_star(ci, dp, 4.0, dc)
+				else:
+					ci.draw_circle(dp, 2.5, dc, true, -1.0, true)
+
+	if _cup_shake_time >= 0.0 and _spr.has("shaker"):
+		var shaker: Sprite2D = _spr["shaker"]
+		var center := _rig_to_layer(shaker.position)
+		var t3 := _cup_shake_time
+		var d := _cup_shake_duration
+		var edge := minf(0.10, d * 0.2)
+		var env := smoothstep(0.0, edge, t3) * (1.0 - smoothstep(d - edge, d, t3))
+		var w := cos(t3 * TAU * 5.0) * env
+		for k in 2:
+			var side := 1.0 if k == 0 else -1.0
+			var pts := PackedVector2Array()
+			for j in 9:
+				var q := float(j) / 8.0
+				pts.append(center + Vector2(side * (29.0 + sin(q * PI) * 7.0), lerpf(-25.0, 25.0, q)))
+			ci.draw_polyline(pts, Color(Color("#ffd45c") if k == 0 else Color("#8ff5ff"), env * (0.65 + 0.35 * absf(w))), 3.0, true)
+		for k in 18:
+			var born := (0.02 + float(k % 9) * 0.105 + (0.05 if k >= 9 else 0.0)) / 1.15 * d
+			var life := 0.48 / 1.15 * d
+			var u2 := (t3 - born) / life
+			if u2 < 0.0 or u2 >= 1.0:
+				continue
+			var a2 := -PI * 0.95 + float(k) / 17.0 * PI * 0.9
+			var dist2 := (1.0 - pow(1.0 - u2, 3.0)) * (30.0 + float(k % 4) * 8.0)
+			var dp2 := center + Vector2(cos(a2) * dist2, sin(a2) * dist2 + 36.0 * u2 * u2)
+			var dc2 := _cup_shake_liquid if k % 2 else Color("#ffe078")
+			dc2.a *= (1.0 - u2) * 0.95
+			if k % 3 == 0:
+				_brew_star(ci, dp2, 5.0, Color(Color("#ffe078"), (1.0 - u2) * 0.95))
+			else:
+				ci.draw_circle(dp2, 2.5, dc2, true, -1.0, true)

@@ -836,6 +836,7 @@ func _sync_player() -> void:
 		_cat_mirror.slot_colors = cv.slot_colors
 		_cat_mirror.slot_ids = cv.slot_ids
 		_cat_mirror.slots_visible = cv.slots_visible
+		_cat_mirror.sync_brew_motion_from(cv)
 
 
 func _sync_enemies() -> void:
