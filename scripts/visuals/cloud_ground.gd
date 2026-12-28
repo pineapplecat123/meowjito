@@ -86,7 +86,7 @@ var last_dent_count: int = 0
 var last_dents: PackedVector4Array = PackedVector4Array()
 var last_unit_count: int = 0
 var last_units: PackedVector4Array = PackedVector4Array()
-## 云效果开关（设置面板）。关闭时隐藏 CloudBack / CloudFront，跳过云层每帧更新。
+## 模拟云层开关（游戏内固定关闭，使用 v5 纸面地面）。关闭时隐藏 CloudBack / CloudFront，跳过云层每帧更新。
 var cloud_effect_enabled: bool = false
 
 ## 对象池：key(排,列) -> 槽位下标；槽位保存 back/front 两个 Sprite2D。

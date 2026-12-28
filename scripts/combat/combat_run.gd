@@ -175,9 +175,8 @@ func _build_world() -> void:
 	var liquid_field := BulletLiquidField.new()
 	liquid_field.name = "LiquidField"
 	_bullets.add_child(liquid_field)
-	# Gameplay uses the low-overhead liquid bullets (analytic teardrop + sprite batch)
-	# unless the player turned on 「高级子弹」 in Settings (saved setting).
-	liquid_field.low_cost_mode = not GameSettings.load_advanced_liquid_fx()
+	# Gameplay always uses the low-overhead liquid bullets (analytic teardrop + sprite batch).
+	liquid_field.low_cost_mode = true
 
 
 func _build_player() -> void:
@@ -798,33 +797,10 @@ func _on_if_settings_requested() -> void:
 func _build_settings_ui() -> void:
 	settings_ui = SettingsUI.new()
 	add_child(settings_ui)
-	var cloud_on := GameSettings.load_cloud_effect()
-	settings_ui.set_cloud_effect_enabled(cloud_on)
-	_apply_cloud_effect(cloud_on)
-	settings_ui.cloud_effect_toggled.connect(_on_cloud_effect_toggled)
-	var advanced_liquid := GameSettings.load_advanced_liquid_fx()
-	settings_ui.set_advanced_liquid_fx_enabled(advanced_liquid)
-	_apply_advanced_liquid_fx(advanced_liquid)
-	settings_ui.advanced_liquid_fx_toggled.connect(_on_advanced_liquid_fx_toggled)
+	# v5 纸面地面固定开启，3D 模拟云海固定关闭（旧存档里的 cloud_effect 不再读取）。
+	_apply_cloud_effect(false)
 	settings_ui.opened.connect(_sync_pause)
 	settings_ui.closed.connect(_sync_pause)
-
-
-func _on_cloud_effect_toggled(enabled: bool) -> void:
-	_apply_cloud_effect(enabled)
-	GameSettings.save_cloud_effect(enabled)
-
-
-func _on_advanced_liquid_fx_toggled(enabled: bool) -> void:
-	_apply_advanced_liquid_fx(enabled)
-	GameSettings.save_advanced_liquid_fx(enabled)
-
-
-## 「高级子弹」开 = 高质量软体 / metaball 液体弹；关 = 低开销液体弹。切换立即生效（所有模式共用同一个 LiquidField）。
-func _apply_advanced_liquid_fx(enabled: bool) -> void:
-	var field := liquid_field_or_null()
-	if field != null:
-		field.set_low_cost_mode(not enabled)
 
 
 func liquid_field_or_null() -> BulletLiquidField:
@@ -2012,8 +1988,8 @@ func _setup_cloud_ground() -> void:
 	var liquid_field := _bullets.get_node_or_null("LiquidField") if _bullets != null else null
 	if liquid_field != null and liquid_field.has_method("set_perspective_stage"):
 		liquid_field.call("set_perspective_stage", perspective_stage)
-	# perspective_stage.setup 会从 cloud_ground 同步开关，这里再按已保存的设置应用一次。
-	_apply_cloud_effect(GameSettings.load_cloud_effect())
+	# perspective_stage.setup 会从 cloud_ground 同步开关，这里再固定为纸面地面一次。
+	_apply_cloud_effect(false)
 
 
 func _build_camp_systems() -> void:

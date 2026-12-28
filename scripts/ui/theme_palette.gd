@@ -309,7 +309,7 @@ static func save() -> Error:
 	ensure_loaded()
 	var path := settings_path()
 	var cfg := ConfigFile.new()
-	# 保留文件里其它设置项（如 [effects] cloud_effect）。
+	# 保留文件里其它设置项。
 	cfg.load(path)
 	for key in COLOR_KEYS:
 		cfg.set_value(SECTION, key, to_hex(_colors[key]))
@@ -338,6 +338,85 @@ static func export_palette_text() -> String:
 	lines.append("")
 	lines.append(JSON.stringify(snapshot(), "  "))
 	return "\n".join(lines)
+
+
+## 从粘贴的文本导入配色。支持 export_palette_text() 的两种格式：
+## 1) 文本中任意位置的 JSON 对象 {"paper": "#F2EFE6", ..., "cloud_opacity": 0.15}
+## 2) 逐行 key = #RRGGBB / key: #RRGGBB / cloud_opacity = 0.15（忽略空行、注释、分组标题）
+## 只更新文本里出现且合法的项；至少有一项合法才应用，并只通知一次。
+## 返回 { "ok": bool, "applied_colors": int, "applied_cloud": bool, "error": String }。
+static func import_palette_text(text: String, save_now: bool = true) -> Dictionary:
+	ensure_loaded()
+	var colors: Dictionary = {}
+	var cloud_found := false
+	var cloud_value := _cloud_opacity
+
+	# 逐行格式
+	for raw_line in text.split("\n"):
+		var line := str(raw_line).strip_edges().trim_suffix("\r").strip_edges()
+		if line == "" or line.begins_with("#") or line.begins_with("//") or line.begins_with("[") or line.begins_with("{") or line.begins_with("}"):
+			continue
+		var sep := -1
+		var eq := line.find("=")
+		var colon := line.find(":")
+		if eq >= 0 and (colon < 0 or eq < colon):
+			sep = eq
+		elif colon >= 0:
+			sep = colon
+		if sep <= 0:
+			continue
+		var key := line.substr(0, sep).strip_edges().trim_prefix("\"").trim_suffix("\"").trim_suffix(",").strip_edges().to_lower()
+		var value := line.substr(sep + 1).strip_edges().trim_suffix(",").strip_edges()
+		# 去掉行尾注释（颜色值本身以 # 开头，所以只认空白后的 #）。
+		var hash_at := value.find(" #")
+		if hash_at < 0:
+			hash_at = value.find("\t#")
+		if hash_at >= 0:
+			value = value.substr(0, hash_at).strip_edges()
+		value = value.trim_prefix("\"").trim_suffix("\"").strip_edges()
+		if key == KEY_CLOUD_OPACITY:
+			if value.is_valid_float():
+				cloud_found = true
+				cloud_value = clampf(value.to_float(), CLOUD_OPACITY_MIN, CLOUD_OPACITY_MAX)
+			continue
+		if is_color_key(key):
+			var parsed: Variant = parse_hex(value)
+			if parsed != null:
+				colors[key] = parsed
+
+	# JSON 对象（可能被其它文字包围）
+	var open_at := text.find("{")
+	var close_at := text.rfind("}")
+	if open_at >= 0 and close_at > open_at:
+		var parsed_json: Variant = JSON.parse_string(text.substr(open_at, close_at - open_at + 1))
+		if parsed_json is Dictionary:
+			var obj: Dictionary = parsed_json
+			for k in obj:
+				var key := str(k).strip_edges().to_lower()
+				var v: Variant = obj[k]
+				if key == KEY_CLOUD_OPACITY:
+					if (v is float or v is int) or (v is String and str(v).strip_edges().is_valid_float()):
+						cloud_found = true
+						cloud_value = clampf(float(str(v)) if v is String else float(v), CLOUD_OPACITY_MIN, CLOUD_OPACITY_MAX)
+					continue
+				if is_color_key(key) and v is String:
+					var parsed: Variant = parse_hex(str(v))
+					if parsed != null:
+						colors[key] = parsed
+
+	if colors.is_empty() and not cloud_found:
+		return {"ok": false, "applied_colors": 0, "applied_cloud": false, "error": "没有找到可用的配色：请粘贴「复制色板」导出的文本"}
+
+	var before := _snapshot_colors()
+	for key in colors:
+		var c: Color = colors[key]
+		_colors[key] = Color(c.r, c.g, c.b, 1.0)
+	if cloud_found:
+		_cloud_opacity = cloud_value
+	if save_now:
+		save()
+	_notify(before)
+	return {"ok": true, "applied_colors": colors.size(), "applied_cloud": cloud_found, "error": ""}
 
 
 static func connect_changed(cb: Callable) -> void:

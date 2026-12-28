@@ -1,6 +1,6 @@
 extends GutTest
 
-## 设置按钮 + 设置面板 + 云效果开关 + 持久化。
+## 设置按钮 + 「设置 · 配色」面板：打开 / 关闭 / Esc / 暂停，且不再有「云效果」「高级子弹」开关。
 
 const TEST_CFG := "user://test_settings_ui_tmp.cfg"
 
@@ -33,13 +33,6 @@ func _main_run() -> CombatRun:
 func _frames(n: int = 3) -> void:
 	for _i in n:
 		await get_tree().process_frame
-
-
-func _cloud_rects(run: CombatRun) -> Array:
-	return [
-		run.cloud_ground.get_node_or_null("CloudBack"),
-		run.cloud_ground.get_node_or_null("CloudFront"),
-	]
 
 
 func test_settings_button_opens_and_closes_panel() -> void:
@@ -108,81 +101,6 @@ func test_closing_settings_keeps_existing_pause() -> void:
 	assert_false(get_tree().paused)
 
 
-func test_cloud_effect_default_off_and_toggle_shows_clouds() -> void:
-	var run := _main_run()
-	await _frames()
-	var rects := _cloud_rects(run)
-	assert_not_null(rects[0])
-	assert_not_null(rects[1])
-	assert_false(run.cloud_ground.is_cloud_effect_enabled(), "default off")
-	assert_false(run.settings_ui.cloud_effect_enabled())
-	assert_false(rects[0].visible)
-	assert_false(rects[1].visible)
-	var floor_rect := run.cloud_ground.floor_layer_or_null()
-	assert_not_null(floor_rect, "floor base exists under the clouds")
-	assert_true(floor_rect.visible, "floor stays visible when clouds are off")
-
-	run.settings_ui.open_panel()
-	var toggle := run.settings_ui.find_child("CloudEffectToggle", true, false) as Button
-	assert_not_null(toggle)
-	assert_eq(toggle.text, "关")
-	toggle.pressed.emit()
-	await _frames()
-	assert_eq(toggle.text, "开")
-	assert_true(run.cloud_ground.is_cloud_effect_enabled())
-	assert_true(rects[0].visible, "CloudBack shown")
-	assert_true(rects[1].visible, "CloudFront shown")
-
-	toggle.pressed.emit()
-	await _frames()
-	assert_eq(toggle.text, "关")
-	assert_false(run.cloud_ground.is_cloud_effect_enabled())
-	assert_false(rects[0].visible, "CloudBack hidden again")
-	assert_false(rects[1].visible, "CloudFront hidden again")
-	run.settings_ui.close_panel()
-
-
-func test_cloud_setting_persists_and_reloads() -> void:
-	assert_false(GameSettings.load_cloud_effect(), "missing file -> default false")
-	var run := _main_run()
-	await _frames()
-	run.settings_ui.open_panel()
-	var toggle := run.settings_ui.find_child("CloudEffectToggle", true, false) as Button
-	toggle.pressed.emit()
-	await _frames()
-	assert_true(FileAccess.file_exists(TEST_CFG), "toggle writes the config")
-	assert_true(GameSettings.load_cloud_effect(), "saved as on")
-	run.settings_ui.close_panel()
-	run.get_parent().queue_free()
-	await _frames()
-
-	var run2 := _main_run()
-	await _frames()
-	assert_true(run2.settings_ui.cloud_effect_enabled(), "new run loads saved on")
-	assert_true(run2.cloud_ground.is_cloud_effect_enabled())
-	var rects := _cloud_rects(run2)
-	assert_true(rects[0].visible)
-	assert_true(rects[1].visible)
-
-	run2.settings_ui.open_panel()
-	var toggle2 := run2.settings_ui.find_child("CloudEffectToggle", true, false) as Button
-	toggle2.pressed.emit()
-	await _frames()
-	assert_false(GameSettings.load_cloud_effect(), "saved as off")
-	assert_false(rects[0].visible)
-
-
-func test_save_keeps_other_settings_keys() -> void:
-	var cfg := ConfigFile.new()
-	cfg.set_value("effects", "future_option", 7)
-	cfg.save(TEST_CFG)
-	GameSettings.save_cloud_effect(false)
-	var back := ConfigFile.new()
-	assert_eq(back.load(TEST_CFG), OK)
-	assert_eq(int(back.get_value("effects", "future_option", 0)), 7)
-	assert_false(bool(back.get_value("effects", "cloud_effect", true)))
-
-
 func test_settings_button_not_covered_by_open_backpack() -> void:
 	var run := _main_run()
 	await _frames(5)
@@ -194,34 +112,51 @@ func test_settings_button_not_covered_by_open_backpack() -> void:
 	assert_false(r.intersects(panel.get_global_rect()), "open backpack drawer does not cover 设置")
 
 
+func test_settings_opens_directly_on_palette_without_graphics_toggles() -> void:
+	var run := _main_run()
+	await _frames()
+	var ui := run.settings_ui
+	ui.open_panel()
+	await _frames()
+	assert_null(ui.find_child("CloudEffectToggle", true, false), "云效果 toggle removed")
+	assert_null(ui.find_child("AdvancedLiquidToggle", true, false), "高级子弹 toggle removed")
+	assert_null(ui.find_child("SettingsTabs", true, false), "tab bar removed")
+	assert_null(ui.find_child("GeneralTab", true, false), "empty 常规 page removed")
+	var title := ui.find_child("Title", true, false) as Label
+	assert_not_null(title)
+	assert_eq(title.text, "设置 · 配色")
+	var page := ui.find_child("PalettePage", true, false) as Control
+	assert_not_null(page)
+	assert_true(page.is_visible_in_tree(), "palette view is shown directly")
+	assert_not_null(ui.find_child("CloudOpacitySlider", true, false), "cloud opacity slider kept")
+	assert_not_null(ui.find_child("CloseSettingsButton", true, false))
+	ui.close_panel()
+
+
 func _cloud_sea_visible(run: CombatRun) -> bool:
 	var root := run.perspective_stage.find_child("Clouds3D", true, false) as Node3D
 	return root != null and root.visible
 
 
-func _check_cloud_toggle_drives_3d_sea(run: CombatRun, mode: String) -> void:
-	var stage := run.perspective_stage
-	assert_not_null(stage, mode + ": stage exists")
-	var toggle := run.settings_ui.find_child("CloudEffectToggle", true, false) as Button
-	assert_not_null(toggle)
-	assert_false(_cloud_sea_visible(run), mode + ": default paper ground, 3D cloud sea hidden")
-	run.settings_ui.open_panel()
-	toggle.pressed.emit()
-	await _frames(3)
-	assert_true(stage.is_cloud_effect_enabled(), mode + ": stage cloud effect on")
-	assert_true(_cloud_sea_visible(run), mode + ": turning 云效果 ON shows the 3D cloud sea")
-	assert_gt(stage.visible_cloud_count(), 0, mode + ": 3D clouds populated")
-	toggle.pressed.emit()
-	await _frames(3)
-	assert_false(stage.is_cloud_effect_enabled(), mode + ": stage cloud effect off")
-	assert_false(_cloud_sea_visible(run), mode + ": turning it OFF hides the 3D cloud sea again")
-	run.settings_ui.close_panel()
-
-
-func test_cloud_effect_toggle_actually_shows_3d_cloud_sea_in_if_and_sandbox() -> void:
-	var run := _main_run()
-	await _frames(4)
-	await _check_cloud_toggle_drives_3d_sea(run, "infinite firepower")
-	run.enter_sandbox()
-	await _frames(4)
-	await _check_cloud_toggle_drives_3d_sea(run, "sandbox")
+func test_runtime_keeps_paper_ground_and_low_cost_bullets_even_with_old_saved_flags() -> void:
+	# 旧版本保存过 cloud_effect=true / advanced_liquid_fx=true，也不再生效。
+	var cfg := ConfigFile.new()
+	cfg.set_value("effects", "cloud_effect", true)
+	cfg.set_value("effects", "advanced_liquid_fx", true)
+	cfg.save(TEST_CFG)
+	for mode in ["infinite firepower", "sandbox", "classic"]:
+		var run := _main_run()
+		await _frames(3)
+		if mode == "sandbox":
+			run.enter_sandbox()
+		elif mode == "classic":
+			run.enter_classic_mode()
+		await _frames(3)
+		assert_false(run.cloud_ground.is_cloud_effect_enabled(), mode + ": simulated clouds off")
+		assert_false(run.perspective_stage.is_cloud_effect_enabled(), mode + ": 3D cloud sea off")
+		assert_false(_cloud_sea_visible(run), mode + ": paper ground")
+		var field := run.liquid_field_or_null()
+		assert_not_null(field)
+		assert_true(field.is_low_cost_mode(), mode + ": low-cost liquid bullets")
+		run.get_parent().queue_free()
+		await _frames()

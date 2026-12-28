@@ -10,8 +10,8 @@ class_name PerspectiveStage3D
 
 const WORLD_SCALE := 0.01 ## 100 2D px = 1.0 3D unit
 const PAPER_COLOR := Color("f2efe6")
-## v5 paper ground is the default (cloud_effect=false). Turning 「云效果」 ON in
-## Settings shows the simulated 3D cloud sea live; turning it OFF restores paper.
+## v5 paper ground is always used (cloud_effect_enabled=false); the simulated 3D
+## cloud sea stays off. The subtle cloud tile texture follows palette cloud_opacity.
 const CAMERA_FOV := 48.0
 const CAMERA_PITCH_DEG := 43.0
 const CAMERA_DISTANCE := 13.4

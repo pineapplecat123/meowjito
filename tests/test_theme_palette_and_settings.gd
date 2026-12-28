@@ -1,6 +1,6 @@
 extends GutTest
 
-## 运行时色板 ThemePalette + 设置弹窗双标签（常规｜配色）+ 无限火力顶栏设置入口 + 实时换色。
+## 运行时色板 ThemePalette + 「设置 · 配色」弹窗 + 复制 / 粘贴配色 + 列表拖动滚动 + 无限火力顶栏设置入口 + 实时换色。
 
 const TEST_CFG := "user://test_theme_palette_tmp.cfg"
 
@@ -87,21 +87,19 @@ func test_set_color_and_set_hex_validation() -> void:
 
 
 func test_palette_saved_to_settings_cfg_and_reloaded() -> void:
-	GameSettings.save_cloud_effect(true)
+	var other := ConfigFile.new()
+	other.set_value("effects", "future_option", 7)
+	other.save(TEST_CFG)
 	ThemePalette.set_hex("accent_primary", "#112233")
 	ThemePalette.set_float("cloud_opacity", 0.22)
 	var cfg := ConfigFile.new()
 	assert_eq(cfg.load(TEST_CFG), OK)
 	assert_eq(str(cfg.get_value("palette", "accent_primary", "")), "#112233")
 	assert_almost_eq(float(cfg.get_value("palette", "cloud_opacity", 0.0)), 0.22, 0.001)
-	assert_true(bool(cfg.get_value("effects", "cloud_effect", false)), "palette save keeps other sections")
+	assert_eq(int(cfg.get_value("effects", "future_option", 0)), 7, "palette save keeps other sections")
 	ThemePalette.reload()
 	assert_eq(ThemePalette.get_hex("accent_primary"), "#112233", "reloaded from disk")
 	assert_almost_eq(ThemePalette.get_float("cloud_opacity"), 0.22, 0.001)
-	# 云效果开关保存时也不能抹掉配色。
-	GameSettings.save_cloud_effect(false)
-	ThemePalette.reload()
-	assert_eq(ThemePalette.get_hex("accent_primary"), "#112233")
 
 
 func test_presets_and_reset_defaults() -> void:
@@ -235,27 +233,19 @@ func test_cylinder_static_api_contract() -> void:
 	ev.disconnect("palette_changed", _count_signal)
 
 
-func test_settings_dual_tabs_and_palette_controls() -> void:
+func test_settings_palette_panel_and_controls() -> void:
 	var run := _main_run()
 	await _frames()
 	var ui: SettingsUI = run.settings_ui
 	assert_not_null(ui)
 	ui.open_panel()
 	await _frames()
-	var general := ui.tab_button("general")
-	var palette := ui.tab_button("palette")
-	assert_not_null(general)
-	assert_not_null(palette)
-	assert_eq(general.text, "常规")
-	assert_eq(palette.text, "配色")
-	assert_eq(ui.active_tab(), "general")
-	var toggle := ui.find_child("CloudEffectToggle", true, false) as Button
-	assert_not_null(toggle, "常规 keeps cloud toggle")
-	assert_true(toggle.is_visible_in_tree())
-	palette.pressed.emit()
-	await _frames()
-	assert_eq(ui.active_tab(), "palette")
-	assert_false(toggle.is_visible_in_tree(), "常规 page hidden on 配色 tab")
+	assert_null(ui.find_child("SettingsTabs", true, false), "no tab bar")
+	assert_null(ui.find_child("CloudEffectToggle", true, false), "cloud toggle removed")
+	assert_null(ui.find_child("AdvancedLiquidToggle", true, false), "advanced liquid toggle removed")
+	var page := ui.find_child("PalettePage", true, false) as Control
+	assert_not_null(page)
+	assert_true(page.is_visible_in_tree(), "opens directly on 配色")
 	assert_not_null(ui.find_child("PalettePreview", true, false))
 	for key in ThemePalette.COLOR_KEYS:
 		assert_not_null(ui.find_child("RowButton_%s" % key, true, false), "row for %s" % key)
@@ -318,7 +308,6 @@ func test_if_top_bar_settings_entry_pauses_and_resumes() -> void:
 	assert_true(run.settings_ui.is_open(), "top bar entry opens settings")
 	assert_true(get_tree().paused, "opening settings pauses combat")
 	assert_eq(run.settings_ui.process_mode, Node.PROCESS_MODE_ALWAYS)
-	run.settings_ui.set_tab("palette")
 	var cloud := run.settings_ui.find_child("CloudOpacitySlider", true, false) as HSlider
 	cloud.value = 0.2
 	assert_almost_eq(ThemePalette.get_float("cloud_opacity"), 0.2, 0.0001, "slider works while paused")
@@ -373,3 +362,299 @@ func test_palette_change_updates_owned_ui_and_ground_live() -> void:
 	await _frames()
 	assert_true(_same(hp_bar.get("left_color"), "#D33A3D"), "HP bar back to default")
 	assert_true(_same(cs.bg_color, "#FCFFFF"), "cup panel back to default")
+
+
+# ---------------------------------------------------------------- 粘贴 / 导入配色
+func _saved_palette_value(key: String) -> String:
+	var cfg := ConfigFile.new()
+	if cfg.load(TEST_CFG) != OK:
+		return ""
+	return str(cfg.get_value("palette", key, ""))
+
+
+func test_import_palette_text_line_format() -> void:
+	var text := "# 我的配色\n\n〔基础色〕\n[基础色]\npaper = #112233  # 背景纸底主色\nink: #AABBCC\ncloud_opacity = 0.42  # 淡云叠加透明度\n"
+	var res: Dictionary = ThemePalette.import_palette_text(text)
+	assert_true(bool(res["ok"]), "line format accepted")
+	assert_eq(int(res["applied_colors"]), 2)
+	assert_true(bool(res["applied_cloud"]))
+	assert_eq(ThemePalette.get_hex("paper"), "#112233")
+	assert_eq(ThemePalette.get_hex("ink"), "#AABBCC")
+	assert_almost_eq(ThemePalette.get_float("cloud_opacity"), 0.42, 0.0001)
+	assert_eq(ThemePalette.get_hex("surface"), "#FCFFFF", "unlisted slot untouched")
+	assert_eq(_saved_palette_value("paper"), "#112233", "saved to settings.cfg")
+
+
+func test_import_palette_text_json_and_mixed_export() -> void:
+	var json_text := "随便一段说明\n{\"paper\": \"#101112\", \"accent_primary\": \"#131415\", \"cloud_opacity\": 1.7, \"unknown\": \"#FFFFFF\"}\n结尾"
+	var res: Dictionary = ThemePalette.import_palette_text(json_text, false)
+	assert_true(bool(res["ok"]), "JSON embedded in other text accepted")
+	assert_eq(int(res["applied_colors"]), 2, "unknown keys ignored")
+	assert_eq(ThemePalette.get_hex("paper"), "#101112")
+	assert_eq(ThemePalette.get_hex("accent_primary"), "#131415")
+	assert_almost_eq(ThemePalette.get_float("cloud_opacity"), 1.0, 0.0001, "cloud opacity clamped to 1")
+
+	ThemePalette.apply_preset("terminal", false)
+	var exported := ThemePalette.export_palette_text()
+	ThemePalette.reset_defaults(false)
+	var res2: Dictionary = ThemePalette.import_palette_text(exported, false)
+	assert_true(bool(res2["ok"]), "mixed export accepted")
+	assert_eq(int(res2["applied_colors"]), 16)
+	assert_true(bool(res2["applied_cloud"]))
+	assert_eq(ThemePalette.get_hex("paper"), "#141917")
+	assert_eq(ThemePalette.get_hex("enemy_tint"), "#CFE6D8")
+	assert_almost_eq(ThemePalette.get_float("cloud_opacity"), 0.06, 0.0001)
+
+
+func test_import_palette_text_partial_and_single_notification() -> void:
+	var cb := _count_hit
+	ThemePalette.subscribe(cb)
+	var rev := ThemePalette.get_revision()
+	var res: Dictionary = ThemePalette.import_palette_text("xp_gem = #010203\nbullet_primary = nope\ncloud_opacity = -3", false)
+	assert_true(bool(res["ok"]))
+	assert_eq(int(res["applied_colors"]), 1, "invalid color skipped")
+	assert_eq(ThemePalette.get_hex("xp_gem"), "#010203")
+	assert_eq(ThemePalette.get_hex("bullet_primary"), "#D33A3D", "invalid color not applied")
+	assert_almost_eq(ThemePalette.get_float("cloud_opacity"), 0.0, 0.0001, "negative cloud opacity clamped to 0")
+	assert_eq(_hits, 1, "batch import notifies once")
+	assert_eq(ThemePalette.get_revision(), rev + 1, "batch import bumps revision once")
+	var only_cloud: Dictionary = ThemePalette.import_palette_text("cloud_opacity: 0.5", false)
+	assert_true(bool(only_cloud["ok"]))
+	assert_eq(int(only_cloud["applied_colors"]), 0)
+	assert_true(bool(only_cloud["applied_cloud"]))
+	ThemePalette.unsubscribe(cb)
+
+
+func test_import_palette_text_rejects_garbage_without_changes() -> void:
+	ThemePalette.set_hex("paper", "#445566", false)
+	var before := ThemePalette.snapshot()
+	var rev := ThemePalette.get_revision()
+	for bad in ["", "   \n\n", "hello world", "{\"paper\": \"zzz\"}", "paper = #12", "{"]:
+		var res: Dictionary = ThemePalette.import_palette_text(str(bad))
+		assert_false(bool(res["ok"]), "reject " + str(bad))
+		assert_eq(int(res["applied_colors"]), 0)
+		assert_false(bool(res["applied_cloud"]))
+		assert_ne(str(res["error"]), "", "clear error message")
+	assert_eq(ThemePalette.snapshot(), before, "palette untouched")
+	assert_eq(ThemePalette.get_revision(), rev, "no revision bump on failure")
+
+
+func test_paste_palette_button_and_fallback_box() -> void:
+	var run := _main_run()
+	await _frames()
+	var ui: SettingsUI = run.settings_ui
+	ui.open_panel()
+	await _frames()
+	var paste := ui.find_child("PastePaletteButton", true, false) as Button
+	assert_not_null(paste, "粘贴配色 button exists")
+	assert_eq(paste.text, "粘贴配色")
+	assert_not_null(ui.find_child("CopyPaletteButton", true, false))
+	assert_false(ui.is_paste_box_visible(), "paste box starts collapsed")
+
+	# 剪贴板里有合法配色：直接应用
+	var clip_ok := DisplayServer.has_feature(DisplayServer.FEATURE_CLIPBOARD)
+	if clip_ok:
+		DisplayServer.clipboard_set("paper = #0A0B0C\ncloud_opacity = 0.33")
+		paste.pressed.emit()
+		await _frames()
+	if clip_ok and DisplayServer.clipboard_get().strip_edges() != "":
+		assert_eq(ThemePalette.get_hex("paper"), "#0A0B0C", "clipboard palette applied")
+		assert_almost_eq(ThemePalette.get_float("cloud_opacity"), 0.33, 0.0001)
+		assert_eq(_saved_palette_value("paper"), "#0A0B0C", "paste saved to settings.cfg")
+		assert_true(ui.paste_status_text().begins_with("已粘贴并应用"), "confirmation shown")
+		assert_false(ui.is_paste_box_visible(), "box stays collapsed when clipboard works")
+
+	# 剪贴板为空 / 不可用：展开输入框
+	if clip_ok:
+		DisplayServer.clipboard_set("")
+	if not clip_ok or DisplayServer.clipboard_get().strip_edges() == "":
+		paste.pressed.emit()
+		await _frames()
+		assert_true(ui.is_paste_box_visible(), "empty clipboard opens fallback input box")
+		paste.pressed.emit()
+		await _frames()
+		assert_false(ui.is_paste_box_visible(), "clicking again collapses the box")
+
+	# 手动展开，粘贴进输入框并点「应用粘贴」
+	ui.set_paste_box_visible(true)
+	await _frames()
+	var edit := ui.paste_text_edit()
+	assert_not_null(edit)
+	assert_true(edit.is_visible_in_tree())
+	edit.text = "{\"ink\": \"#ABCDEF\", \"xp_gem\": \"#123123\"}"
+	var apply := ui.find_child("ApplyPasteButton", true, false) as Button
+	assert_not_null(apply)
+	assert_eq(apply.text, "应用粘贴")
+	apply.pressed.emit()
+	await _frames()
+	assert_eq(ThemePalette.get_hex("ink"), "#ABCDEF")
+	assert_eq(ThemePalette.get_hex("xp_gem"), "#123123")
+	assert_eq(_saved_palette_value("ink"), "#ABCDEF", "fallback paste saved")
+	assert_eq(ui.paste_status_text(), "已粘贴并应用 2 项配色")
+	var ink_hex := ui.find_child("Hex_ink", true, false) as Label
+	assert_eq(ink_hex.text, "#ABCDEF", "row label refreshed")
+
+	edit.text = "这不是配色"
+	apply.pressed.emit()
+	assert_eq(ThemePalette.get_hex("ink"), "#ABCDEF", "invalid paste keeps palette")
+	assert_true(ui.paste_status_text().contains("没有找到可用的配色"))
+
+	var collapse := ui.find_child("CollapsePasteButton", true, false) as Button
+	assert_not_null(collapse)
+	collapse.pressed.emit()
+	assert_false(ui.is_paste_box_visible(), "收起 hides the box")
+	ui.close_panel()
+
+
+# ---------------------------------------------------------------- 列表拖动滚动
+func _collect_stop_blockers(node: Node, out: Array) -> void:
+	for c in node.get_children():
+		if c is ScrollContainer or c is ScrollBar:
+			continue
+		if c is Control:
+			var ctl := c as Control
+			if ctl.mouse_filter == Control.MOUSE_FILTER_STOP:
+				out.append(str(ctl.get_path()) + " (" + ctl.get_class() + ")")
+		_collect_stop_blockers(c, out)
+
+
+func _mouse_button(pos: Vector2, pressed: bool) -> InputEventMouseButton:
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_LEFT
+	e.pressed = pressed
+	e.position = pos
+	e.global_position = pos
+	e.button_mask = MOUSE_BUTTON_MASK_LEFT if pressed else 0
+	return e
+
+
+func _mouse_motion(pos: Vector2, rel: Vector2) -> InputEventMouseMotion:
+	var e := InputEventMouseMotion.new()
+	e.position = pos
+	e.global_position = pos
+	e.relative = rel
+	e.button_mask = MOUSE_BUTTON_MASK_LEFT
+	return e
+
+
+## GUT 的输出面板盖在游戏画面上方，会挡住 GUI 拾取；测试指针操作时先把它设为不接收鼠标。
+func _gut_overlay_ignore() -> Array:
+	var saved: Array = []
+	var layer := get_tree().root.get_node_or_null("GutRunner/GutLayer")
+	if layer == null:
+		return saved
+	for n in layer.find_children("*", "Control", true, false):
+		var c := n as Control
+		saved.append([c, c.mouse_filter])
+		c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return saved
+
+
+func _gut_overlay_restore(saved: Array) -> void:
+	for pair in saved:
+		var c: Control = pair[0]
+		if is_instance_valid(c):
+			c.mouse_filter = pair[1]
+
+
+func _drag_vertical(vp: Viewport, start: Vector2, dy_total: float, steps: int = 6) -> void:
+	vp.push_input(_mouse_button(start, true), true)
+	var prev := start
+	for i in steps:
+		var p := start + Vector2(0, dy_total * float(i + 1) / float(steps))
+		vp.push_input(_mouse_motion(p, p - prev), true)
+		prev = p
+	await get_tree().process_frame
+	vp.push_input(_mouse_button(prev, false), true)
+	await get_tree().process_frame
+
+
+func test_palette_scroll_has_no_mouse_stop_blockers() -> void:
+	var run := _main_run()
+	await _frames()
+	var ui: SettingsUI = run.settings_ui
+	ui.open_panel()
+	await _frames()
+	var scroll := ui.palette_scroll()
+	assert_not_null(scroll)
+	assert_eq(scroll.horizontal_scroll_mode, ScrollContainer.SCROLL_MODE_DISABLED)
+	assert_eq(scroll.vertical_scroll_mode, ScrollContainer.SCROLL_MODE_AUTO)
+	assert_false(scroll.follow_focus)
+	ui.toggle_editor("paper")
+	await _frames()
+	var blockers: Array = []
+	_collect_stop_blockers(scroll, blockers)
+	assert_eq(blockers.size(), 0, "no MOUSE_FILTER_STOP blockers inside palette scroll: %s" % str(blockers))
+	var head := ui.find_child("RowButton_paper", true, false) as Button
+	assert_eq(head.mouse_filter, Control.MOUSE_FILTER_PASS, "row button passes drag to scroll")
+	var swatch := ui.find_child("Swatch_paper", true, false) as Control
+	assert_eq(swatch.mouse_filter, Control.MOUSE_FILTER_IGNORE, "swatch ignores mouse")
+	ui.close_panel()
+
+
+func test_vertical_drag_scrolls_palette_from_row_button_and_slider() -> void:
+	var run := _main_run()
+	await _frames(4)
+	var ui: SettingsUI = run.settings_ui
+	ui.open_panel()
+	await _frames(3)
+	var scroll := ui.palette_scroll()
+	var vp := ui.get_viewport()
+	var saved := _gut_overlay_ignore()
+
+	# 从色卡按钮开始竖向拖动
+	scroll.scroll_vertical = 0
+	await _frames(2)
+	var head := ui.find_child("RowButton_surface", true, false) as Button
+	var start := head.get_global_rect().get_center()
+	assert_true(scroll.get_global_rect().has_point(start), "row visible inside scroll")
+	await _drag_vertical(vp, start, -160.0)
+	await _frames(2)
+	assert_gt(scroll.scroll_vertical, 40, "vertical drag starting on a color row scrolls the list")
+	assert_eq(ui.expanded_key(), "", "drag on row button does not toggle the editor")
+
+	# 轻点仍然展开
+	scroll.scroll_vertical = 0
+	await _frames(2)
+	start = head.get_global_rect().get_center()
+	vp.push_input(_mouse_button(start, true), true)
+	vp.push_input(_mouse_button(start, false), true)
+	await _frames(2)
+	assert_eq(ui.expanded_key(), "surface", "quick tap still opens the editor")
+
+	# 从展开的 HSL 滑条开始竖向拖动：滚动且滑条值还原
+	await _frames(2)
+	var sl := ui.find_child("Slider_L_surface", true, false) as HSlider
+	assert_not_null(sl)
+	assert_true(sl.is_visible_in_tree())
+	var before_val := sl.value
+	var before_hex := ThemePalette.get_hex("surface")
+	var before_scroll := scroll.scroll_vertical
+	var sstart := sl.get_global_rect().get_center() + Vector2(40, 0)
+	assert_true(scroll.get_global_rect().has_point(sstart), "slider visible inside scroll")
+	await _drag_vertical(vp, sstart, -120.0)
+	await _frames(2)
+	assert_gt(scroll.scroll_vertical, before_scroll + 30, "vertical drag starting on a slider scrolls the list")
+	assert_almost_eq(sl.value, before_val, 0.001, "slider value restored after vertical scroll gesture")
+	# 还原滑条值会按滑条上取整后的 H/S/L 重算颜色，允许 1 级取整误差。
+	var restored := ThemePalette.get_color("surface")
+	var orig := Color.html(before_hex)
+	assert_lt(maxf(absf(restored.r - orig.r), maxf(absf(restored.g - orig.g), absf(restored.b - orig.b))), 3.0 / 255.0 + 0.0001, "color restored after vertical scroll over slider")
+
+	# 横向拖动滑条仍然改值
+	scroll.scroll_vertical = 0
+	await _frames(2)
+	sstart = sl.get_global_rect().get_center()
+	var target := sstart + Vector2(sl.size.x * 0.3, 0)
+	vp.push_input(_mouse_button(sstart, true), true)
+	vp.push_input(_mouse_motion(sstart + Vector2(20, 1), Vector2(20, 1)), true)
+	vp.push_input(_mouse_motion(target, target - sstart - Vector2(20, 1)), true)
+	vp.push_input(_mouse_button(target, false), true)
+	await _frames(2)
+	var expect_h := (target.x - sl.get_global_rect().position.x) / sl.size.x * 100.0
+	assert_gt(absf(sl.value - before_val), 5.0, "horizontal drag still moves the slider")
+	assert_almost_eq(sl.value, expect_h, 3.0, "slider follows horizontal drag to pointer")
+	assert_eq(scroll.scroll_vertical, 0, "horizontal slider drag does not scroll")
+	_gut_overlay_restore(saved)
+	ui.close_panel()
+	ThemePalette.reset_defaults()

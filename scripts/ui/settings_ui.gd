@@ -1,22 +1,18 @@
 extends CanvasLayer
 class_name SettingsUI
 
-## 「设置」按钮 + 设置面板：v5 纸墨风双标签页（常规｜配色）。
-## 「常规」保留「云效果」开关，并提供「高级子弹」开关（默认关 = 低开销液体弹）。
-## 「配色」暴露 ThemePalette 的 16 个颜色槽 + 淡云透明度，
-## 支持实时预览、HSL 滑条 + #HEX 直填、预设切换、恢复默认、一键复制色板与本地持久化。
+## 「设置」按钮 + 设置面板：v5 纸墨风「设置 · 配色」面板（打开即是配色页，没有标签页）。
+## 暴露 ThemePalette 的 16 个颜色槽 + 淡云透明度，
+## 支持实时预览、HSL 滑条 + #HEX 直填、预设切换、恢复默认、复制 / 粘贴色板与本地持久化。
+## 色板列表支持从任意位置（色卡、色块、滑条、输入框）上下拖动滚动。
 ## 面板打开时暂停游戏；自身 PROCESS_MODE_ALWAYS，暂停时仍可点击。
 ## 关闭后发出 closed，由 CombatRun 按当前状态重新判断暂停，本来就暂停的不会被恢复。
 
-signal cloud_effect_toggled(enabled: bool)
-signal advanced_liquid_fx_toggled(enabled: bool)
 signal opened
 signal closed
 
 const V = preload("res://scripts/infinite_firepower/if_ui_visuals.gd")
 
-const TAB_GENERAL := "general"
-const TAB_PALETTE := "palette"
 const PANEL_HALF_W := 336.0
 const PANEL_HALF_H := 560.0
 
@@ -25,16 +21,8 @@ var _root: Control
 var _dim: ColorRect
 var _panel: PanelContainer
 var _title: Label
-var _toggle: Button
 var _close: Button
-var _cloud_enabled: bool = false
-var _liquid_toggle: Button
-var _advanced_liquid: bool = false
-
-var _tab_buttons: Dictionary = {}
-var _general_page: Control
 var _palette_page: Control
-var _active_tab: String = TAB_GENERAL
 
 var _preview: Control
 var _rows_box: VBoxContainer
@@ -46,6 +34,27 @@ var _preset_buttons: Dictionary = {}
 var _reset_button: Button
 var _copy_button: Button
 var _copy_timer: Timer
+var _paste_button: Button
+var _paste_status: Label
+var _paste_box: VBoxContainer
+var _paste_edit: TextEdit
+var _paste_apply: Button
+var _paste_collapse: Button
+var _scroll: ScrollContainer
+
+## 色板列表拖动滚动状态（鼠标 + 触摸）。
+const DRAG_THRESHOLD := 12.0
+const DRAG_VERTICAL_RATIO := 1.2
+var _drag_active: bool = false
+var _drag_is_touch: bool = false
+var _drag_touch_index: int = -1
+var _drag_scrolling: bool = false
+var _drag_start: Vector2 = Vector2.ZERO
+var _drag_last: Vector2 = Vector2.ZERO
+var _drag_accum: float = 0.0
+var _drag_slider: HSlider = null
+var _drag_slider_value: float = 0.0
+var _drag_line_edit: LineEdit = null
 var _syncing: bool = false
 var _palette_cb: Callable = Callable()
 
@@ -192,26 +201,11 @@ func _build_panel() -> void:
 	vbox.add_theme_constant_override("separation", 14)
 	_panel.add_child(vbox)
 
-	_title = _make_label("设置", 36, _ink(), true)
+	_title = _make_label("设置 · 配色", 36, _ink(), true)
 	_title.name = "Title"
 	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(_title)
 
-	var tabs := HBoxContainer.new()
-	tabs.name = "SettingsTabs"
-	tabs.add_theme_constant_override("separation", 10)
-	vbox.add_child(tabs)
-	for tab in [[TAB_GENERAL, "常规"], [TAB_PALETTE, "配色"]]:
-		var tb := _make_button(str(tab[1]), 26)
-		tb.name = "TabGeneral" if str(tab[0]) == TAB_GENERAL else "TabPalette"
-		tb.custom_minimum_size = Vector2(0, 58)
-		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var id := str(tab[0])
-		tb.pressed.connect(func() -> void: set_tab(id))
-		tabs.add_child(tb)
-		_tab_buttons[id] = tb
-
-	_build_general_page(vbox)
 	_build_palette_page(vbox)
 
 	_close = _make_button("关闭", 30)
@@ -220,67 +214,14 @@ func _build_panel() -> void:
 	_close.pressed.connect(close_panel)
 	vbox.add_child(_close)
 
-	_refresh_toggle()
-	_refresh_liquid_toggle()
 	_apply_panel_style()
-	set_tab(TAB_GENERAL)
-
-
-func _build_general_page(vbox: VBoxContainer) -> void:
-	_general_page = VBoxContainer.new()
-	_general_page.name = "GeneralTab"
-	(_general_page as VBoxContainer).add_theme_constant_override("separation", 22)
-	_general_page.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	vbox.add_child(_general_page)
-
-	var row := HBoxContainer.new()
-	row.name = "CloudRow"
-	row.add_theme_constant_override("separation", 16)
-	_general_page.add_child(row)
-	var label := _make_label("云效果", 30, _ink())
-	label.name = "CloudLabel"
-	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(label)
-	_toggle = _make_button("", 30)
-	_toggle.name = "CloudEffectToggle"
-	_toggle.custom_minimum_size = Vector2(150, 72)
-	row.add_child(_toggle)
-	_toggle.pressed.connect(_on_toggle_pressed)
-
-	var lrow := HBoxContainer.new()
-	lrow.name = "AdvancedLiquidRow"
-	lrow.add_theme_constant_override("separation", 16)
-	_general_page.add_child(lrow)
-	var ltext := VBoxContainer.new()
-	ltext.name = "AdvancedLiquidText"
-	ltext.add_theme_constant_override("separation", 2)
-	ltext.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ltext.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	lrow.add_child(ltext)
-	var llabel := _make_label("高级子弹", 30, _ink())
-	llabel.name = "AdvancedLiquidLabel"
-	ltext.add_child(llabel)
-	var lsub := _make_label("开启高质量流体渲染（关闭省电）", 19, _muted())
-	lsub.name = "AdvancedLiquidSubtitle"
-	ltext.add_child(lsub)
-	_liquid_toggle = _make_button("", 30)
-	_liquid_toggle.name = "AdvancedLiquidToggle"
-	_liquid_toggle.custom_minimum_size = Vector2(150, 72)
-	_liquid_toggle.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	lrow.add_child(_liquid_toggle)
-	_liquid_toggle.pressed.connect(_on_liquid_toggle_pressed)
-
-	var spacer := Control.new()
-	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_general_page.add_child(spacer)
 
 
 func _build_palette_page(vbox: VBoxContainer) -> void:
 	_palette_page = VBoxContainer.new()
-	_palette_page.name = "PaletteTab"
+	_palette_page.name = "PalettePage"
 	(_palette_page as VBoxContainer).add_theme_constant_override("separation", 10)
 	_palette_page.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_palette_page.visible = false
 	vbox.add_child(_palette_page)
 
 	# 顶部常驻实时预览条
@@ -295,22 +236,25 @@ func _build_palette_page(vbox: VBoxContainer) -> void:
 	_preview.resized.connect(_preview.queue_redraw)
 	preview_frame.add_child(_preview)
 
-	var scroll := ScrollContainer.new()
-	scroll.name = "PaletteScroll"
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	_palette_page.add_child(scroll)
+	_scroll = ScrollContainer.new()
+	_scroll.name = "PaletteScroll"
+	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_scroll.follow_focus = false
+	_palette_page.add_child(_scroll)
 
 	_rows_box = VBoxContainer.new()
 	_rows_box.name = "PaletteRows"
 	_rows_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_rows_box.add_theme_constant_override("separation", 6)
-	scroll.add_child(_rows_box)
+	_rows_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_scroll.add_child(_rows_box)
 
 	for group in ThemePalette.GROUPS:
 		var header := _make_label("〔%s〕" % str(group[0]), 22, _muted(), true)
 		header.name = "Group_%s" % str(group[0])
+		header.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_rows_box.add_child(header)
 		for key in group[1]:
 			_rows_box.add_child(_make_color_row(str(key)))
@@ -324,12 +268,13 @@ func _make_color_row(key: String) -> Control:
 	var wrap := VBoxContainer.new()
 	wrap.name = "Row_%s" % key
 	wrap.add_theme_constant_override("separation", 4)
+	wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	var head := Button.new()
 	head.name = "RowButton_%s" % key
 	head.focus_mode = Control.FOCUS_NONE
 	head.custom_minimum_size = Vector2(0, 52)
-	head.mouse_filter = Control.MOUSE_FILTER_STOP
+	head.mouse_filter = Control.MOUSE_FILTER_PASS
 	head.pressed.connect(func() -> void: toggle_editor(key))
 	wrap.add_child(head)
 
@@ -355,10 +300,12 @@ func _make_color_row(key: String) -> Control:
 
 	var nm := _make_label(str(ThemePalette.SLOT_NAMES.get(key, key)), 22, _ink(), true)
 	nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	nm.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	line.add_child(nm)
 
 	var hex := _make_label(ThemePalette.get_hex(key), 21, _muted(), true)
 	hex.name = "Hex_%s" % key
+	hex.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	line.add_child(hex)
 
 	# 行内调色器：H / S / L 三条滑条 + #HEX 输入框
@@ -366,6 +313,7 @@ func _make_color_row(key: String) -> Control:
 	editor.name = "Editor_%s" % key
 	editor.visible = false
 	editor.add_theme_constant_override("separation", 4)
+	editor.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	wrap.add_child(editor)
 
 	var sliders: Dictionary = {}
@@ -373,9 +321,11 @@ func _make_color_row(key: String) -> Control:
 	for ch in [["h", "H"], ["s", "S"], ["l", "L"]]:
 		var srow := HBoxContainer.new()
 		srow.add_theme_constant_override("separation", 10)
+		srow.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		editor.add_child(srow)
 		var tag := _make_label(str(ch[1]), 20, _ink(), true)
 		tag.custom_minimum_size = Vector2(26, 0)
+		tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		srow.add_child(tag)
 		var sl := HSlider.new()
 		sl.name = "Slider_%s_%s" % [str(ch[1]), key]
@@ -386,9 +336,11 @@ func _make_color_row(key: String) -> Control:
 		sl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		sl.custom_minimum_size = Vector2(0, 34)
 		sl.focus_mode = Control.FOCUS_NONE
+		sl.mouse_filter = Control.MOUSE_FILTER_PASS
 		srow.add_child(sl)
 		var vl := _make_label("", 18, _muted())
 		vl.custom_minimum_size = Vector2(52, 0)
+		vl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		vl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		srow.add_child(vl)
 		var comp := str(ch[0])
@@ -398,8 +350,10 @@ func _make_color_row(key: String) -> Control:
 
 	var hex_row := HBoxContainer.new()
 	hex_row.add_theme_constant_override("separation", 10)
+	hex_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	editor.add_child(hex_row)
 	var hex_tag := _make_label("#HEX", 20, _ink(), true)
+	hex_tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hex_row.add_child(hex_tag)
 	var edit := LineEdit.new()
 	edit.name = "HexEdit_%s" % key
@@ -407,6 +361,7 @@ func _make_color_row(key: String) -> Control:
 	edit.custom_minimum_size = Vector2(160, 44)
 	edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	UiFont.apply_to_control(edit, 22)
+	edit.mouse_filter = Control.MOUSE_FILTER_PASS
 	edit.text = ThemePalette.get_hex(key)
 	hex_row.add_child(edit)
 	edit.text_changed.connect(func(t: String) -> void: _on_hex_typed(key, t))
@@ -425,11 +380,14 @@ func _make_cloud_row() -> Control:
 	var wrap := VBoxContainer.new()
 	wrap.name = "Row_cloud_opacity"
 	wrap.add_theme_constant_override("separation", 4)
+	wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var line := HBoxContainer.new()
 	line.add_theme_constant_override("separation", 12)
+	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	wrap.add_child(line)
 	var nm := _make_label("淡云叠加透明度", 22, _ink(), true)
 	nm.custom_minimum_size = Vector2(190, 48)
+	nm.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	line.add_child(nm)
 	_cloud_slider = HSlider.new()
 	_cloud_slider.name = "CloudOpacitySlider"
@@ -440,11 +398,13 @@ func _make_cloud_row() -> Control:
 	_cloud_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_cloud_slider.custom_minimum_size = Vector2(0, 40)
 	_cloud_slider.focus_mode = Control.FOCUS_NONE
+	_cloud_slider.mouse_filter = Control.MOUSE_FILTER_PASS
 	_cloud_slider.value = ThemePalette.get_float("cloud_opacity")
 	line.add_child(_cloud_slider)
 	_cloud_value_label = _make_label("", 21, _muted(), true)
 	_cloud_value_label.name = "CloudOpacityValue"
 	_cloud_value_label.custom_minimum_size = Vector2(64, 0)
+	_cloud_value_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_cloud_value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	line.add_child(_cloud_value_label)
 	_cloud_slider.value_changed.connect(_on_cloud_slider_changed)
@@ -490,6 +450,48 @@ func _build_action_bar() -> void:
 	_copy_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_copy_button.pressed.connect(copy_palette)
 	actions.add_child(_copy_button)
+	_paste_button = _make_button("粘贴配色", 23)
+	_paste_button.name = "PastePaletteButton"
+	_paste_button.custom_minimum_size = Vector2(0, 58)
+	_paste_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_paste_button.pressed.connect(paste_palette)
+	actions.add_child(_paste_button)
+
+	_paste_status = _make_label("", 19, _muted(), true)
+	_paste_status.name = "PasteStatusLabel"
+	_paste_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_paste_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_paste_status.visible = false
+	bar.add_child(_paste_status)
+
+	# 粘贴输入框：手机网页端读不到剪贴板时的兜底，也可随时展开后长按粘贴。
+	_paste_box = VBoxContainer.new()
+	_paste_box.name = "PasteInputBox"
+	_paste_box.add_theme_constant_override("separation", 8)
+	_paste_box.visible = false
+	bar.add_child(_paste_box)
+	_paste_edit = TextEdit.new()
+	_paste_edit.name = "PasteTextEdit"
+	_paste_edit.custom_minimum_size = Vector2(0, 120)
+	_paste_edit.placeholder_text = "在这里长按粘贴配色文本"
+	_paste_edit.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	UiFont.apply_to_control(_paste_edit, 19)
+	_paste_box.add_child(_paste_edit)
+	var prow := HBoxContainer.new()
+	prow.name = "PasteButtonRow"
+	prow.add_theme_constant_override("separation", 8)
+	_paste_box.add_child(prow)
+	_paste_apply = _make_button("应用粘贴", 23)
+	_paste_apply.name = "ApplyPasteButton"
+	_paste_apply.custom_minimum_size = Vector2(0, 54)
+	_paste_apply.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_paste_apply.pressed.connect(apply_paste_text)
+	prow.add_child(_paste_apply)
+	_paste_collapse = _make_button("收起", 23)
+	_paste_collapse.name = "CollapsePasteButton"
+	_paste_collapse.custom_minimum_size = Vector2(140, 54)
+	_paste_collapse.pressed.connect(func() -> void: set_paste_box_visible(false))
+	prow.add_child(_paste_collapse)
 
 	_copy_timer = Timer.new()
 	_copy_timer.one_shot = true
@@ -639,27 +641,6 @@ func _draw_preview() -> void:
 
 
 # ---------------------------------------------------------------- 配色交互
-func set_tab(tab: String) -> void:
-	if tab != TAB_GENERAL and tab != TAB_PALETTE:
-		return
-	_active_tab = tab
-	if _general_page != null:
-		_general_page.visible = tab == TAB_GENERAL
-	if _palette_page != null:
-		_palette_page.visible = tab == TAB_PALETTE
-	_refresh_tabs()
-	if tab == TAB_PALETTE:
-		_refresh_palette_controls()
-
-
-func active_tab() -> String:
-	return _active_tab
-
-
-func tab_button(tab: String) -> Button:
-	return _tab_buttons.get(tab, null) as Button
-
-
 func toggle_editor(key: String) -> void:
 	_expanded_key = "" if _expanded_key == key else key
 	for k in _color_rows:
@@ -775,12 +756,81 @@ func _sync_editor(key: String) -> void:
 
 func copy_palette() -> String:
 	var text := ThemePalette.export_palette_text()
-	DisplayServer.clipboard_set(text)
+	if DisplayServer.has_feature(DisplayServer.FEATURE_CLIPBOARD):
+		DisplayServer.clipboard_set(text)
 	if _copy_button != null:
 		_copy_button.text = "已复制"
 		if _copy_timer != null:
 			_copy_timer.start()
+	if _paste_box != null and _paste_box.visible and _paste_edit != null:
+		_paste_edit.text = text
+	_show_paste_status("已复制配色到剪贴板", false)
 	return text
+
+
+func _show_paste_status(msg: String, is_error: bool) -> void:
+	if _paste_status == null:
+		return
+	_paste_status.text = msg
+	_paste_status.visible = msg != ""
+	_paste_status.add_theme_color_override("font_color", _accent() if is_error else _ink())
+
+
+func paste_status_text() -> String:
+	return _paste_status.text if _paste_status != null else ""
+
+
+func set_paste_box_visible(shown: bool) -> void:
+	if _paste_box != null:
+		_paste_box.visible = shown
+
+
+func is_paste_box_visible() -> bool:
+	return _paste_box != null and _paste_box.visible
+
+
+func paste_text_edit() -> TextEdit:
+	return _paste_edit
+
+
+func _applied_count(result: Dictionary) -> int:
+	return int(result.get("applied_colors", 0)) + (1 if bool(result.get("applied_cloud", false)) else 0)
+
+
+## 「粘贴配色」：先试剪贴板；读不到 / 内容无效时展开输入框，已展开时再点一次收起。
+func paste_palette() -> Dictionary:
+	var clip := ""
+	# 无头模式 / 部分手机浏览器不允许读取剪贴板。
+	if DisplayServer.has_feature(DisplayServer.FEATURE_CLIPBOARD):
+		clip = DisplayServer.clipboard_get().strip_edges()
+	if clip != "":
+		var result: Dictionary = ThemePalette.import_palette_text(clip, true)
+		if bool(result.get("ok", false)):
+			_refresh_palette_controls()
+			_show_paste_status("已粘贴并应用 %d 项配色" % _applied_count(result), false)
+			return result
+	if is_paste_box_visible():
+		set_paste_box_visible(false)
+		return {"ok": false, "applied_colors": 0, "applied_cloud": false, "error": ""}
+	set_paste_box_visible(true)
+	if clip != "" and _paste_edit != null and _paste_edit.text.strip_edges() == "":
+		_paste_edit.text = clip
+	_show_paste_status("读不到可用的剪贴板配色，请在下方输入框粘贴后点「应用粘贴」", true)
+	if _paste_edit != null:
+		_paste_edit.grab_focus()
+	return {"ok": false, "applied_colors": 0, "applied_cloud": false, "error": "clipboard"}
+
+
+## 「应用粘贴」：应用输入框里的配色文本。
+func apply_paste_text() -> Dictionary:
+	var text := _paste_edit.text if _paste_edit != null else ""
+	var result: Dictionary = ThemePalette.import_palette_text(text, true)
+	if bool(result.get("ok", false)):
+		_refresh_palette_controls()
+		_show_paste_status("已粘贴并应用 %d 项配色" % _applied_count(result), false)
+	else:
+		_show_paste_status(str(result.get("error", "没有找到可用的配色")), true)
+	return result
 
 
 func _refresh_palette_controls() -> void:
@@ -806,11 +856,6 @@ func _refresh_presets() -> void:
 		_style_ink_button(_preset_buttons[pid], str(pid) == cur)
 
 
-func _refresh_tabs() -> void:
-	for id in _tab_buttons:
-		_style_ink_button(_tab_buttons[id], str(id) == _active_tab)
-
-
 func _on_palette_changed() -> void:
 	V.sync_palette()
 	_apply_panel_style()
@@ -832,8 +877,6 @@ func _apply_panel_style() -> void:
 		V.set_shadow_color(_button, ThemePalette.get_color("shadow"))
 	if _close != null:
 		_style_accent_button(_close)
-	_refresh_tabs()
-	_refresh_toggle()
 	var frame := _palette_page.get_node_or_null("PalettePreviewFrame") as PanelContainer if _palette_page != null else null
 	if frame != null:
 		frame.add_theme_stylebox_override("panel", _flat(_paper(), ink, 2, Vector2(4, 4)))
@@ -860,21 +903,24 @@ func _apply_panel_style() -> void:
 		_style_slider(_cloud_slider)
 	if _cloud_value_label != null:
 		_cloud_value_label.add_theme_color_override("font_color", _muted())
-	if _general_page != null:
-		var cl := _general_page.find_child("CloudLabel", true, false) as Label
-		if cl != null:
-			cl.add_theme_color_override("font_color", ink)
-		var ll := _general_page.find_child("AdvancedLiquidLabel", true, false) as Label
-		if ll != null:
-			ll.add_theme_color_override("font_color", ink)
-		var ls := _general_page.find_child("AdvancedLiquidSubtitle", true, false) as Label
-		if ls != null:
-			ls.add_theme_color_override("font_color", _muted())
-	_refresh_liquid_toggle()
 	if _reset_button != null:
 		_style_ink_button(_reset_button)
 	if _copy_button != null:
 		_style_ink_button(_copy_button)
+	if _paste_button != null:
+		_style_ink_button(_paste_button)
+	if _paste_apply != null:
+		_style_accent_button(_paste_apply)
+	if _paste_collapse != null:
+		_style_ink_button(_paste_collapse)
+	if _paste_status != null and _paste_status.visible:
+		pass
+	if _paste_edit != null:
+		_paste_edit.add_theme_color_override("font_color", ink)
+		_paste_edit.add_theme_color_override("font_placeholder_color", _muted())
+		_paste_edit.add_theme_color_override("caret_color", ink)
+		_paste_edit.add_theme_stylebox_override("normal", _flat(_surface(), ink, 2, Vector2(8, 6)))
+		_paste_edit.add_theme_stylebox_override("focus", _flat(_surface(), _accent(), 2, Vector2(8, 6)))
 	_refresh_presets()
 
 
@@ -888,64 +934,6 @@ func _style_slider(sl: HSlider) -> void:
 	sl.add_theme_stylebox_override("slider", track)
 	sl.add_theme_stylebox_override("grabber_area", fill)
 	sl.add_theme_stylebox_override("grabber_area_highlight", fill)
-
-
-func _refresh_toggle() -> void:
-	_style_toggle(_toggle, _cloud_enabled)
-
-
-func _refresh_liquid_toggle() -> void:
-	_style_toggle(_liquid_toggle, _advanced_liquid)
-
-
-func _style_toggle(btn: Button, on: bool) -> void:
-	if btn == null:
-		return
-	btn.text = "开" if on else "关"
-	var ink := _ink()
-	var sb := _flat(_accent() if on else _surface(), ink, 2)
-	var sb_hover := _flat(sb.bg_color.lerp(ink, 0.12), ink, 2)
-	for st in ["normal", "focus"]:
-		btn.add_theme_stylebox_override(st, sb)
-	btn.add_theme_stylebox_override("hover", sb_hover)
-	btn.add_theme_stylebox_override("pressed", sb_hover)
-	var fg := _surface() if on else ink
-	for k in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
-		btn.add_theme_color_override(k, fg)
-
-
-func set_advanced_liquid_fx_enabled(enabled: bool) -> void:
-	_advanced_liquid = enabled
-	_refresh_liquid_toggle()
-
-
-func advanced_liquid_fx_enabled() -> bool:
-	return _advanced_liquid
-
-
-func advanced_liquid_toggle() -> Button:
-	return _liquid_toggle
-
-
-func _on_liquid_toggle_pressed() -> void:
-	_advanced_liquid = not _advanced_liquid
-	_refresh_liquid_toggle()
-	advanced_liquid_fx_toggled.emit(_advanced_liquid)
-
-
-func set_cloud_effect_enabled(enabled: bool) -> void:
-	_cloud_enabled = enabled
-	_refresh_toggle()
-
-
-func cloud_effect_enabled() -> bool:
-	return _cloud_enabled
-
-
-func _on_toggle_pressed() -> void:
-	_cloud_enabled = not _cloud_enabled
-	_refresh_toggle()
-	cloud_effect_toggled.emit(_cloud_enabled)
 
 
 func is_open() -> bool:
@@ -989,3 +977,176 @@ func _input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
 		close_panel()
 		get_viewport().set_input_as_handled()
+		return
+	_handle_palette_drag(event)
+
+
+# ---------------------------------------------------------------- 色板列表拖动滚动
+func palette_scroll() -> ScrollContainer:
+	return _scroll
+
+
+func _palette_scroll_active() -> bool:
+	return _scroll != null and _scroll.is_visible_in_tree() and _palette_page != null and _palette_page.is_visible_in_tree()
+
+
+func _find_drag_targets(pos: Vector2) -> void:
+	_drag_slider = null
+	_drag_line_edit = null
+	if _rows_box == null:
+		return
+	for node in _rows_box.find_children("*", "Control", true, false):
+		var c := node as Control
+		if c == null or not c.is_visible_in_tree():
+			continue
+		if not c.get_global_rect().has_point(pos):
+			continue
+		if c is HSlider and _drag_slider == null:
+			_drag_slider = c as HSlider
+			# _input 先于 GUI 处理：此时滑条还没被这次按下改值。
+			_drag_slider_value = _drag_slider.value
+		elif c is LineEdit and _drag_line_edit == null:
+			_drag_line_edit = c as LineEdit
+
+
+func _begin_drag(pos: Vector2, touch: bool, index: int) -> void:
+	_drag_active = true
+	_drag_is_touch = touch
+	_drag_touch_index = index
+	_drag_scrolling = false
+	_drag_start = pos
+	_drag_last = pos
+	_drag_accum = 0.0
+	_find_drag_targets(pos)
+
+
+func _cancel_child_interaction() -> void:
+	## 竖向拖动开始：撤销这次按下对子控件的误触。
+	if _rows_box != null:
+		for node in _rows_box.find_children("*", "BaseButton", true, false):
+			var b := node as BaseButton
+			if b != null and b.button_pressed:
+				# 临时禁用会清掉按下状态，松开时不会再触发 pressed。
+				var was_toggle := b.toggle_mode
+				b.disabled = true
+				b.disabled = false
+				b.toggle_mode = was_toggle
+	if _drag_slider != null and is_instance_valid(_drag_slider):
+		if not is_equal_approx(_drag_slider.value, _drag_slider_value):
+			_drag_slider.value = _drag_slider_value
+	if _drag_line_edit != null and is_instance_valid(_drag_line_edit) and _drag_line_edit.has_focus():
+		_drag_line_edit.release_focus()
+	var vp := get_viewport()
+	if vp != null and vp.gui_get_focus_owner() != null:
+		var f := vp.gui_get_focus_owner()
+		if _rows_box != null and _rows_box.is_ancestor_of(f):
+			f.release_focus()
+
+
+func _drag_move(pos: Vector2) -> bool:
+	## 返回 true 表示这次移动属于竖向滚动，应当吞掉事件。
+	var total := pos - _drag_start
+	if not _drag_scrolling:
+		var adx := absf(total.x)
+		var ady := absf(total.y)
+		if ady > DRAG_THRESHOLD and ady > adx * DRAG_VERTICAL_RATIO:
+			_drag_scrolling = true
+			_cancel_child_interaction()
+			_scroll_by(-(pos.y - _drag_start.y))
+			_drag_last = pos
+			return true
+		_drag_last = pos
+		return false
+	_scroll_by(-(pos.y - _drag_last.y))
+	_drag_last = pos
+	# 拖动过程中滑条若仍跟着指针改值，持续还原。
+	if _drag_slider != null and is_instance_valid(_drag_slider) and not is_equal_approx(_drag_slider.value, _drag_slider_value):
+		_drag_slider.value = _drag_slider_value
+	return true
+
+
+func _scroll_by(delta_px: float) -> void:
+	if _scroll == null:
+		return
+	_drag_accum += delta_px
+	var whole := int(round(_drag_accum))
+	if whole != 0:
+		_scroll.scroll_vertical += whole
+		_drag_accum -= float(whole)
+
+
+func _end_drag() -> bool:
+	var was_scrolling := _drag_scrolling
+	if was_scrolling and _drag_slider != null and is_instance_valid(_drag_slider):
+		if not is_equal_approx(_drag_slider.value, _drag_slider_value):
+			_drag_slider.value = _drag_slider_value
+	_drag_active = false
+	_drag_scrolling = false
+	_drag_touch_index = -1
+	_drag_slider = null
+	_drag_line_edit = null
+	return was_scrolling
+
+
+func _handle_palette_drag(event: InputEvent) -> void:
+	if not _palette_scroll_active():
+		_drag_active = false
+		return
+	var rect := _scroll.get_global_rect()
+	var emulate_touch := bool(ProjectSettings.get_setting("input_devices/pointing/emulate_mouse_from_touch", true))
+
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index != MOUSE_BUTTON_LEFT:
+			return
+		var emulated := mb.device == InputEvent.DEVICE_ID_EMULATION
+		if mb.pressed:
+			if rect.has_point(mb.position):
+				_begin_drag(mb.position, emulated, -1)
+			else:
+				_drag_active = false
+			return
+		if _drag_active and (not _drag_is_touch or emulated):
+			if _end_drag():
+				get_viewport().set_input_as_handled()
+		return
+
+	if event is InputEventMouseMotion:
+		var mm := event as InputEventMouseMotion
+		if not _drag_active:
+			return
+		if (mm.button_mask & MOUSE_BUTTON_MASK_LEFT) == 0:
+			_end_drag()
+			return
+		if _drag_move(mm.position):
+			get_viewport().set_input_as_handled()
+		return
+
+	if event is InputEventScreenTouch:
+		var st := event as InputEventScreenTouch
+		if st.pressed:
+			if emulate_touch:
+				return
+			if rect.has_point(st.position):
+				_begin_drag(st.position, true, st.index)
+			return
+		if emulate_touch:
+			# 松开由模拟鼠标处理；这里只吞掉滚动后的触摸松开，避免误触。
+			return
+		if _drag_active and _drag_is_touch and st.index == _drag_touch_index:
+			if _end_drag():
+				get_viewport().set_input_as_handled()
+		return
+
+	if event is InputEventScreenDrag:
+		var sd := event as InputEventScreenDrag
+		if emulate_touch:
+			# 模拟鼠标的移动负责滚动；若已进入滚动，吞掉触摸拖动，避免 ScrollContainer 再滚一次。
+			if _drag_active and _drag_scrolling:
+				get_viewport().set_input_as_handled()
+			return
+		if not _drag_active or not _drag_is_touch or sd.index != _drag_touch_index:
+			return
+		if _drag_move(sd.position):
+			get_viewport().set_input_as_handled()
+		return

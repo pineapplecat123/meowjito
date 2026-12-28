@@ -382,14 +382,15 @@ func test_perspective_3d_walk_through_cloud_depth_and_toggle() -> void:
 	assert_gt(d_behind, d_cloud, "player behind cloud has greater 3D camera depth than the cloud")
 	assert_lt(d_front, d_cloud, "player in front of cloud has smaller 3D camera depth than the cloud")
 
-	# Toggle off via CombatRun / SettingsUI hides 3D clouds too
+	# 游戏内固定纸面地面：设置面板不再有云开关，打开设置也不会打开 3D 云海。
 	run.settings_ui.open_panel()
-	var toggle := run.settings_ui.find_child("CloudEffectToggle", true, false) as Button
-	assert_not_null(toggle)
-	toggle.pressed.emit()
-	await _frames(3)
-	assert_false(stage.is_cloud_effect_enabled(), "3D cloud effect disabled by toggle")
-	toggle.pressed.emit()
-	await _frames(3)
-	assert_true(stage.is_cloud_effect_enabled(), "3D cloud effect re-enabled by toggle")
+	await _frames(2)
+	assert_null(run.settings_ui.find_child("CloudEffectToggle", true, false), "cloud toggle removed from settings")
 	run.settings_ui.close_panel()
+	# CombatRun 内部开关仍能隐藏 / 恢复 3D 云（仅供测试模拟云本身）。
+	run._apply_cloud_effect(false)
+	await _frames(3)
+	assert_false(stage.is_cloud_effect_enabled(), "3D cloud effect disabled")
+	run._apply_cloud_effect(true)
+	await _frames(3)
+	assert_true(stage.is_cloud_effect_enabled(), "3D cloud effect re-enabled")
