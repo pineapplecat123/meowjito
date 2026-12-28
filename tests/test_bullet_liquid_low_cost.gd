@@ -111,8 +111,8 @@ func test_water_bullets_breathe_between_circle_and_long_ellipses() -> void:
 	assert_almost_eq(zero.x, 1.0, 0.0001, "t = 0 is a circle (x)")
 	assert_almost_eq(zero.y, 1.0, 0.0001, "t = 0 is a circle (y)")
 	# Envelope and frequency constants.
-	assert_almost_eq(exp(BulletLiquidField.LC_BREATH_AMP_MUZZLE), 1.2214, 0.001, "muzzle peak axis ~1.22x")
-	assert_almost_eq(exp(BulletLiquidField.LC_BREATH_AMP_TAIL), 1.0618, 0.001, "tail axis ~1.06x")
+	assert_almost_eq(exp(BulletLiquidField.LC_BREATH_AMP_MUZZLE), 1.2712, 0.001, "v4 muzzle peak axis ~1.27x")
+	assert_almost_eq(exp(BulletLiquidField.LC_BREATH_AMP_TAIL), 1.0672, 0.001, "v4 tail axis ~1.067x")
 	assert_lt(exp(BulletLiquidField.LC_BREATH_AMP_MUZZLE), 1.38, "smaller than the previous 1.38x peak")
 	# Live bullets: area conserved, clean circle variant, age-driven and synced from the muzzle.
 	var elapsed := 0.0
@@ -149,7 +149,8 @@ func test_water_bullets_breathe_between_circle_and_long_ellipses() -> void:
 	assert_gt(early_peak, 1.15, "muzzle jitter is clearly visible")
 	assert_lt(early_peak, 1.38, "muzzle peak stays below the previous 1.38x")
 	assert_gt(early_peak - 1.0, (late_peak - 1.0) * 2.0, "early stretch is much larger than late stretch")
-	assert_lt(late_peak, 1.10, "late flight is a gentle wobble")
+	assert_lt(late_peak, 1.12, "late flight is a gentle wobble")
+	assert_lt(_breath_peak_axis(1.05, 1.8), 1.10, "after ~1 s the wobble has settled into a light tremor")
 	var prev_amp := INF
 	t = 0.0
 	while t <= 2.0:
@@ -169,8 +170,8 @@ func test_water_bullets_breathe_between_circle_and_long_ellipses() -> void:
 		prev_w = om
 		prev_p = ph
 		t += 0.02
-	assert_almost_eq(BulletLiquidField.lc_breath_omega(0.0) / TAU, 4.2, 0.0001, "muzzle frequency 4.2 Hz")
-	assert_almost_eq(BulletLiquidField.lc_breath_omega(10.0) / TAU, 1.3, 0.001, "tail frequency 1.3 Hz")
+	assert_almost_eq(BulletLiquidField.lc_breath_omega(0.0) / TAU, 5.0, 0.0001, "v4 muzzle frequency 5.0 Hz")
+	assert_almost_eq(BulletLiquidField.lc_breath_omega(10.0) / TAU, 1.5, 0.001, "v4 tail frequency 1.5 Hz")
 	# The analytic phase is the integral of omega (matches a fine numeric integral).
 	var acc := 0.0
 	var h := 0.0005
@@ -181,6 +182,55 @@ func test_water_bullets_breathe_between_circle_and_long_ellipses() -> void:
 	assert_almost_eq(BulletLiquidField.lc_breath_phase(1.5), acc, 0.0005, "phase equals the integrated frequency")
 	# Early on, a full left/right -> up/down cycle fits in roughly the first 0.3 s.
 	assert_gt(BulletLiquidField.lc_breath_phase(0.3), TAU * 0.9, "about one full cycle within the first 0.3 s")
+
+func _breath_extrema(t0: float, t1: float) -> Array:
+	# Local extrema of the log stretch: [time, axis ratio max(sx, sy) / min(sx, sy), tall?].
+	var out: Array = []
+	var dt := 0.001
+	var t := t0 + dt
+	var prev2 := log(BulletLiquidField.lc_breath_scale(t - dt).y)
+	var prev1 := log(BulletLiquidField.lc_breath_scale(t).y)
+	while t + dt <= t1:
+		var cur := log(BulletLiquidField.lc_breath_scale(t + dt).y)
+		if (prev1 - prev2) * (cur - prev1) < 0.0 and absf(prev1) > 0.001:
+			var axis := exp(absf(prev1))
+			out.append([t, axis * axis, prev1 > 0.0])
+		prev2 = prev1
+		prev1 = cur
+		t += dt
+	return out
+
+
+func test_water_bullet_jelly_wave_is_snappy_and_rebounds_stay_visible() -> void:
+	# Jelly wave: exact 0 at the circle, exact +-1 at the extremes, odd symmetry.
+	assert_almost_eq(BulletLiquidField.lc_breath_wave(0.0), 0.0, 0.000001, "wave is 0 at phase 0")
+	assert_almost_eq(BulletLiquidField.lc_breath_wave(PI * 0.5), 1.0, 0.000001, "wave reaches +1 at the tall extreme")
+	assert_almost_eq(BulletLiquidField.lc_breath_wave(PI * 1.5), -1.0, 0.000001, "wave reaches -1 at the wide extreme")
+	for i in 40:
+		var ph := TAU * float(i) / 40.0
+		var wv := BulletLiquidField.lc_breath_wave(ph)
+		assert_almost_eq(wv, -BulletLiquidField.lc_breath_wave(-ph), 0.000001, "wave is odd")
+		assert_lte(absf(wv), 1.000001, "wave stays within +-1")
+	# Near the circle the jelly wave is steeper than a plain sine (snappier pass-through).
+	var d := 0.05
+	assert_gt(BulletLiquidField.lc_breath_wave(d) / d, sin(d) / d * 1.3, "jelly wave crosses the circle faster than a sine")
+	# Near an extreme it is flatter than a sine (soft jelly hold).
+	var e := PI * 0.5 - 0.25
+	assert_gt(BulletLiquidField.lc_breath_wave(e), sin(e), "jelly wave lingers near the squash extreme")
+	# The first three rebounds (tall, wide, tall) are all clearly visible.
+	var ext := _breath_extrema(0.0, 1.05)
+	assert_gte(ext.size(), 4, "at least four squash extremes within the first second")
+	for i in 3:
+		var ratio := float(ext[i][1])
+		assert_gt(ratio, 1.30, "rebound %d is clearly visible (ratio %.3f)" % [i + 1, ratio])
+		assert_eq(bool(ext[i][2]), i % 2 == 0, "rebounds alternate tall / wide / tall")
+	assert_lt(float(ext[2][0]), 0.45, "third rebound lands early, within ~0.45 s")
+	# Successive rebounds shrink, and later ones are gentle.
+	for i in range(1, ext.size()):
+		assert_lt(float(ext[i][1]), float(ext[i - 1][1]), "rebound %d is smaller than the previous" % [i + 1])
+	var late := _breath_extrema(1.1, 2.2)
+	for item in late:
+		assert_lt(float(item[1]), 1.18, "rebounds after ~1.1 s are gentle")
 
 func test_fx_profile_cache_hits_and_invalidates_on_meta_change() -> void:
 	var w := _world(true)

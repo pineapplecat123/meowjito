@@ -3343,12 +3343,17 @@ func _prune_fx_cache(live_ids: Dictionary) -> void:
 ## so the bullet jitters fast and wide right after firing, then slows down and
 ## settles into a gentle, soft wobble. Every bullet starts at age 0 (phase 0),
 ## so the muzzle moment is always a clean circle that begins the fast jitter.
-const LC_BREATH_AMP_MUZZLE := 0.20 ## peak axis stretch exp(0.20) ~ 1.221x, ratio ~1.49
-const LC_BREATH_AMP_TAIL := 0.06 ## late axis stretch exp(0.06) ~ 1.062x, ratio ~1.13
-const LC_BREATH_AMP_DECAY := 3.4 ## amplitude decay rate (1/s)
-const LC_BREATH_FREQ_MUZZLE := 4.2 ## Hz at the muzzle
-const LC_BREATH_FREQ_TAIL := 1.3 ## Hz late in flight
-const LC_BREATH_FREQ_DECAY := 3.0 ## frequency decay rate (1/s)
+## v4: more "Q弹" (jelly) feel. A normalized tanh wave replaces the plain sine so
+## the bullet snaps through the circle faster and lingers softly at each squash
+## extreme; the muzzle jitter is crisper (5.0 Hz) and a little wider (1.27x), and
+## the amplitude decays more slowly so the first 2-3 rebounds stay clearly visible.
+const LC_BREATH_AMP_MUZZLE := 0.24 ## peak axis stretch exp(0.24) ~ 1.271x, ratio ~1.62
+const LC_BREATH_AMP_TAIL := 0.065 ## late axis stretch exp(0.065) ~ 1.067x, ratio ~1.14
+const LC_BREATH_AMP_DECAY := 2.35 ## amplitude decay rate (1/s)
+const LC_BREATH_FREQ_MUZZLE := 5.0 ## Hz at the muzzle
+const LC_BREATH_FREQ_TAIL := 1.5 ## Hz late in flight
+const LC_BREATH_FREQ_DECAY := 2.6 ## frequency decay rate (1/s)
+const LC_BREATH_JELLY := 1.60 ## tanh steepness of the jelly wave
 
 
 ## Log-amplitude envelope at flight age t.
@@ -3375,8 +3380,16 @@ static func lc_breath_phase(age: float) -> float:
 
 ## Screen-axis scale factors at a flight age. phase 0 keeps the spawn circular.
 static func lc_breath_scale(age: float, phase: float = 0.0) -> Vector2:
-	var k := exp(lc_breath_amp(age) * sin(lc_breath_phase(age) + phase))
+	var wave := lc_breath_wave(lc_breath_phase(age) + phase)
+	var k := exp(lc_breath_amp(age) * wave)
 	return Vector2(1.0 / k, k)
+
+
+## v4 jelly wave: tanh(a * sin(phase)) / tanh(a). Smooth everywhere, exactly 0 at
+## phase 0 (spawn stays a circle) and exactly +-1 at the extremes, so the peak
+## stretch is unchanged by the shaping; it only crosses the circle faster.
+static func lc_breath_wave(phase: float) -> float:
+	return tanh(LC_BREATH_JELLY * sin(phase)) / tanh(LC_BREATH_JELLY)
 
 
 func _lc_shape(st: Dictionary, _speed: float, landing: bool, land_squash: float) -> Dictionary:
