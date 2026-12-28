@@ -209,7 +209,12 @@ func upload(mmi: MultiMeshInstance2D, items: Array) -> int:
 	for i in n:
 		var it: Dictionary = items[i]
 		var v: int = int(it["variant"])
-		var xf := Transform2D(float(it["angle"]), Vector2.ZERO).scaled_local(Vector2(float(it["sx"]), float(it["sy"])))
+		var rot := Transform2D(float(it["angle"]), Vector2.ZERO)
+		var scl := Vector2(float(it["sx"]), float(it["sy"]))
+		# screen_axes: squash along screen X/Y after orienting the painted highlight
+		# toward the flight direction (a rotated circle stays a circle, so the
+		# resulting ellipse stays aligned with the screen axes).
+		var xf := rot.scaled(scl) if bool(it.get("screen_axes", false)) else rot.scaled_local(scl)
 		var p: Vector2 = it["pos"]
 		var tint: Color = it["tint"] as Color
 		if not bool(it.get("raw_tint", false)):

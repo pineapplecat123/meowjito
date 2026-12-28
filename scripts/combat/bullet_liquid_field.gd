@@ -3283,43 +3283,55 @@ func _prune_fx_cache(live_ids: Dictionary) -> void:
 			_fx_cache.erase(id)
 
 
-## Elastic water balloon: damped launch oscillation followed by gentle flight jelly.
-## along * side == 1, preserving the projected area throughout the deformation.
-func _lc_shape(st: Dictionary, speed: float, landing: bool, land_squash: float) -> Dictionary:
+## Round water bullet with an elastic squash-and-stretch breathing cycle in flight.
+## Screen axes: the cycle squeezes left/right (tall ellipse), relaxes to a circle,
+## squeezes top/bottom (wide ellipse), then relaxes to a circle again.
+## sx * sy == 1, preserving the projected area throughout the deformation.
+const LC_BREATH_HZ := 2.3 ## full cycle ~0.435 s
+const LC_BREATH_PEAK := 1.38 ## peak axis stretch; long/short axis ratio ~1.90
+
+
+## Screen-axis scale factors at a flight age. phase 0 keeps the spawn circular.
+static func lc_breath_scale(age: float, phase: float = 0.0) -> Vector2:
+	var k := exp(log(LC_BREATH_PEAK) * sin(TAU * LC_BREATH_HZ * maxf(age, 0.0) + phase))
+	return Vector2(1.0 / k, k)
+
+
+func _lc_shape(st: Dictionary, _speed: float, landing: bool, land_squash: float) -> Dictionary:
 	var age := maxf(float(st.get("age", 0.0)), 0.0)
-	var phase := float(st.get("phase", 0.0))
-	var speed_factor := clampf(speed / REF_SPEED, 0.0, 1.5)
-	var launch := 0.29 * exp(-4.8 * age) * cos(TAU * 2.8 * age)
-	var settle := smoothstep(0.12, 0.65, age)
-	var flight := (0.085 + 0.035 * speed_factor) * sin(TAU * 1.65 * age + phase)
-	var deform := launch + settle * flight
-	deform -= 0.12 * float(st.get("squash", 0.0))
+	var breath := lc_breath_scale(age, 0.0)
+	var sx := breath.x
+	var sy := breath.y
 	if st.has("impact_age"):
+		# Brief elastic rebound after a wall hit, kept on the screen axes.
 		var impact_t := maxf(age - float(st["impact_age"]), 0.0)
-		deform -= 0.24 * exp(-6.0 * impact_t) * cos(TAU * 3.0 * impact_t)
+		var ik := exp(-0.16 * exp(-6.0 * impact_t) * cos(TAU * 3.0 * impact_t))
+		sx *= ik
+		sy /= ik
 	if landing:
-		deform = lerpf(deform, -0.26, clampf(land_squash, 0.0, 1.0))
-	deform = clampf(deform, -0.30, 0.30)
-	var along := exp(deform)
-	return {"variant": LCRenderer.variant_for_wobble(age, phase, speed),
-		"side": 1.0 / along, "along": along}
+		# Ground splat: settle the breathing and spread flat along the floor.
+		var lt := clampf(land_squash, 0.0, 1.0)
+		sx = lerpf(sx, 1.30, lt)
+		sy = lerpf(sy, 1.0 / 1.30, lt)
+	var area := sqrt(maxf(sx * sy, 0.0001))
+	sx /= area
+	sy /= area
+	return {"variant": 0, "sx": sx, "sy": sy,
+		"along": sx, "side": sy, "screen_axes": true}
 
 
-func _lc_skin(dir: Vector2, shape: Dictionary, fx: Dictionary, seed_id: int) -> PackedFloat32Array:
+func _lc_skin(_dir: Vector2, shape: Dictionary, fx: Dictionary, seed_id: int) -> PackedFloat32Array:
 	var skin := PackedFloat32Array()
 	skin.resize(SKIN)
-	var a0 := dir.angle()
-	var variant: int = int(shape.get("variant", 0))
-	var side: float = float(shape["side"])
-	var along: float = float(shape["along"])
+	var sx: float = float(shape.get("sx", shape["along"]))
+	var sy: float = float(shape.get("sy", shape["side"]))
 	for i in SKIN:
 		var ang := float(i) / float(SKIN) * TAU
-		var phi := ang - a0
-		var r := LCRenderer.balloon_radius(phi, variant)
-		# Anisotropic squash: scale along flight vs across it.
-		var c := cos(phi)
-		var s := sin(phi)
-		var k := 1.0 / sqrt(c * c / (along * along) + s * s / (side * side))
+		# Screen-axis ellipse: circle base (variant 0) scaled on X and Y.
+		var c := cos(ang)
+		var s := sin(ang)
+		var k := 1.0 / sqrt(c * c / (sx * sx) + s * s / (sy * sy))
+		var r := 1.0
 		skin[i] = clampf(r * k, 0.45, 2.2)
 	if bool(fx.get("has_fx", false)):
 		skin = _apply_fx_skin(skin, fx, seed_id)
@@ -3456,9 +3468,10 @@ func _lc_bullet_item(b: Bullet, pos: Vector2, angle: float, radius: float, alpha
 	return {
 		"pos": pos,
 		"angle": angle,
-		"sx": radius * float(shape["along"]),
-		"sy": radius * float(shape["side"]),
-		"variant": int(shape.get("variant", 0)),
+		"sx": radius * float(shape.get("sx", shape["along"])),
+		"sy": radius * float(shape.get("sy", shape["side"])),
+		"screen_axes": true,
+		"variant": 0,
 		"tint": _palette_bullet_tint(fx.get("tint", b.color), _bullet_fx_meta(b, fx)),
 		"rim": fx.get("rim_color", Color(0.85, 0.97, 1.0)),
 		"alpha": alpha,

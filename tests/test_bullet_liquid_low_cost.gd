@@ -91,47 +91,62 @@ func test_low_cost_allocates_zero_slime_blobs() -> void:
 	assert_eq(field.soft_blob_count(), 32, "full mode still seeds soft blobs (budget 32)")
 
 
-func test_water_balloons_launch_rebound_and_keep_wobbling() -> void:
+func test_water_bullets_breathe_between_circle_and_long_ellipses() -> void:
 	var w := _world(true)
 	var field: BulletLiquidField = w["field"]
 	var a := _spawn(w["root"], Vector2(200, 200), Vector2.RIGHT * 520.0)
 	var b := _spawn(w["root"], Vector2(200, 400), Vector2.UP * 520.0)
-	field._sync_field(DT)
-	var first: Dictionary = field._vis[a.get_instance_id()]["shape"]
-	assert_gt(float(first["along"]), 1.2, "launch starts with a visible elastic stretch")
-	var launch_min := 10.0
-	var launch_max := 0.0
-	var flight_min := 10.0
-	var flight_max := 0.0
-	var variants := {}
-	var different := false
-	for f in 120:
+	var period := 1.0 / BulletLiquidField.LC_BREATH_HZ
+	var peak := BulletLiquidField.LC_BREATH_PEAK
+	assert_between(BulletLiquidField.LC_BREATH_HZ, 2.0, 2.6, "breathing cycle is about 2.0-2.6 Hz")
+	assert_between(peak, 1.32, 1.42, "peak stretch is clearly a long ellipse")
+	var samples := {"quarter": Vector2.ZERO, "half": Vector2.ZERO, "three": Vector2.ZERO, "full": Vector2.ZERO}
+	var elapsed := 0.0
+	var steps := 0
+	while elapsed < period * 1.05:
 		field._sync_field(DT)
+		elapsed += DT
+		steps += 1
 		var sa: Dictionary = field._vis[a.get_instance_id()]
 		var sb: Dictionary = field._vis[b.get_instance_id()]
 		var shape: Dictionary = sa["shape"]
-		var along := float(shape["along"])
-		var side := float(shape["side"])
-		assert_almost_eq(along * side, 1.0, 0.0001, "squash and stretch preserve area")
-		assert_between(along, 0.73, 1.36, "deformation stays plump")
-		if f < 35:
-			launch_min = minf(launch_min, along)
-			launch_max = maxf(launch_max, along)
-		if f >= 60:
-			flight_min = minf(flight_min, along)
-			flight_max = maxf(flight_max, along)
-			variants[int(shape["variant"])] = true
-		if absf(along - float(sb["shape"]["along"])) > 0.02:
-			different = true
-		var skin: PackedFloat32Array = sa["skin"]
-		for radius in skin:
-			assert_between(radius, 0.65, 1.55, "analytic skin remains a full rounded balloon")
-	assert_lt(launch_min, 0.9, "launch stretch rebounds into compression")
-	assert_gt(launch_max - launch_min, 0.35, "launch pulse is clearly visible")
-	assert_gt(flight_max - flight_min, 0.12, "flight retains a gentle jelly oscillation")
-	assert_lt(flight_max - flight_min, launch_max - launch_min, "launch oscillation damps into flight")
-	assert_gte(variants.size(), 5, "flight cycles through wobble variants")
-	assert_true(different, "individual balloons wobble with independent phases")
+		var sx := float(shape["sx"])
+		var sy := float(shape["sy"])
+		assert_almost_eq(sx * sy, 1.0, 0.0001, "squash and stretch preserve area")
+		assert_eq(int(shape["variant"]), 0, "in-flight bullet uses the clean circle variant")
+		assert_almost_eq(sx, float(sb["shape"]["sx"]), 0.0001, "breathing follows flight age, not direction")
+		var age := float(sa["age"])
+		if samples["quarter"] == Vector2.ZERO and age >= period * 0.25:
+			samples["quarter"] = Vector2(sx, sy)
+		if samples["half"] == Vector2.ZERO and age >= period * 0.5:
+			samples["half"] = Vector2(sx, sy)
+		if samples["three"] == Vector2.ZERO and age >= period * 0.75:
+			samples["three"] = Vector2(sx, sy)
+		if samples["full"] == Vector2.ZERO and age >= period:
+			samples["full"] = Vector2(sx, sy)
+	var q: Vector2 = samples["quarter"]
+	var h: Vector2 = samples["half"]
+	var tq: Vector2 = samples["three"]
+	var f: Vector2 = samples["full"]
+	assert_lt(q.x, 1.0 / 1.25, "quarter cycle squeezes left/right")
+	assert_gt(q.y, 1.25, "quarter cycle stretches up/down into a tall ellipse")
+	assert_almost_eq(q.y / q.x, peak * peak, 0.08, "tall ellipse long/short ratio is about s^2")
+	assert_almost_eq(h.x, 1.0, 0.06, "half cycle relaxes back to a circle (x)")
+	assert_almost_eq(h.y, 1.0, 0.06, "half cycle relaxes back to a circle (y)")
+	assert_gt(tq.x, 1.25, "three-quarter cycle stretches left/right into a wide ellipse")
+	assert_lt(tq.y, 1.0 / 1.25, "three-quarter cycle squeezes top/bottom")
+	assert_almost_eq(tq.x / tq.y, peak * peak, 0.08, "wide ellipse long/short ratio is about s^2")
+	assert_almost_eq(f.x, 1.0, 0.10, "full cycle returns to a circle (x)")
+	assert_almost_eq(f.y, 1.0, 0.10, "full cycle returns to a circle (y)")
+	var zero := BulletLiquidField.lc_breath_scale(0.0)
+	assert_almost_eq(zero.x, 1.0, 0.0001, "zero phase is a circle")
+	assert_almost_eq(zero.y, 1.0, 0.0001, "zero phase is a circle")
+	var quarter := BulletLiquidField.lc_breath_scale(period * 0.25)
+	assert_almost_eq(quarter.x, 1.0 / peak, 0.0001)
+	assert_almost_eq(quarter.y, peak, 0.0001)
+	var three := BulletLiquidField.lc_breath_scale(period * 0.75)
+	assert_almost_eq(three.x, peak, 0.0001)
+	assert_almost_eq(three.y, 1.0 / peak, 0.0001)
 
 
 func test_fx_profile_cache_hits_and_invalidates_on_meta_change() -> void:
@@ -352,14 +367,15 @@ func test_balloon_orientation_in_2d_and_3d_overlay() -> void:
 		assert_gt(float(it["sy"]), 0.0)
 		assert_between(int(it["variant"]), 0, LiquidLowCostRenderer.VARIANTS - 1, "balloon uses a baked wobble variant")
 		var ratio := float(it["sx"]) / float(it["sy"])
-		assert_between(ratio, 0.54, 1.83, "rendered balloon stays plump in 2D")
+		assert_between(ratio, 0.50, 2.05, "rendered bullet stays within the breathing ellipse range")
 		var found_2d := false
 		for id in field2._vis:
 			var shape: Dictionary = field2._vis[id]["shape"]
-			if absf(float(shape["along"]) / float(shape["side"]) - ratio) < 0.001:
+			if absf(float(shape["sx"]) / float(shape["sy"]) - ratio) < 0.001:
 				found_2d = true
 				var base_r := sqrt(float(it["sx"]) * float(it["sy"]))
-				assert_almost_eq(float(it["sx"]), base_r * float(shape["along"]), 0.001, "rendered balloon preserves area")
+				assert_almost_eq(float(it["sx"]), base_r * float(shape["sx"]), 0.001, "rendered bullet preserves area")
+				assert_true(bool(it.get("screen_axes", false)), "bullet squash is applied on the screen axes")
 		assert_true(found_2d, "rendered deformation matches the balloon state")
 	for ob in field.overlay_bullets:
 		var wp: Vector2 = ob["world"]
