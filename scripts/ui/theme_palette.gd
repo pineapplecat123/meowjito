@@ -87,10 +87,10 @@ const PRESETS := {
 		"cloud_opacity": 0.08,
 	},
 	"terminal": {
-		"paper": "#141917", "surface": "#1D2622", "ink": "#E6F2EA", "muted": "#7E9A8A",
+		"paper": "#141917", "surface": "#1D2622", "ink": "#E6F2EA", "muted": "#A7C4B3",
 		"accent_primary": "#FF5A5F", "accent_secondary_1": "#2FE076", "accent_secondary_2": "#E0C35A", "accent_secondary_2_light": "#4A4220",
 		"empty_line": "#3E4F46", "shadow": "#080B09", "joystick_knob": "#E6F2EA",
-		"ground_cross": "#3E4F46", "bullet_primary": "#FF5A5F", "hit_ring": "#FF5A5F", "enemy_tint": "#0E1311", "xp_gem": "#2FE076",
+		"ground_cross": "#3E4F46", "bullet_primary": "#FF5A5F", "hit_ring": "#FF5A5F", "enemy_tint": "#CFE6D8", "xp_gem": "#2FE076",
 		"cloud_opacity": 0.06,
 	},
 }

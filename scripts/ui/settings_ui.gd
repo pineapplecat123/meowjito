@@ -916,6 +916,11 @@ func settings_button() -> Button:
 	return _button
 
 
+func set_floating_button_visible(shown: bool) -> void:
+	if _button != null:
+		_button.visible = shown
+
+
 func _input(event: InputEvent) -> void:
 	if not is_open():
 		return

@@ -115,7 +115,7 @@ func test_presets_and_reset_defaults() -> void:
 	assert_eq(ThemePalette.get_hex("paper"), "#141917")
 	assert_eq(ThemePalette.get_hex("surface"), "#1D2622")
 	assert_eq(ThemePalette.get_hex("ink"), "#E6F2EA")
-	assert_eq(ThemePalette.get_hex("muted"), "#7E9A8A")
+	assert_eq(ThemePalette.get_hex("muted"), "#A7C4B3")
 	assert_eq(ThemePalette.get_hex("accent_primary"), "#FF5A5F")
 	assert_eq(ThemePalette.get_hex("accent_secondary_1"), "#2FE076")
 	assert_eq(ThemePalette.get_hex("accent_secondary_2"), "#E0C35A")
@@ -124,7 +124,7 @@ func test_presets_and_reset_defaults() -> void:
 	assert_eq(ThemePalette.get_hex("ground_cross"), "#3E4F46")
 	assert_eq(ThemePalette.get_hex("shadow"), "#080B09")
 	assert_eq(ThemePalette.get_hex("joystick_knob"), "#E6F2EA")
-	assert_eq(ThemePalette.get_hex("enemy_tint"), "#0E1311")
+	assert_eq(ThemePalette.get_hex("enemy_tint"), "#CFE6D8")
 	assert_eq(ThemePalette.get_hex("xp_gem"), "#2FE076")
 	assert_almost_eq(ThemePalette.get_float("cloud_opacity"), 0.06, 0.0001)
 	ThemePalette.reload()
@@ -346,7 +346,7 @@ func test_palette_change_updates_owned_ui_and_ground_live() -> void:
 	if joy != null:
 		assert_true(_same(joy.base_color, "#1D2622"), "joystick base follows surface")
 		assert_true(_same(joy.knob_outline_color, "#E6F2EA"), "joystick knob follows joystick_knob")
-		assert_true(_same(joy.guide_color, "#7E9A8A"), "joystick ticks follow muted")
+		assert_true(_same(joy.guide_color, "#A7C4B3"), "joystick ticks follow muted")
 	var hp := run.if_ui.get_node_or_null("InfiniteFirepowerRoot")
 	assert_not_null(hp)
 	var hp_bar: Control = run.if_ui._hp_bar

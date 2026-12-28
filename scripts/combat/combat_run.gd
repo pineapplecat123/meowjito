@@ -1254,6 +1254,8 @@ func enter_sandbox() -> void:
 			child.queue_free()
 	if _sandbox_button:
 		_sandbox_button.visible = false
+	if settings_ui:
+		settings_ui.set_floating_button_visible(false)
 	_close_start_pick_layer()
 	_spawn_sandbox_layout()
 	_refresh_hud()
@@ -1303,6 +1305,8 @@ func _teardown_infinite_firepower() -> void:
 		camp_layout.visible = true
 	if _bar_marker:
 		_bar_marker.visible = true
+	if settings_ui:
+		settings_ui.set_floating_button_visible(true)
 	if cloud_ground:
 		cloud_ground.sandbox_mode = false
 	if perspective_stage:
