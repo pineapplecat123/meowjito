@@ -327,6 +327,7 @@ func _theme_accent() -> Color:
 func refresh_skin() -> void:
 	accent_color = _theme_accent()
 	_apply_visual_state()
+	queue_redraw()
 
 
 func is_animating() -> bool:
@@ -532,6 +533,6 @@ func _draw_burst_stars(u: float) -> void:
 	var big := (4.6 if display_mode != "slot" else 3.4) * u
 	var left := Vector2(big + 2.0 * u, size.y * 0.5)
 	if size.x > big * 7.0:
-		draw_colored_polygon(_star_points(left, big), Color("#fcffff"))
+		draw_colored_polygon(_star_points(left, big), IFUITheme.palette_color("surface", IFUITheme.SURFACE))
 	var small := big * 0.62
-	draw_colored_polygon(_star_points(Vector2(size.x - small * 0.4, small * 0.2), small), Color("#2e2e2e"))
+	draw_colored_polygon(_star_points(Vector2(size.x - small * 0.4, small * 0.2), small), IFUITheme.palette_color("ink", IFUITheme.INK))

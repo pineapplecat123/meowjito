@@ -45,6 +45,7 @@ func _init() -> void:
 
 
 func refresh_skin() -> void:
+	_last_liquid = IFUITheme.motion("gold")
 	queue_redraw()
 
 
@@ -338,7 +339,7 @@ func _on_ingredient_tossed(...args: Array) -> void:
 	if rt != null and not bool(rt.get("animated_transitions")):
 		return
 	var idx := int(args[0]) if (args[0] is int or args[0] is float) else -1
-	var col := Color(1.0, 0.55, 0.12)
+	var col := IFUITheme.motion("gold")
 	if idx >= 0 and idx < bound_slots.size():
 		var slot: Variant = bound_slots[idx]
 		if _valid(slot):

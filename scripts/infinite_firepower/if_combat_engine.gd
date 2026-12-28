@@ -791,6 +791,7 @@ func _compute_merged_liquid_fx(car_id: String, immediate_cards: Array[String]) -
 			fx["surface_style"] = str(cfx.get("surface_style", fx["surface_style"]))
 			fx["splash_style"] = str(cfx.get("splash_style", fx["splash_style"]))
 	fx["metaball_scale"] = clampf(scale_mul, 0.6, 2.4)
+	var default_tint := not has_elem and str(fx.get("tint_hex", "")).to_lower().trim_prefix("#") == "7fd8ff"
 	if not _active_cup_liquid_fx.is_empty():
 		var cup_col: Color = _active_cup_liquid_fx.get("color", Color.html(str(fx.get("tint_hex", "#7FD8FF"))))
 		var base_col := Color.html(str(fx.get("tint_hex", "#7FD8FF")))
@@ -799,6 +800,11 @@ func _compute_merged_liquid_fx(car_id: String, immediate_cards: Array[String]) -
 		fx["cup_id"] = int(_active_cup_liquid_fx.get("cup_id", 0))
 		fx["cup_color_hex"] = str(_active_cup_liquid_fx.get("color_hex", fx["tint_hex"]))
 		fx["cup_splash_style"] = str(_active_cup_liquid_fx.get("splash_style", "cocktail"))
+		default_tint = false
+	if default_tint:
+		var primary := IFUITheme.palette_color("bullet_primary", IFUITheme.CRIMSON)
+		fx["tint_hex"] = "#" + primary.to_html(false)
+		fx["is_default_tint"] = true
 	return fx
 
 
@@ -1890,7 +1896,12 @@ const PRINT_BAYER := [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
 ## v5 compact HIT ring: charcoal ink ring, outer radial Bayer 4x4 dither band
 ## (4px grains), one crimson Y2K star on the rim, inverted mono "HIT · xxx%".
 func _draw_print_hit(c: Vector2, hit_r: float, t: float, pct: int, alpha: float) -> void:
-	var ink := Color(0.180, 0.180, 0.180, alpha * (1.0 - smoothstep(0.55, 1.0, t)))
+	var hit_cols := _print_hit_colors()
+	var ink_rgb: Color = hit_cols["ring"]
+	var ink := Color(ink_rgb.r, ink_rgb.g, ink_rgb.b, alpha * (1.0 - smoothstep(0.55, 1.0, t)))
+	var star_rgb: Color = hit_cols["star"]
+	var label_rgb: Color = hit_cols["label"]
+	var label_box: Color = hit_cols["label_box"]
 	var grow := lerpf(0.72, 1.0, 1.0 - pow(1.0 - clampf(t * 3.0, 0.0, 1.0), 2.0))
 	var r := hit_r * grow
 	var band := 30.0
@@ -1921,7 +1932,7 @@ func _draw_print_hit(c: Vector2, hit_r: float, t: float, pct: int, alpha: float)
 		var a := -PI * 0.5 + float(i) * PI * 0.25
 		var rr := sr if i % 2 == 0 else sr * 0.26
 		star.append(sc + Vector2(cos(a), sin(a)) * rr)
-	draw_colored_polygon(star, Color(0.827, 0.227, 0.239, ink.a))
+	draw_colored_polygon(star, Color(star_rgb.r, star_rgb.g, star_rgb.b, ink.a))
 	# Inverted monospace-style label hugging the upper-right rim.
 	var font := ThemeDB.fallback_font
 	var text := "HIT · %d%%" % pct
@@ -1929,5 +1940,21 @@ func _draw_print_hit(c: Vector2, hit_r: float, t: float, pct: int, alpha: float)
 	var ts := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
 	var lp := c + Vector2(r * 0.55, -r - band * 0.55 - ts.y)
 	var box := Rect2(lp - Vector2(5, 2), ts + Vector2(10, 6))
-	draw_rect(box, ink)
-	draw_string(font, Vector2(lp.x, lp.y + ts.y - 3.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.988, 1.0, 1.0, ink.a))
+	draw_rect(box, Color(label_box.r, label_box.g, label_box.b, ink.a))
+	draw_string(font, Vector2(lp.x, lp.y + ts.y - 3.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(label_rgb.r, label_rgb.g, label_rgb.b, ink.a))
+
+
+## Runtime hit-ring palette. Default hit_ring (#D33A3D) keeps the original look:
+## charcoal ink ring + Bayer band, crimson star, inverted ink label with surface text.
+## A custom hit_ring recolours the main ring, Bayer band, star and label.
+static func _print_hit_colors() -> Dictionary:
+	var ink := IFUITheme.palette_color("ink", IFUITheme.INK)
+	var surf := IFUITheme.palette_color("surface", IFUITheme.SURFACE)
+	var hit := IFUITheme.palette_color("hit_ring", IFUITheme.CRIMSON)
+	var ink_default := ink.to_html(false) == IFUITheme.INK.to_html(false)
+	var surf_default := surf.to_html(false) == IFUITheme.SURFACE.to_html(false)
+	var ring_ink := Color(0.180, 0.180, 0.180) if ink_default else ink
+	var label_text := Color(0.988, 1.0, 1.0) if surf_default else surf
+	if hit.to_html(false) == IFUITheme.CRIMSON.to_html(false):
+		return {"ring": ring_ink, "star": Color(0.827, 0.227, 0.239), "label_box": ring_ink, "label": label_text}
+	return {"ring": hit, "star": hit, "label_box": hit, "label": label_text}

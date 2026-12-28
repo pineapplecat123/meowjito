@@ -211,7 +211,9 @@ func upload(mmi: MultiMeshInstance2D, items: Array) -> int:
 		var v: int = int(it["variant"])
 		var xf := Transform2D(float(it["angle"]), Vector2.ZERO).scaled_local(Vector2(float(it["sx"]), float(it["sy"])))
 		var p: Vector2 = it["pos"]
-		var tint: Color = retro_ink(it["tint"] as Color)
+		var tint: Color = it["tint"] as Color
+		if not bool(it.get("raw_tint", false)):
+			tint = retro_ink(tint)
 		var rim: Color = it["rim"]
 		mm.set_instance_transform_2d(i, Transform2D(xf.x, xf.y, p))
 		mm.set_instance_color(i, Color(tint.r, tint.g, tint.b, float(it["alpha"])))

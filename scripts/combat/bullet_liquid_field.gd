@@ -364,7 +364,7 @@ func _sync_field(delta: float) -> void:
 		var local := to_local(b2.global_position) - local_min
 		pos_r[slot] = Vector4(local.x, local.y, vis_r, op2)
 		dir_sq[slot] = Vector4(dir2.x, dir2.y, 0.0, 0.0)
-		cols[slot] = fx2["tint"]
+		cols[slot] = _palette_bullet_tint(fx2["tint"], _bullet_fx_meta(b2, fx2))
 		skin_a[slot] = Vector4(skin[0], skin[1], skin[2], skin[3])
 		skin_b[slot] = Vector4(skin[4], skin[5], skin[6], skin[7])
 		skin_c[slot] = Vector4(skin[8], skin[9], skin[10], skin[11])
@@ -3117,7 +3117,11 @@ class _OverlaySplashFx extends Node2D:
 		var fade := alpha_mul * (1.0 - smoothstep(0.55, 1.0, t))
 		if fade <= 0.02:
 			return
-		var ink := Color(0.180, 0.180, 0.180, fade)
+		var hit_cols := BulletLiquidField._print_hit_colors()
+		var ink_rgb: Color = hit_cols["ring"]
+		var ink := Color(ink_rgb.r, ink_rgb.g, ink_rgb.b, fade)
+		var star_rgb: Color = hit_cols["star"]
+		var label_rgb: Color = hit_cols["label"]
 		var grow := lerpf(0.72, 1.0, 1.0 - pow(1.0 - clampf(t * 3.0, 0.0, 1.0), 2.0))
 		var r := hit_r * grow
 		var band := maxf(18.0, 30.0 * (hit_r / maxf(hit_r, 1.0)))
@@ -3147,15 +3151,16 @@ class _OverlaySplashFx extends Node2D:
 			var a := -PI * 0.5 + float(i) * PI * 0.25
 			var rr := sr if i % 2 == 0 else sr * 0.26
 			star.append(sc + Vector2(cos(a), sin(a)) * rr)
-		draw_colored_polygon(star, Color(0.827, 0.227, 0.239, fade))
+		draw_colored_polygon(star, Color(star_rgb.r, star_rgb.g, star_rgb.b, fade))
 		var font := ThemeDB.fallback_font
 		var text := "HIT · %d%%" % pct
 		var fs := 15
 		var ts := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
 		var lp := c + Vector2(r * 0.55, -r - band * 0.35 - ts.y)
 		var box := Rect2(lp - Vector2(5, 2), ts + Vector2(10, 6))
-		draw_rect(box, ink)
-		draw_string(font, Vector2(lp.x, lp.y + ts.y - 3.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.988, 1.0, 1.0, fade))
+		var label_box: Color = hit_cols["label_box"]
+		draw_rect(box, Color(label_box.r, label_box.g, label_box.b, fade))
+		draw_string(font, Vector2(lp.x, lp.y + ts.y - 3.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(label_rgb.r, label_rgb.g, label_rgb.b, fade))
 
 
 # ---------------------------------------------------------------- low-cost mode
@@ -3454,9 +3459,10 @@ func _lc_bullet_item(b: Bullet, pos: Vector2, angle: float, radius: float, alpha
 		"sx": radius * float(shape["along"]),
 		"sy": radius * float(shape["side"]),
 		"variant": int(shape.get("variant", 0)),
-		"tint": fx.get("tint", b.color),
+		"tint": _palette_bullet_tint(fx.get("tint", b.color), _bullet_fx_meta(b, fx)),
 		"rim": fx.get("rim_color", Color(0.85, 0.97, 1.0)),
 		"alpha": alpha,
+		"raw_tint": _is_default_water_tint(fx.get("tint", b.color), _bullet_fx_meta(b, fx)),
 	}
 
 
@@ -3475,9 +3481,10 @@ func _lc_drop_item(pos: Vector2, angle: float, radius: float, stretch: float, al
 		"sx": radius * 0.9 * along,
 		"sy": radius * 0.9 / along,
 		"variant": variant,
-		"tint": col,
-		"rim": col.lightened(0.55),
+		"tint": _palette_bullet_tint(col),
+		"rim": _palette_bullet_tint(col).lightened(0.55),
 		"alpha": alpha,
+		"raw_tint": _is_default_water_tint(col),
 	}
 
 
@@ -3725,3 +3732,47 @@ func _update_overlay_low_cost() -> void:
 	if _ov_fx != null:
 		_ov_fx.queue_redraw()
 	_hide_stage_bullet_sprites()
+
+
+## Runtime hit-ring palette. Default hit_ring (#D33A3D) keeps the original look:
+## charcoal ink ring + Bayer band, crimson star, inverted ink label with surface text.
+## A custom hit_ring recolours the main ring, Bayer band, star and label.
+static func _print_hit_colors() -> Dictionary:
+	var ink := IFUITheme.palette_color("ink", IFUITheme.INK)
+	var surf := IFUITheme.palette_color("surface", IFUITheme.SURFACE)
+	var hit := IFUITheme.palette_color("hit_ring", IFUITheme.CRIMSON)
+	var ink_default := ink.to_html(false) == IFUITheme.INK.to_html(false)
+	var surf_default := surf.to_html(false) == IFUITheme.SURFACE.to_html(false)
+	var ring_ink := Color(0.180, 0.180, 0.180) if ink_default else ink
+	var label_text := Color(0.988, 1.0, 1.0) if surf_default else surf
+	if hit.to_html(false) == IFUITheme.CRIMSON.to_html(false):
+		return {"ring": ring_ink, "star": Color(0.827, 0.227, 0.239), "label_box": ring_ink, "label": label_text}
+	return {"ring": hit, "star": hit, "label_box": hit, "label": label_text}
+
+
+const DEFAULT_WATER_TINT := Color("#7fd8ff")
+
+
+## Default (no element override) water bullets: neutral / #7FD8FF / is_default_tint.
+static func _bullet_fx_meta(b: Node, fx: Dictionary) -> Dictionary:
+	if bool(fx.get("is_default_tint", false)):
+		return fx
+	if b != null and b.has_meta("liquid_fx"):
+		var raw: Variant = b.get_meta("liquid_fx")
+		if raw is Dictionary and bool((raw as Dictionary).get("is_default_tint", false)):
+			var merged := fx.duplicate()
+			merged["is_default_tint"] = true
+			return merged
+	return fx
+
+
+static func _is_default_water_tint(tint: Color, fx: Dictionary = {}) -> bool:
+	if bool(fx.get("is_default_tint", false)):
+		return true
+	return tint.to_html(false) == DEFAULT_WATER_TINT.to_html(false)
+
+
+static func _palette_bullet_tint(tint: Color, fx: Dictionary = {}) -> Color:
+	if _is_default_water_tint(tint, fx):
+		return IFUITheme.palette_color("bullet_primary", IFUITheme.CRIMSON)
+	return tint

@@ -367,6 +367,11 @@ func test_bag_slides_in_from_right_and_back_while_paused() -> void:
 	assert_true(get_tree().paused)
 	assert_true(run._bag_panel.visible)
 	await get_tree().create_timer(0.6, true, false, true).timeout
+	# Headless frame timing can leave the final tween step pending.
+	var deadline := Time.get_ticks_msec() + 2000
+	while run._bag_tween != null and run._bag_tween.is_valid() and run._bag_tween.is_running() and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	await get_tree().process_frame
 	assert_almost_eq(run.bag_slide_amount(), 1.0, 0.01, "slide-in animates while tree is paused")
 	var vw := run.get_viewport().get_visible_rect().size.x
 	assert_almost_eq(run._bag_panel.get_global_rect().end.x, vw, 1.0, "open panel sits on the right edge")
@@ -374,6 +379,11 @@ func test_bag_slides_in_from_right_and_back_while_paused() -> void:
 	assert_false(run.backpack_panel_visible())
 	assert_false(get_tree().paused, "closing resumes combat right away")
 	await get_tree().create_timer(0.6, true, false, true).timeout
+	# Headless frame timing can leave the final tween step pending.
+	var close_deadline := Time.get_ticks_msec() + 2000
+	while run._bag_tween != null and run._bag_tween.is_valid() and run._bag_tween.is_running() and Time.get_ticks_msec() < close_deadline:
+		await get_tree().process_frame
+	await get_tree().process_frame
 	assert_almost_eq(run.bag_slide_amount(), 0.0, 0.01, "slide-out")
 	assert_true(run._bag_panel.visible, "closed panel stays laid out off the right edge")
 	assert_gte(run._bag_panel.get_global_rect().position.x, vw - 1.0, "closed panel is off the right edge")

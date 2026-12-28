@@ -10,7 +10,16 @@ var is_elite_gem: bool = false
 var magnet_radius: float = 140.0
 var magnet_speed: float = 520.0
 var pickup_radius: float = 26.0
-var gem_color: Color = Color(0.28, 0.92, 0.72, 1.0)
+## Live palette colour: ordinary gems follow xp_gem, elite gems follow accent_secondary_2,
+## so gems already on the field recolour immediately when the palette changes.
+var gem_color: Color = Color(0.28, 0.92, 0.72, 1.0):
+	get:
+		if is_elite_gem:
+			return IFUITheme.palette_color("accent_secondary_2", IFUITheme.GOLD)
+		return IFUITheme.palette_color("xp_gem", IFUITheme.TERMINAL_GREEN)
+	set(value):
+		_legacy_gem_color = value
+var _legacy_gem_color: Color = Color(0.28, 0.92, 0.72, 1.0)
 var collected: bool = false
 
 var _bob_t: float = 0.0

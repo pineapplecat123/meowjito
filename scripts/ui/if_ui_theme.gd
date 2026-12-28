@@ -109,26 +109,190 @@ const DEFAULT_MOTION := {
 static var _skin: Dictionary = {}
 static var _shader: Shader
 static var _listeners: Array[WeakRef] = []
+static var _tp_script: Variant = null
+static var _tp_checked: bool = false
+static var _tp_connected: bool = false
+static var _palette_overrides: Dictionary = {}
+static var _palette_override_active: bool = false
+static var _palette_revision: int = 0
+
+
+## Lazy, conflict-free bridge to the runtime palette (scripts/ui/theme_palette.gd,
+## owned by the settings work). Absent file -> built-in v5 defaults.
+static func _theme_palette() -> Variant:
+	if not _tp_checked:
+		_tp_checked = true
+		if ResourceLoader.exists("res://scripts/ui/theme_palette.gd"):
+			_tp_script = load("res://scripts/ui/theme_palette.gd")
+	if _tp_script != null and not _tp_connected:
+		_tp_connected = true
+		var cb := Callable(IFUITheme, "_on_palette_changed")
+		if _tp_script.has_method("subscribe"):
+			_tp_script.call("subscribe", cb)
+		elif _tp_script.has_method("connect_changed"):
+			_tp_script.call("connect_changed", cb)
+	return _tp_script
+
+
+static func palette_color(key: String, fallback: Color = Color.WHITE) -> Color:
+	if _palette_overrides.has(key):
+		return _color(_palette_overrides[key])
+	var tp: Variant = _theme_palette()
+	if tp != null and tp.has_method("get_color"):
+		var res: Variant = tp.call("get_color", key)
+		if res is Color:
+			return res
+	return fallback
+
+
+static func palette_float(key: String, fallback: float = 0.0) -> float:
+	if _palette_overrides.has(key):
+		return float(_palette_overrides[key])
+	var tp: Variant = _theme_palette()
+	if tp != null:
+		if key == "cloud_opacity" and tp.has_method("get_cloud_opacity"):
+			return float(tp.call("get_cloud_opacity"))
+		if tp.has_method("get_float"):
+			return float(tp.call("get_float", key))
+	return fallback
+
+
+static func palette_revision() -> int:
+	_theme_palette()
+	return _palette_revision
+
+
+## True when any runtime palette slot differs from the built-in v5 defaults.
+static func palette_is_custom(keys: Array = []) -> bool:
+	var defaults := {
+		"paper": PAPER, "surface": SURFACE, "ink": INK, "muted": MUTED,
+		"accent_primary": CRIMSON, "accent_secondary_1": TERMINAL_GREEN,
+		"accent_secondary_2": GOLD, "accent_secondary_2_light": PALE_STAR,
+		"empty_line": EMPTY_LINE, "shadow": INK, "joystick_knob": INK,
+		"ground_cross": EMPTY_LINE, "bullet_primary": CRIMSON, "hit_ring": CRIMSON,
+		"enemy_tint": INK, "xp_gem": TERMINAL_GREEN,
+	}
+	var check: Array = keys if not keys.is_empty() else defaults.keys()
+	for k in check:
+		var key := str(k)
+		if not defaults.has(key):
+			continue
+		var cur := palette_color(key, defaults[key])
+		var d: Color = defaults[key]
+		if cur.to_html(false) != d.to_html(false):
+			return true
+	return false
+
+
+static func set_palette_override(overrides: Dictionary) -> void:
+	_palette_overrides = overrides.duplicate(true)
+	_palette_override_active = true
+	_on_palette_changed()
+
+
+static func clear_palette_override() -> void:
+	_palette_overrides.clear()
+	_palette_override_active = false
+	_on_palette_changed()
+
+
+static func _on_palette_changed() -> void:
+	_palette_revision += 1
+	_refresh()
+
+
+static func _runtime_style(kind: String) -> Dictionary:
+	var base: Dictionary = DEFAULT_STYLES.get(kind, DEFAULT_STYLES["empty"]).duplicate(true)
+	var ink := palette_color("ink", INK)
+	var surf := palette_color("surface", SURFACE)
+	var prim := palette_color("accent_primary", CRIMSON)
+	var sec1 := palette_color("accent_secondary_1", TERMINAL_GREEN)
+	var sec2 := palette_color("accent_secondary_2", GOLD)
+	var sec2l := palette_color("accent_secondary_2_light", PALE_STAR)
+	var empty_c := palette_color("empty_line", EMPTY_LINE)
+	var ink_default := ink.to_html(false) == INK.to_html(false)
+	match kind:
+		"carrier":
+			base["colors"] = [ink, ink, ink, ink]
+			base["accent"] = ink
+			base["text"] = surf
+			base["border"] = ink
+		"modifier":
+			base["colors"] = [surf, surf, surf, surf]
+			base["accent"] = ink
+			base["text"] = ink
+			base["border"] = ink
+		"burst":
+			base["colors"] = [prim, prim, prim, prim]
+			base["accent"] = prim
+			base["text"] = surf
+			base["border"] = ink
+		"hook":
+			base["colors"] = [sec2l, sec2, sec2, sec2]
+			base["accent"] = sec2
+			base["text"] = INK_SMALL if ink_default else ink
+			base["border"] = ink
+		"host":
+			base["accent"] = ink
+			base["text"] = ink
+			base["border"] = ink
+		"pointer":
+			base["accent"] = sec1
+			base["text"] = ink
+			base["bracket"] = sec1
+		_:
+			base["accent"] = empty_c
+			base["text"] = empty_c
+			base["border"] = empty_c
+	return base
 
 
 static func style(kind: String) -> Dictionary:
-	var result: Dictionary = DEFAULT_STYLES.get(kind, DEFAULT_STYLES["empty"])
+	var result: Dictionary = _runtime_style(kind)
 	var overrides: Dictionary = _skin.get("styles", {})
 	if overrides.has(kind):
-		result = result.duplicate()
 		result.merge(overrides[kind], true)
 	return result
 
 
 static func palette(name: String) -> Array:
 	var overrides: Dictionary = _skin.get("palettes", {})
-	return overrides.get(name, PALETTES.get(name, PALETTES["green"]))
+	if overrides.has(name):
+		return overrides[name]
+	var surf_hex := "#" + palette_color("surface", SURFACE).to_html(false)
+	var ink := palette_color("ink", INK)
+	return [surf_hex, surf_hex, surf_hex, int(round(ink.r * 255.0)), int(round(ink.g * 255.0)), int(round(ink.b * 255.0)), 0.0, 0.0]
 
 
 static func motion(name: String) -> Color:
 	var overrides: Dictionary = _skin.get("motion", {})
-	var value: Variant = overrides.get(name, DEFAULT_MOTION.get(name, Color.WHITE))
-	return _color(value)
+	if overrides.has(name):
+		return _color(overrides[name])
+	var ink := palette_color("ink", INK)
+	var surf := palette_color("surface", SURFACE)
+	var prim := palette_color("accent_primary", CRIMSON)
+	var sec1 := palette_color("accent_secondary_1", TERMINAL_GREEN)
+	var sec2 := palette_color("accent_secondary_2", GOLD)
+	match name:
+		"gold", "drop_gold":
+			return sec2
+		"cyan":
+			return sec1
+		"red_gold", "pulse", "burst", "ammo_start", "ammo_end", "ding_text", "ding_star":
+			return prim
+		"spark", "drop", "badge_border", "badge_text":
+			return ink
+		"badge":
+			return surf
+		"ammo_shine", "ding_outline", "hook_sweep":
+			return Color(surf.r, surf.g, surf.b, 0.9)
+		"pop_sweep":
+			return Color(surf.r, surf.g, surf.b, 0.85)
+		"ding_flash":
+			return Color(prim.r, prim.g, prim.b, 0.08)
+		"title_shine":
+			return Color(sec2.r, sec2.g, sec2.b, 0.30)
+	return _color(DEFAULT_MOTION.get(name, Color.WHITE))
 
 
 static func _color(value: Variant) -> Color:
@@ -197,6 +361,9 @@ static func apply_chip(mat: ShaderMaterial, kind: String, palette_name: String, 
 	mat.set_shader_parameter("skin_glow2", glow2)
 	mat.set_shader_parameter("skin_glow2_radius", radius2)
 	mat.set_shader_parameter("skin_bracket", _color(st.get("bracket", st["border"])))
+	mat.set_shader_parameter("u_ink", palette_color("ink", INK))
+	mat.set_shader_parameter("u_surface", palette_color("surface", SURFACE))
+	mat.set_shader_parameter("u_empty_line", palette_color("empty_line", EMPTY_LINE))
 
 
 const SHADER_CODE := '''shader_type canvas_item;
@@ -229,10 +396,9 @@ uniform vec4 pulse_color : source_color = vec4(1.0, 0.92, 0.55, 1.0);
 uniform float sweep = -1.0;
 uniform vec4 sweep_color : source_color = vec4(1.0);
 
-const vec3 INK = vec3(0.180392, 0.180392, 0.180392);
-const vec3 PAPER_WHITE = vec3(0.988235, 1.0, 1.0);
-const vec3 PALE_STAR = vec3(0.945098, 0.921569, 0.694118);
-const vec3 GOLD = vec3(0.8, 0.701961, 0.337255);
+uniform vec4 u_ink : source_color = vec4(0.180392, 0.180392, 0.180392, 1.0);
+uniform vec4 u_surface : source_color = vec4(0.988235, 1.0, 1.0, 1.0);
+uniform vec4 u_empty_line : source_color = vec4(0.74902, 0.72549, 0.643137, 1.0);
 
 void vertex() {
 	p = VERTEX;
@@ -308,7 +474,7 @@ void fragment() {
 		float t = clamp(p.x / max(box.x, 0.001), 0.0, 1.0);
 		float dens = smoothstep(0.18, 0.96, t);
 		float gold = step(bayer4(p / grain), dens);
-		fill = vec4(mix(PALE_STAR, GOLD, gold), 1.0);
+		fill = vec4(mix(c0.rgb, c1.rgb, gold), 1.0);
 	} else if (kind == 4) {
 		fill = vec4(c0.rgb, 0.0);
 	} else if (kind == 5) {
@@ -345,7 +511,7 @@ void fragment() {
 		float arm = display_mode == 0 ? 5.0 : 8.0;
 		bool hl = e.y >= -0.3 && e.y <= lw && e.x >= -0.3 && e.x <= arm;
 		bool vl = e.x >= -0.3 && e.x <= lw && e.y >= -0.3 && e.y <= arm;
-		if ((hl || vl) && d < aa) fill = vec4(INK, 1.0);
+		if ((hl || vl) && d < aa) fill = vec4(u_ink.rgb, 1.0);
 	}
 
 	if (kind == 5) {
@@ -364,16 +530,16 @@ void fragment() {
 		vec2 c = vec2(box.x * notch + 4.2 * unit, box.y * 0.5);
 		float dd = length(p - c) - 3.0 * unit;
 		float dot_in = 1.0 - smoothstep(-aa * 0.35, aa * 0.35, dd);
-		fill = over(fill, vec4(INK, dot_in));
+		fill = over(fill, vec4(u_ink.rgb, dot_in));
 	}
 
 	if (kind == 6) {
 		float dd = length(p - box * 0.5) - 2.5 * unit;
 		float dot_in = 1.0 - smoothstep(-aa * 0.35, aa * 0.35, dd);
-		fill = over(fill, vec4(0.749, 0.725, 0.643, dot_in));
+		fill = over(fill, vec4(u_empty_line.rgb, dot_in));
 	}
 
-	if (flash > 0.0) fill = over(fill, vec4(PAPER_WHITE, flash * 0.6 * fill.a));
+	if (flash > 0.0) fill = over(fill, vec4(u_surface.rgb, flash * 0.6 * fill.a));
 	if (pulse > 0.0) {
 		fill = over(fill, vec4(pulse_color.rgb, pulse * 0.30 * max(fill.a, 0.6)));
 	}

@@ -45,7 +45,43 @@ static func enemy_visual_id(enemy: Node) -> String:
 	return ""
 
 
+## Runtime palette signature: rebake cached textures when enemy_tint / surface /
+## paper / accent_primary change.
+static var _palette_sig_cache: String = ""
+
+
+static func _palette_sig() -> String:
+	var parts := PackedStringArray()
+	for key in ["enemy_tint", "surface", "paper", "accent_primary"]:
+		var fallback := IFUITheme.INK
+		if key == "surface":
+			fallback = IFUITheme.SURFACE
+		elif key == "paper":
+			fallback = IFUITheme.PAPER
+		elif key == "accent_primary":
+			fallback = IFUITheme.CRIMSON
+		parts.append(IFUITheme.palette_color(key, fallback).to_html(false))
+	var sig := "|".join(parts)
+	if sig != _palette_sig_cache:
+		_palette_sig_cache = sig
+		clear_cache()
+	return sig
+
+
+static func _print_ink() -> Color:
+	return IFUITheme.palette_color("enemy_tint", PRINT_INK)
+
+
+static func _print_white() -> Color:
+	return IFUITheme.palette_color("surface", PRINT_WHITE)
+
+
+static func _print_crimson() -> Color:
+	return IFUITheme.palette_color("accent_primary", PRINT_CRIMSON)
+
+
 static func get_texture(enemy_id: String, is_elite: bool = false, asleep: bool = false) -> Texture2D:
+	_palette_sig()
 	var key := "%s|%d|%d" % [enemy_id, 1 if is_elite else 0, 1 if asleep else 0]
 	if _cache.has(key):
 		return _cache[key] as Texture2D
@@ -55,6 +91,7 @@ static func get_texture(enemy_id: String, is_elite: bool = false, asleep: bool =
 
 
 static func get_elite_aura_texture() -> Texture2D:
+	_palette_sig()
 	if _elite_ring_tex != null:
 		return _elite_ring_tex
 	var sz := 96
@@ -67,11 +104,11 @@ static func get_elite_aura_texture() -> Texture2D:
 			var d := p.length() / max_r
 			# v5: crisp charcoal ink ring with a Bayer dithered inner band.
 			if d >= 0.76 and d <= 0.86:
-				img.set_pixel(x, y, PRINT_INK)
+				img.set_pixel(x, y, _print_ink())
 			elif d > 0.56 and d < 0.76:
 				var dens := (0.76 - d) / 0.20 * 0.6
 				if bayer_threshold(x, y) < dens:
-					img.set_pixel(x, y, PRINT_INK)
+					img.set_pixel(x, y, _print_ink())
 	_elite_ring_tex = ImageTexture.create_from_image(img)
 	return _elite_ring_tex
 
@@ -255,13 +292,16 @@ static func _apply_print_style(img: Image, is_elite: bool, boss_mark: bool) -> v
 	var body_h := float(max_y - min_y)
 	var out := Image.create(w, h, false, Image.FORMAT_RGBA8)
 	var r2 := INK_RADIUS * INK_RADIUS
+	var ink_c := _print_ink()
+	var white_c := _print_white()
+	var crimson_c := _print_crimson()
 	for y in h:
 		for x in w:
 			var src := img.get_pixel(x, y)
 			if solid[y * w + x] == 0:
 				if src.a > 0.01:
 					# Soft fringe becomes a crisp ink edge.
-					out.set_pixel(x, y, Color(PRINT_INK.r, PRINT_INK.g, PRINT_INK.b, 1.0 if src.a >= 0.25 else 0.0))
+					out.set_pixel(x, y, Color(ink_c.r, ink_c.g, ink_c.b, 1.0 if src.a >= 0.25 else 0.0))
 				continue
 			var edge := false
 			for dy in range(-INK_RADIUS, INK_RADIUS + 1):
@@ -276,22 +316,22 @@ static func _apply_print_style(img: Image, is_elite: bool, boss_mark: bool) -> v
 						edge = true
 						break
 			var lum := src.r * 0.299 + src.g * 0.587 + src.b * 0.114
-			var col := PRINT_WHITE
+			var col := white_c
 			if edge:
-				col = PRINT_INK
+				col = ink_c
 			elif lum < 0.30:
-				col = PRINT_INK
+				col = ink_c
 			else:
 				var rel := (float(y) - float(min_y)) / body_h
 				# Lower crescent: density grows toward the bottom.
 				var dens := clampf((rel - 0.52) / 0.42, 0.0, 1.0) * 0.85
 				if dens > 0.0 and bayer_threshold(x, y) < dens:
-					col = PRINT_INK
+					col = ink_c
 			# Boss / sin aura rings and crowns: crimson marker.
 			if boss_mark and not edge and src.r > 0.85 and src.g < 0.45 and src.b < 0.40:
-				col = PRINT_CRIMSON
+				col = crimson_c
 			if boss_mark and float(y) < float(min_y) + body_h * 0.22 and src.r > 0.75 and src.g > 0.55 and src.b < 0.55 and lum > 0.5:
-				col = PRINT_CRIMSON if src.r > src.g + 0.05 else col
+				col = crimson_c if src.r > src.g + 0.05 else col
 			out.set_pixel(x, y, Color(col.r, col.g, col.b, 1.0))
 	for y in h:
 		for x in w:
