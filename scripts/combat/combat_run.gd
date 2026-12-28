@@ -175,8 +175,9 @@ func _build_world() -> void:
 	var liquid_field := BulletLiquidField.new()
 	liquid_field.name = "LiquidField"
 	_bullets.add_child(liquid_field)
-	# Gameplay uses the low-overhead liquid bullets (analytic teardrop + sprite batch).
-	liquid_field.low_cost_mode = true
+	# Gameplay uses the low-overhead liquid bullets (analytic teardrop + sprite batch)
+	# unless the player turned on 「高级子弹」 in Settings (saved setting).
+	liquid_field.low_cost_mode = not GameSettings.load_advanced_liquid_fx()
 
 
 func _build_player() -> void:
@@ -801,6 +802,10 @@ func _build_settings_ui() -> void:
 	settings_ui.set_cloud_effect_enabled(cloud_on)
 	_apply_cloud_effect(cloud_on)
 	settings_ui.cloud_effect_toggled.connect(_on_cloud_effect_toggled)
+	var advanced_liquid := GameSettings.load_advanced_liquid_fx()
+	settings_ui.set_advanced_liquid_fx_enabled(advanced_liquid)
+	_apply_advanced_liquid_fx(advanced_liquid)
+	settings_ui.advanced_liquid_fx_toggled.connect(_on_advanced_liquid_fx_toggled)
 	settings_ui.opened.connect(_sync_pause)
 	settings_ui.closed.connect(_sync_pause)
 
@@ -808,6 +813,24 @@ func _build_settings_ui() -> void:
 func _on_cloud_effect_toggled(enabled: bool) -> void:
 	_apply_cloud_effect(enabled)
 	GameSettings.save_cloud_effect(enabled)
+
+
+func _on_advanced_liquid_fx_toggled(enabled: bool) -> void:
+	_apply_advanced_liquid_fx(enabled)
+	GameSettings.save_advanced_liquid_fx(enabled)
+
+
+## 「高级子弹」开 = 高质量软体 / metaball 液体弹；关 = 低开销液体弹。切换立即生效（所有模式共用同一个 LiquidField）。
+func _apply_advanced_liquid_fx(enabled: bool) -> void:
+	var field := liquid_field_or_null()
+	if field != null:
+		field.set_low_cost_mode(not enabled)
+
+
+func liquid_field_or_null() -> BulletLiquidField:
+	if _bullets == null:
+		return null
+	return _bullets.get_node_or_null("LiquidField") as BulletLiquidField
 
 
 func _apply_cloud_effect(enabled: bool) -> void:

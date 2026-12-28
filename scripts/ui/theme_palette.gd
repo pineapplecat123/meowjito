@@ -8,7 +8,7 @@ class_name ThemePalette
 const SECTION := "palette"
 const KEY_CLOUD_OPACITY := "cloud_opacity"
 const CLOUD_OPACITY_MIN := 0.0
-const CLOUD_OPACITY_MAX := 0.30
+const CLOUD_OPACITY_MAX := 1.0
 const DEFAULT_CLOUD_OPACITY := 0.10
 
 const COLOR_KEYS: Array[String] = [

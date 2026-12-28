@@ -192,3 +192,36 @@ func test_settings_button_not_covered_by_open_backpack() -> void:
 	assert_not_null(panel)
 	var r := run.settings_ui.settings_button().get_global_rect()
 	assert_false(r.intersects(panel.get_global_rect()), "open backpack drawer does not cover 设置")
+
+
+func _cloud_sea_visible(run: CombatRun) -> bool:
+	var root := run.perspective_stage.find_child("Clouds3D", true, false) as Node3D
+	return root != null and root.visible
+
+
+func _check_cloud_toggle_drives_3d_sea(run: CombatRun, mode: String) -> void:
+	var stage := run.perspective_stage
+	assert_not_null(stage, mode + ": stage exists")
+	var toggle := run.settings_ui.find_child("CloudEffectToggle", true, false) as Button
+	assert_not_null(toggle)
+	assert_false(_cloud_sea_visible(run), mode + ": default paper ground, 3D cloud sea hidden")
+	run.settings_ui.open_panel()
+	toggle.pressed.emit()
+	await _frames(3)
+	assert_true(stage.is_cloud_effect_enabled(), mode + ": stage cloud effect on")
+	assert_true(_cloud_sea_visible(run), mode + ": turning 云效果 ON shows the 3D cloud sea")
+	assert_gt(stage.visible_cloud_count(), 0, mode + ": 3D clouds populated")
+	toggle.pressed.emit()
+	await _frames(3)
+	assert_false(stage.is_cloud_effect_enabled(), mode + ": stage cloud effect off")
+	assert_false(_cloud_sea_visible(run), mode + ": turning it OFF hides the 3D cloud sea again")
+	run.settings_ui.close_panel()
+
+
+func test_cloud_effect_toggle_actually_shows_3d_cloud_sea_in_if_and_sandbox() -> void:
+	var run := _main_run()
+	await _frames(4)
+	await _check_cloud_toggle_drives_3d_sea(run, "infinite firepower")
+	run.enter_sandbox()
+	await _frames(4)
+	await _check_cloud_toggle_drives_3d_sea(run, "sandbox")

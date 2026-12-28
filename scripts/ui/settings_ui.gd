@@ -2,12 +2,14 @@ extends CanvasLayer
 class_name SettingsUI
 
 ## 「设置」按钮 + 设置面板：v5 纸墨风双标签页（常规｜配色）。
-## 「常规」保留「云效果」开关；「配色」暴露 ThemePalette 的 16 个颜色槽 + 淡云透明度，
+## 「常规」保留「云效果」开关，并提供「高级子弹」开关（默认关 = 低开销液体弹）。
+## 「配色」暴露 ThemePalette 的 16 个颜色槽 + 淡云透明度，
 ## 支持实时预览、HSL 滑条 + #HEX 直填、预设切换、恢复默认、一键复制色板与本地持久化。
 ## 面板打开时暂停游戏；自身 PROCESS_MODE_ALWAYS，暂停时仍可点击。
 ## 关闭后发出 closed，由 CombatRun 按当前状态重新判断暂停，本来就暂停的不会被恢复。
 
 signal cloud_effect_toggled(enabled: bool)
+signal advanced_liquid_fx_toggled(enabled: bool)
 signal opened
 signal closed
 
@@ -26,6 +28,8 @@ var _title: Label
 var _toggle: Button
 var _close: Button
 var _cloud_enabled: bool = false
+var _liquid_toggle: Button
+var _advanced_liquid: bool = false
 
 var _tab_buttons: Dictionary = {}
 var _general_page: Control
@@ -217,6 +221,7 @@ func _build_panel() -> void:
 	vbox.add_child(_close)
 
 	_refresh_toggle()
+	_refresh_liquid_toggle()
 	_apply_panel_style()
 	set_tab(TAB_GENERAL)
 
@@ -241,6 +246,29 @@ func _build_general_page(vbox: VBoxContainer) -> void:
 	_toggle.custom_minimum_size = Vector2(150, 72)
 	row.add_child(_toggle)
 	_toggle.pressed.connect(_on_toggle_pressed)
+
+	var lrow := HBoxContainer.new()
+	lrow.name = "AdvancedLiquidRow"
+	lrow.add_theme_constant_override("separation", 16)
+	_general_page.add_child(lrow)
+	var ltext := VBoxContainer.new()
+	ltext.name = "AdvancedLiquidText"
+	ltext.add_theme_constant_override("separation", 2)
+	ltext.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ltext.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	lrow.add_child(ltext)
+	var llabel := _make_label("高级子弹", 30, _ink())
+	llabel.name = "AdvancedLiquidLabel"
+	ltext.add_child(llabel)
+	var lsub := _make_label("开启高质量流体渲染（关闭省电）", 19, _muted())
+	lsub.name = "AdvancedLiquidSubtitle"
+	ltext.add_child(lsub)
+	_liquid_toggle = _make_button("", 30)
+	_liquid_toggle.name = "AdvancedLiquidToggle"
+	_liquid_toggle.custom_minimum_size = Vector2(150, 72)
+	_liquid_toggle.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	lrow.add_child(_liquid_toggle)
+	_liquid_toggle.pressed.connect(_on_liquid_toggle_pressed)
 
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -836,6 +864,13 @@ func _apply_panel_style() -> void:
 		var cl := _general_page.find_child("CloudLabel", true, false) as Label
 		if cl != null:
 			cl.add_theme_color_override("font_color", ink)
+		var ll := _general_page.find_child("AdvancedLiquidLabel", true, false) as Label
+		if ll != null:
+			ll.add_theme_color_override("font_color", ink)
+		var ls := _general_page.find_child("AdvancedLiquidSubtitle", true, false) as Label
+		if ls != null:
+			ls.add_theme_color_override("font_color", _muted())
+	_refresh_liquid_toggle()
 	if _reset_button != null:
 		_style_ink_button(_reset_button)
 	if _copy_button != null:
@@ -856,19 +891,46 @@ func _style_slider(sl: HSlider) -> void:
 
 
 func _refresh_toggle() -> void:
-	if _toggle == null:
+	_style_toggle(_toggle, _cloud_enabled)
+
+
+func _refresh_liquid_toggle() -> void:
+	_style_toggle(_liquid_toggle, _advanced_liquid)
+
+
+func _style_toggle(btn: Button, on: bool) -> void:
+	if btn == null:
 		return
-	_toggle.text = "开" if _cloud_enabled else "关"
+	btn.text = "开" if on else "关"
 	var ink := _ink()
-	var sb := _flat(_accent() if _cloud_enabled else _surface(), ink, 2)
+	var sb := _flat(_accent() if on else _surface(), ink, 2)
 	var sb_hover := _flat(sb.bg_color.lerp(ink, 0.12), ink, 2)
 	for st in ["normal", "focus"]:
-		_toggle.add_theme_stylebox_override(st, sb)
-	_toggle.add_theme_stylebox_override("hover", sb_hover)
-	_toggle.add_theme_stylebox_override("pressed", sb_hover)
-	var fg := _surface() if _cloud_enabled else ink
+		btn.add_theme_stylebox_override(st, sb)
+	btn.add_theme_stylebox_override("hover", sb_hover)
+	btn.add_theme_stylebox_override("pressed", sb_hover)
+	var fg := _surface() if on else ink
 	for k in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
-		_toggle.add_theme_color_override(k, fg)
+		btn.add_theme_color_override(k, fg)
+
+
+func set_advanced_liquid_fx_enabled(enabled: bool) -> void:
+	_advanced_liquid = enabled
+	_refresh_liquid_toggle()
+
+
+func advanced_liquid_fx_enabled() -> bool:
+	return _advanced_liquid
+
+
+func advanced_liquid_toggle() -> Button:
+	return _liquid_toggle
+
+
+func _on_liquid_toggle_pressed() -> void:
+	_advanced_liquid = not _advanced_liquid
+	_refresh_liquid_toggle()
+	advanced_liquid_fx_toggled.emit(_advanced_liquid)
 
 
 func set_cloud_effect_enabled(enabled: bool) -> void:

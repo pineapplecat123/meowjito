@@ -77,7 +77,11 @@ func test_set_color_and_set_hex_validation() -> void:
 	assert_eq(ThemePalette.get_hex("ink"), "#010203", "invalid hex keeps previous color")
 	assert_false(ThemePalette.set_hex("not_a_slot", "#FFFFFF", false))
 	ThemePalette.set_float("cloud_opacity", 0.9, false)
-	assert_almost_eq(ThemePalette.get_float("cloud_opacity"), 0.30, 0.0001, "clamped to 0.30")
+	assert_almost_eq(ThemePalette.get_float("cloud_opacity"), 0.9, 0.0001, "0.90 is within the 0..1 range")
+	ThemePalette.set_float("cloud_opacity", 1.0, false)
+	assert_almost_eq(ThemePalette.get_float("cloud_opacity"), 1.0, 0.0001, "can be set up to 1.00")
+	ThemePalette.set_float("cloud_opacity", 1.5, false)
+	assert_almost_eq(ThemePalette.get_float("cloud_opacity"), 1.0, 0.0001, "clamped to 1.00")
 	ThemePalette.set_float("cloud_opacity", -1.0, false)
 	assert_almost_eq(ThemePalette.get_float("cloud_opacity"), 0.0, 0.0001, "clamped to 0.00")
 
@@ -257,7 +261,8 @@ func test_settings_dual_tabs_and_palette_controls() -> void:
 		assert_not_null(ui.find_child("RowButton_%s" % key, true, false), "row for %s" % key)
 	var cloud := ui.find_child("CloudOpacitySlider", true, false) as HSlider
 	assert_not_null(cloud)
-	assert_almost_eq(cloud.max_value, 0.30, 0.0001)
+	assert_almost_eq(cloud.max_value, 1.0, 0.0001, "cloud opacity slider goes up to 1.00")
+	assert_almost_eq(cloud.step, 0.01, 0.0001)
 	assert_eq((ui.find_child("CloudOpacityValue", true, false) as Label).text, "10%")
 	for pid in ["default", "mono", "terminal"]:
 		assert_not_null(ui.find_child("Preset_%s" % pid, true, false))
