@@ -2517,6 +2517,59 @@ func _hide_stage_bullet_sprites() -> void:
 		var spr: Variant = bv.get("sprite")
 		if spr is Sprite3D:
 			(spr as Sprite3D).visible = false
+	_sync_bullet_ground_shadows()
+
+
+## v3: bullet ground shadows follow the flight squash/stretch and stay light.
+## The stage lays out one shadow disc per visible bullet (same child order), so
+## mirror that order here and scale the disc on the ground X (screen horizontal)
+## and Z (screen vertical) axes by the bullet's own sx / sy. Runs right before
+## draw, after the stage has reset each disc to its round base scale.
+const LC_BULLET_SHADOW_ALPHA := 0.30 ## was 0.55 on the shared disc material
+
+func _sync_bullet_ground_shadows() -> void:
+	if not perspective_overlay_active() or not low_cost_mode:
+		return
+	var pool: Variant = _pstage.get("_bullet_pool")
+	if typeof(pool) != TYPE_ARRAY:
+		return
+	var host: Node = get_parent()
+	if host == null:
+		return
+	var idx := 0
+	for n in host.get_children():
+		if not (n is Bullet):
+			continue
+		var b := n as Bullet
+		if not b.visible:
+			continue
+		if idx >= (pool as Array).size():
+			break
+		var bv: Variant = (pool as Array)[idx]
+		idx += 1
+		if bv == null:
+			continue
+		var sh: Variant = bv.get("shadow")
+		if not (sh is MeshInstance3D):
+			continue
+		var shadow := sh as MeshInstance3D
+		var r := maxf(6.0, b.radius)
+		var ws: Variant = _pstage.get("WORLD_SCALE")
+		var world_scale := float(ws) if typeof(ws) == TYPE_FLOAT else 1.0
+		var base := (r * 1.8) * world_scale
+		var sx := 1.0
+		var sy := 1.0
+		var st: Dictionary = _vis.get(b.get_instance_id(), {})
+		var shape: Variant = st.get("shape", null)
+		if shape is Dictionary:
+			sx = float((shape as Dictionary).get("sx", 1.0))
+			sy = float((shape as Dictionary).get("sy", 1.0))
+		shadow.scale = Vector3(base * sx, 1.0, base * sy)
+		var mat := shadow.material_override as StandardMaterial3D
+		if mat != null and not is_equal_approx(mat.albedo_color.a, LC_BULLET_SHADOW_ALPHA):
+			var c := mat.albedo_color
+			c.a = LC_BULLET_SHADOW_ALPHA
+			mat.albedo_color = c
 
 
 ## SubViewport pixels -> root viewport (canvas) pixels, in case the stage's

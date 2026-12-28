@@ -555,7 +555,67 @@ func test_retro_atlas_has_binary_edges_print_ink_and_dither() -> void:
 	var code := (renderer.material.shader as Shader).code
 	assert_true(code.contains("vec3 ink = vec3(22.0 / 255.0);"), "outline is exact print ink #161616")
 	assert_true(code.contains("if (t.a < 0.5)"), "filtered coverage cannot create a soft outer halo")
-	assert_true(code.contains("COLOR = vec4(col, 1.0);"), "rendered print pixels are fully opaque")
+	assert_false(code.contains("COLOR = vec4(col, 1.0);"), "water beads are no longer forced fully opaque")
+
+
+func _shader_const(code: String, name: String) -> float:
+	var re := RegEx.new()
+	re.compile("const float " + name + " = ([0-9.]+);")
+	var m := re.search(code)
+	return float(m.get_string(1)) if m != null else -1.0
+
+
+func test_water_beads_are_translucent_with_clear_centre_and_thicker_rim() -> void:
+	var renderer := LiquidLowCostRenderer.new()
+	renderer.ensure_atlas()
+	var code := (renderer.material.shader as Shader).code
+	var centre := _shader_const(code, "CENTER_ALPHA")
+	var rim := _shader_const(code, "RIM_ALPHA")
+	var outline := _shader_const(code, "OUTLINE_ALPHA")
+	var highlight := _shader_const(code, "HIGHLIGHT_ALPHA")
+	assert_between(centre, 0.40, 0.52, "centre of the bead is clearly see-through")
+	assert_between(rim, 0.78, 0.88, "inner rim thickens like a glass water bead")
+	assert_lt(centre, rim, "centre is more transparent than the rim")
+	assert_between(outline, 0.85, 0.92, "ink outline keeps print readability but is slightly translucent")
+	assert_almost_eq(highlight, 0.95, 0.011, "upper-left highlight stays crisp and bright")
+	assert_true(code.contains("caustic"), "lower-right caustic crescent is drawn")
+	assert_true(code.contains("COLOR = vec4(col, out_a * body_col.a);"), "bead opacity is written to the output alpha")
+	assert_true(code.contains("mix(body_col.rgb, ink, 0.10)"), "cel shadow is lightened for a see-through bead")
+	assert_eq(code.count("texture("), 1, "translucent bead still uses one texture tap")
+
+
+func test_ground_shadow_follows_bullet_squash_and_is_lighter() -> void:
+	var w := _stage_world(true)
+	var field: BulletLiquidField = w["field"]
+	var stage: Node = w["stage"]
+	var b := _spawn(w["root"], Vector2(200, 200), Vector2.RIGHT * 300.0)
+	var pool: Array = stage.get("_bullet_pool")
+	var saw_tall := false
+	var saw_wide := false
+	var elapsed := 0.0
+	while elapsed < 1.2:
+		field._sync_field(DT)
+		elapsed += DT
+		await get_tree().process_frame
+		field._hide_stage_bullet_sprites()
+		if pool.is_empty():
+			continue
+		var shadow: MeshInstance3D = pool[0].shadow
+		var shape: Dictionary = field._vis[b.get_instance_id()]["shape"]
+		var sx := float(shape["sx"])
+		var sy := float(shape["sy"])
+		var base := maxf(6.0, b.radius) * 1.8 * float(stage.get("WORLD_SCALE"))
+		assert_almost_eq(shadow.scale.x / base, sx, 0.001, "shadow width follows bullet sx")
+		assert_almost_eq(shadow.scale.z / base, sy, 0.001, "shadow depth follows bullet sy")
+		if sy > 1.12:
+			saw_tall = true
+		if sx > 1.12:
+			saw_wide = true
+		var mat := shadow.material_override as StandardMaterial3D
+		assert_almost_eq(mat.albedo_color.a, BulletLiquidField.LC_BULLET_SHADOW_ALPHA, 0.001, "bullet shadow is lightened")
+	assert_true(saw_tall, "shadow narrows when the bullet is squeezed into a tall ellipse")
+	assert_true(saw_wide, "shadow widens when the bullet is squeezed into a wide ellipse")
+	assert_lt(BulletLiquidField.LC_BULLET_SHADOW_ALPHA, 0.55, "bullet shadow is lighter than the old 0.55")
 
 
 func test_runtime_colours_map_to_distinct_retro_inks() -> void:
