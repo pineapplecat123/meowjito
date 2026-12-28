@@ -3283,17 +3283,46 @@ func _prune_fx_cache(live_ids: Dictionary) -> void:
 			_fx_cache.erase(id)
 
 
-## Round water bullet with an elastic squash-and-stretch breathing cycle in flight.
-## Screen axes: the cycle squeezes left/right (tall ellipse), relaxes to a circle,
-## squeezes top/bottom (wide ellipse), then relaxes to a circle again.
-## sx * sy == 1, preserving the projected area throughout the deformation.
-const LC_BREATH_HZ := 2.3 ## full cycle ~0.435 s
-const LC_BREATH_PEAK := 1.38 ## peak axis stretch; long/short axis ratio ~1.90
+## Round water bullet with a damped elastic squash-and-stretch in flight.
+## Screen axes: left/right squeeze (tall ellipse) -> circle -> top/bottom squeeze
+## (wide ellipse) -> circle. sx * sy == 1, preserving the projected area.
+## Both amplitude and frequency start high at the muzzle and decay exponentially,
+## so the bullet jitters fast and wide right after firing, then slows down and
+## settles into a gentle, soft wobble. Every bullet starts at age 0 (phase 0),
+## so the muzzle moment is always a clean circle that begins the fast jitter.
+const LC_BREATH_AMP_MUZZLE := 0.20 ## peak axis stretch exp(0.20) ~ 1.221x, ratio ~1.49
+const LC_BREATH_AMP_TAIL := 0.06 ## late axis stretch exp(0.06) ~ 1.062x, ratio ~1.13
+const LC_BREATH_AMP_DECAY := 3.4 ## amplitude decay rate (1/s)
+const LC_BREATH_FREQ_MUZZLE := 4.2 ## Hz at the muzzle
+const LC_BREATH_FREQ_TAIL := 1.3 ## Hz late in flight
+const LC_BREATH_FREQ_DECAY := 3.0 ## frequency decay rate (1/s)
+
+
+## Log-amplitude envelope at flight age t.
+static func lc_breath_amp(age: float) -> float:
+	var t := maxf(age, 0.0)
+	return LC_BREATH_AMP_TAIL + (LC_BREATH_AMP_MUZZLE - LC_BREATH_AMP_TAIL) * exp(-LC_BREATH_AMP_DECAY * t)
+
+
+## Instantaneous angular frequency (rad/s) at flight age t.
+static func lc_breath_omega(age: float) -> float:
+	var t := maxf(age, 0.0)
+	var w_m := TAU * LC_BREATH_FREQ_MUZZLE
+	var w_t := TAU * LC_BREATH_FREQ_TAIL
+	return w_t + (w_m - w_t) * exp(-LC_BREATH_FREQ_DECAY * t)
+
+
+## Analytic integral of lc_breath_omega from 0 to t: strictly increasing.
+static func lc_breath_phase(age: float) -> float:
+	var t := maxf(age, 0.0)
+	var w_m := TAU * LC_BREATH_FREQ_MUZZLE
+	var w_t := TAU * LC_BREATH_FREQ_TAIL
+	return w_t * t + (w_m - w_t) / LC_BREATH_FREQ_DECAY * (1.0 - exp(-LC_BREATH_FREQ_DECAY * t))
 
 
 ## Screen-axis scale factors at a flight age. phase 0 keeps the spawn circular.
 static func lc_breath_scale(age: float, phase: float = 0.0) -> Vector2:
-	var k := exp(log(LC_BREATH_PEAK) * sin(TAU * LC_BREATH_HZ * maxf(age, 0.0) + phase))
+	var k := exp(lc_breath_amp(age) * sin(lc_breath_phase(age) + phase))
 	return Vector2(1.0 / k, k)
 
 

@@ -91,22 +91,36 @@ func test_low_cost_allocates_zero_slime_blobs() -> void:
 	assert_eq(field.soft_blob_count(), 32, "full mode still seeds soft blobs (budget 32)")
 
 
+func _breath_peak_axis(t0: float, t1: float) -> float:
+	var peak := 1.0
+	var t := t0
+	while t <= t1:
+		var s := BulletLiquidField.lc_breath_scale(t)
+		peak = maxf(peak, maxf(maxf(s.x, s.y), 1.0))
+		t += 0.002
+	return peak
+
+
 func test_water_bullets_breathe_between_circle_and_long_ellipses() -> void:
 	var w := _world(true)
 	var field: BulletLiquidField = w["field"]
 	var a := _spawn(w["root"], Vector2(200, 200), Vector2.RIGHT * 520.0)
 	var b := _spawn(w["root"], Vector2(200, 400), Vector2.UP * 520.0)
-	var period := 1.0 / BulletLiquidField.LC_BREATH_HZ
-	var peak := BulletLiquidField.LC_BREATH_PEAK
-	assert_between(BulletLiquidField.LC_BREATH_HZ, 2.0, 2.6, "breathing cycle is about 2.0-2.6 Hz")
-	assert_between(peak, 1.32, 1.42, "peak stretch is clearly a long ellipse")
-	var samples := {"quarter": Vector2.ZERO, "half": Vector2.ZERO, "three": Vector2.ZERO, "full": Vector2.ZERO}
+	# Spawn is a clean circle.
+	var zero := BulletLiquidField.lc_breath_scale(0.0)
+	assert_almost_eq(zero.x, 1.0, 0.0001, "t = 0 is a circle (x)")
+	assert_almost_eq(zero.y, 1.0, 0.0001, "t = 0 is a circle (y)")
+	# Envelope and frequency constants.
+	assert_almost_eq(exp(BulletLiquidField.LC_BREATH_AMP_MUZZLE), 1.2214, 0.001, "muzzle peak axis ~1.22x")
+	assert_almost_eq(exp(BulletLiquidField.LC_BREATH_AMP_TAIL), 1.0618, 0.001, "tail axis ~1.06x")
+	assert_lt(exp(BulletLiquidField.LC_BREATH_AMP_MUZZLE), 1.38, "smaller than the previous 1.38x peak")
+	# Live bullets: area conserved, clean circle variant, age-driven and synced from the muzzle.
 	var elapsed := 0.0
-	var steps := 0
-	while elapsed < period * 1.05:
+	var saw_tall := false
+	var saw_wide := false
+	while elapsed < 1.6:
 		field._sync_field(DT)
 		elapsed += DT
-		steps += 1
 		var sa: Dictionary = field._vis[a.get_instance_id()]
 		var sb: Dictionary = field._vis[b.get_instance_id()]
 		var shape: Dictionary = sa["shape"]
@@ -115,39 +129,58 @@ func test_water_bullets_breathe_between_circle_and_long_ellipses() -> void:
 		assert_almost_eq(sx * sy, 1.0, 0.0001, "squash and stretch preserve area")
 		assert_eq(int(shape["variant"]), 0, "in-flight bullet uses the clean circle variant")
 		assert_almost_eq(sx, float(sb["shape"]["sx"]), 0.0001, "breathing follows flight age, not direction")
-		var age := float(sa["age"])
-		if samples["quarter"] == Vector2.ZERO and age >= period * 0.25:
-			samples["quarter"] = Vector2(sx, sy)
-		if samples["half"] == Vector2.ZERO and age >= period * 0.5:
-			samples["half"] = Vector2(sx, sy)
-		if samples["three"] == Vector2.ZERO and age >= period * 0.75:
-			samples["three"] = Vector2(sx, sy)
-		if samples["full"] == Vector2.ZERO and age >= period:
-			samples["full"] = Vector2(sx, sy)
-	var q: Vector2 = samples["quarter"]
-	var h: Vector2 = samples["half"]
-	var tq: Vector2 = samples["three"]
-	var f: Vector2 = samples["full"]
-	assert_lt(q.x, 1.0 / 1.25, "quarter cycle squeezes left/right")
-	assert_gt(q.y, 1.25, "quarter cycle stretches up/down into a tall ellipse")
-	assert_almost_eq(q.y / q.x, peak * peak, 0.08, "tall ellipse long/short ratio is about s^2")
-	assert_almost_eq(h.x, 1.0, 0.06, "half cycle relaxes back to a circle (x)")
-	assert_almost_eq(h.y, 1.0, 0.06, "half cycle relaxes back to a circle (y)")
-	assert_gt(tq.x, 1.25, "three-quarter cycle stretches left/right into a wide ellipse")
-	assert_lt(tq.y, 1.0 / 1.25, "three-quarter cycle squeezes top/bottom")
-	assert_almost_eq(tq.x / tq.y, peak * peak, 0.08, "wide ellipse long/short ratio is about s^2")
-	assert_almost_eq(f.x, 1.0, 0.10, "full cycle returns to a circle (x)")
-	assert_almost_eq(f.y, 1.0, 0.10, "full cycle returns to a circle (y)")
-	var zero := BulletLiquidField.lc_breath_scale(0.0)
-	assert_almost_eq(zero.x, 1.0, 0.0001, "zero phase is a circle")
-	assert_almost_eq(zero.y, 1.0, 0.0001, "zero phase is a circle")
-	var quarter := BulletLiquidField.lc_breath_scale(period * 0.25)
-	assert_almost_eq(quarter.x, 1.0 / peak, 0.0001)
-	assert_almost_eq(quarter.y, peak, 0.0001)
-	var three := BulletLiquidField.lc_breath_scale(period * 0.75)
-	assert_almost_eq(three.x, peak, 0.0001)
-	assert_almost_eq(three.y, 1.0 / peak, 0.0001)
-
+		var expect := BulletLiquidField.lc_breath_scale(float(sa["age"]))
+		assert_almost_eq(sy, expect.y, 0.0001, "live shape matches the damped curve at its flight age")
+		if elapsed < 0.3 and sy > 1.15:
+			saw_tall = true
+		if elapsed < 0.3 and sx > 1.10:
+			saw_wide = true
+	assert_true(saw_tall, "early flight squeezes left/right into a tall ellipse")
+	assert_true(saw_wide, "early flight squeezes top/bottom into a wide ellipse")
+	# Area conservation and circle at every phase zero-crossing.
+	var t := 0.0
+	while t <= 2.0:
+		var s := BulletLiquidField.lc_breath_scale(t)
+		assert_almost_eq(s.x * s.y, 1.0, 0.0001, "area conserved at t=%.3f" % t)
+		t += 0.01
+	# Amplitude: muzzle section clearly stronger than the later flight, and below 1.38x.
+	var early_peak := _breath_peak_axis(0.0, 0.25)
+	var late_peak := _breath_peak_axis(0.7, 1.5)
+	assert_gt(early_peak, 1.15, "muzzle jitter is clearly visible")
+	assert_lt(early_peak, 1.38, "muzzle peak stays below the previous 1.38x")
+	assert_gt(early_peak - 1.0, (late_peak - 1.0) * 2.0, "early stretch is much larger than late stretch")
+	assert_lt(late_peak, 1.10, "late flight is a gentle wobble")
+	var prev_amp := INF
+	t = 0.0
+	while t <= 2.0:
+		var amp := BulletLiquidField.lc_breath_amp(t)
+		assert_lt(amp, prev_amp, "amplitude envelope decreases over flight")
+		prev_amp = amp
+		t += 0.02
+	# Frequency decreases monotonically; phase strictly increases (never runs backwards).
+	var prev_w := INF
+	var prev_p := -1.0
+	t = 0.0
+	while t <= 3.0:
+		var om := BulletLiquidField.lc_breath_omega(t)
+		var ph := BulletLiquidField.lc_breath_phase(t)
+		assert_lt(om, prev_w, "instantaneous frequency decreases over flight")
+		assert_gt(ph, prev_p, "phase is strictly increasing")
+		prev_w = om
+		prev_p = ph
+		t += 0.02
+	assert_almost_eq(BulletLiquidField.lc_breath_omega(0.0) / TAU, 4.2, 0.0001, "muzzle frequency 4.2 Hz")
+	assert_almost_eq(BulletLiquidField.lc_breath_omega(10.0) / TAU, 1.3, 0.001, "tail frequency 1.3 Hz")
+	# The analytic phase is the integral of omega (matches a fine numeric integral).
+	var acc := 0.0
+	var h := 0.0005
+	t = 0.0
+	while t < 1.5 - 1e-9:
+		acc += 0.5 * (BulletLiquidField.lc_breath_omega(t) + BulletLiquidField.lc_breath_omega(t + h)) * h
+		t += h
+	assert_almost_eq(BulletLiquidField.lc_breath_phase(1.5), acc, 0.0005, "phase equals the integrated frequency")
+	# Early on, a full left/right -> up/down cycle fits in roughly the first 0.3 s.
+	assert_gt(BulletLiquidField.lc_breath_phase(0.3), TAU * 0.9, "about one full cycle within the first 0.3 s")
 
 func test_fx_profile_cache_hits_and_invalidates_on_meta_change() -> void:
 	var w := _world(true)
