@@ -100,7 +100,10 @@ static var _cloud_opacity: float = DEFAULT_CLOUD_OPACITY
 static var _loaded: bool = false
 static var _loaded_path: String = ""
 static var _listeners: Array[Callable] = []
-static var _revision: int = 0
+## 修订号存在 Engine meta 里：类名上的 ThemePalette.reload() 会命中 Script.reload()，
+## 重新加载脚本并清空静态变量；meta 不受影响，配合 _session 标记仍能在重载后 +1。
+const REVISION_META := "theme_palette_revision"
+static var _session: RefCounted = null
 ## 上一次通知时的色板快照（key -> Color），供界面把旧色映射到新色。
 static var _previous: Dictionary = {}
 static var _previous_derived: Dictionary = {}
@@ -119,7 +122,6 @@ static func ensure_loaded() -> void:
 	_apply_values(PRESETS["default"])
 	var cfg := ConfigFile.new()
 	if cfg.load(path) != OK:
-		_revision += 1
 		return
 	for key in COLOR_KEYS:
 		if cfg.has_section_key(SECTION, key):
@@ -128,17 +130,37 @@ static func ensure_loaded() -> void:
 				_colors[key] = parsed
 	if cfg.has_section_key(SECTION, KEY_CLOUD_OPACITY):
 		_cloud_opacity = clampf(float(cfg.get_value(SECTION, KEY_CLOUD_OPACITY, DEFAULT_CLOUD_OPACITY)), CLOUD_OPACITY_MIN, CLOUD_OPACITY_MAX)
-	_revision += 1
 
 
 ## 强制下次访问重新从磁盘读取（测试用）。
 static func reload() -> void:
 	_loaded = false
 	ensure_loaded()
+	_bump_revision()
+
+
+static func _check_session() -> void:
+	if _session != null:
+		return
+	_session = RefCounted.new()
+	if Engine.has_meta(REVISION_META):
+		# 静态变量被清空过（脚本被 Script.reload() 重新加载），视为一次 reload。
+		Engine.set_meta(REVISION_META, int(Engine.get_meta(REVISION_META)) + 1)
+
+
+static func _bump_revision() -> void:
+	_check_session()
+	Engine.set_meta(REVISION_META, int(Engine.get_meta(REVISION_META, 0)) + 1)
 
 
 static func revision() -> int:
-	return _revision
+	return get_revision()
+
+
+## 与 revision() 相同（Cylinder 运行时接线约定的接口名）。
+static func get_revision() -> int:
+	_check_session()
+	return int(Engine.get_meta(REVISION_META, 0))
 
 
 ## 上一次变更前的颜色；没有记录时返回当前颜色。
@@ -189,11 +211,11 @@ static func to_hex(c: Color) -> String:
 	return "#" + c.to_html(false).to_upper()
 
 
-static func get_color(key: String) -> Color:
+static func get_color(key: String, fallback: Color = Color.WHITE) -> Color:
 	ensure_loaded()
 	if _colors.has(key):
 		return _colors[key]
-	return Color.MAGENTA
+	return fallback
 
 
 static func get_hex(key: String) -> String:
@@ -205,6 +227,10 @@ static func get_float(key: String) -> float:
 	if key == KEY_CLOUD_OPACITY:
 		return _cloud_opacity
 	return 0.0
+
+
+static func get_cloud_opacity() -> float:
+	return get_float(KEY_CLOUD_OPACITY)
 
 
 static func default_color(key: String) -> Color:
@@ -315,14 +341,36 @@ static func export_palette_text() -> String:
 
 
 static func connect_changed(cb: Callable) -> void:
+	subscribe(cb)
+
+
+static func disconnect_changed(cb: Callable) -> void:
+	unsubscribe(cb)
+
+
+static func subscribe(cb: Callable) -> void:
 	_prune()
 	if cb.is_valid() and not _listeners.has(cb):
 		_listeners.append(cb)
 
 
-static func disconnect_changed(cb: Callable) -> void:
+static func unsubscribe(cb: Callable) -> void:
 	_listeners.erase(cb)
 	_prune()
+
+
+## 持久化的信号载体：每次色板变更都会发出 palette_changed。
+class PaletteEvents extends RefCounted:
+	signal palette_changed
+
+
+static var _events: PaletteEvents = null
+
+
+static func events() -> RefCounted:
+	if _events == null:
+		_events = PaletteEvents.new()
+	return _events
 
 
 static func listener_count() -> int:
@@ -341,8 +389,10 @@ static func _prune() -> void:
 static func _notify(before: Dictionary = {}) -> void:
 	if not before.is_empty():
 		_previous = before
-	_revision += 1
+	_bump_revision()
 	_prune()
 	for cb in _listeners.duplicate():
 		if cb.is_valid():
 			cb.call()
+	if _events != null:
+		_events.palette_changed.emit()

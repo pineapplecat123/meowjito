@@ -170,6 +170,67 @@ func test_connect_changed_notifies_and_prunes() -> void:
 	ThemePalette.set_hex("paper", "#303030", false)
 
 
+var _signal_hits: int = 0
+
+
+func _count_signal() -> void:
+	_signal_hits += 1
+
+
+func test_cylinder_static_api_contract() -> void:
+	# get_color 带可选 fallback：已知槽返回槽色，未知槽返回 fallback（默认白色）。
+	assert_true(_same(ThemePalette.get_color("ink", Color.WHITE), "#2E2E2E"))
+	assert_eq(ThemePalette.get_color("not_a_slot"), Color.WHITE)
+	assert_eq(ThemePalette.get_color("not_a_slot", Color.BLUE), Color.BLUE)
+	# get_cloud_opacity 与 get_float("cloud_opacity") 一致。
+	ThemePalette.set_float("cloud_opacity", 0.21, false)
+	assert_almost_eq(ThemePalette.get_cloud_opacity(), ThemePalette.get_float("cloud_opacity"), 0.0001)
+	assert_almost_eq(ThemePalette.get_cloud_opacity(), 0.21, 0.0001)
+	# get_revision 每次状态变更 +1。
+	var rev := ThemePalette.get_revision()
+	assert_eq(ThemePalette.revision(), rev)
+	ThemePalette.set_color("paper", Color.html("#111111"), false)
+	assert_eq(ThemePalette.get_revision(), rev + 1, "set_color bumps revision")
+	ThemePalette.set_hex("ink", "#222222", false)
+	assert_eq(ThemePalette.get_revision(), rev + 2, "set_hex bumps revision")
+	ThemePalette.set_float("cloud_opacity", 0.05, false)
+	assert_eq(ThemePalette.get_revision(), rev + 3, "set_float bumps revision")
+	ThemePalette.apply_preset("mono", false)
+	assert_eq(ThemePalette.get_revision(), rev + 4, "apply_preset bumps revision")
+	ThemePalette.reset_defaults(false)
+	assert_eq(ThemePalette.get_revision(), rev + 5, "reset_defaults bumps revision")
+	ThemePalette.reload()
+	assert_eq(ThemePalette.get_revision(), rev + 6, "reload bumps revision")
+	load("res://scripts/ui/theme_palette.gd").call("reload")
+	assert_eq(ThemePalette.get_revision(), rev + 7, "explicit reload() bumps revision")
+	# subscribe / unsubscribe 与 connect_changed / disconnect_changed 互通。
+	var cb := _count_hit
+	ThemePalette.subscribe(cb)
+	ThemePalette.subscribe(cb)
+	ThemePalette.set_hex("paper", "#121212", false)
+	assert_eq(_hits, 1, "subscribe notifies once, no duplicates")
+	ThemePalette.disconnect_changed(cb)
+	ThemePalette.set_hex("paper", "#131313", false)
+	assert_eq(_hits, 1, "disconnect_changed removes a subscribed listener")
+	ThemePalette.connect_changed(cb)
+	ThemePalette.unsubscribe(cb)
+	ThemePalette.set_hex("paper", "#141414", false)
+	assert_eq(_hits, 1, "unsubscribe removes a connected listener")
+	# events() 返回持久单例，每次变更发出 palette_changed。
+	var ev: RefCounted = ThemePalette.events()
+	assert_not_null(ev)
+	assert_true(ev.has_signal("palette_changed"))
+	assert_true(ThemePalette.events() == ev, "events() is a persistent singleton")
+	_signal_hits = 0
+	ev.connect("palette_changed", _count_signal)
+	ThemePalette.set_hex("paper", "#151515", false)
+	ThemePalette.set_float("cloud_opacity", 0.12, false)
+	ThemePalette.apply_preset("terminal", false)
+	ThemePalette.reset_defaults(false)
+	assert_eq(_signal_hits, 4, "palette_changed emitted on every change")
+	ev.disconnect("palette_changed", _count_signal)
+
+
 func test_settings_dual_tabs_and_palette_controls() -> void:
 	var run := _main_run()
 	await _frames()
