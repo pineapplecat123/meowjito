@@ -39,6 +39,7 @@ var _detail_synergy: Label
 var _empty_label: Label
 var _open_tween: Tween
 var _drag_distance: float = 0.0
+var _palette_cb: Callable = Callable()
 
 
 func build(p_ui: CanvasLayer) -> void:
@@ -165,7 +166,7 @@ func build(p_ui: CanvasLayer) -> void:
 	resume_button.add_theme_font_override("font", V.bold_font())
 	# v5 主 CTA：红色实心 + 墨色硬墨线 + 6px 方格网点投影，反白字。
 	var rs := V.ink_box(V.CRIMSON, V.INK, 2)
-	var rp := V.ink_box(Color("#B82E31"), V.INK, 2)
+	var rp := V.ink_box(V.CRIMSON_PRESSED, V.INK, 2)
 	resume_button.add_theme_stylebox_override("normal", rs)
 	resume_button.add_theme_stylebox_override("hover", rs)
 	resume_button.add_theme_stylebox_override("pressed", rp)
@@ -175,6 +176,8 @@ func build(p_ui: CanvasLayer) -> void:
 	V.attach_dither_shadow(resume_button, V.INK, 6.0)
 	resume_button.pressed.connect(func() -> void: ui.call("set_backpack_open", false))
 	col.add_child(resume_button)
+	_palette_cb = _on_palette_changed
+	ThemePalette.connect_changed(_palette_cb)
 
 	resized.connect(_layout)
 	_layout()
@@ -450,9 +453,10 @@ func _make_tile(catalog: InfiniteFirepowerCatalog, e: Dictionary) -> Button:
 			pips = 2
 		"epic", "legendary":
 			pips = 3
-	var pip_col := V.GOLD if rar in ["rare", "epic", "legendary"] else V.OLIVE
 	light.set_meta("pips", pips)
+	light.set_meta("pip_gold", rar in ["rare", "epic", "legendary"])
 	light.draw.connect(func() -> void:
+		var pip_col := V.GOLD if bool(light.get_meta("pip_gold", false)) else V.OLIVE
 		var d := 4.0
 		var gap := 5.0
 		var total := float(pips) * d * 2.0 + float(pips - 1) * gap
@@ -631,3 +635,13 @@ func _apply_detail(cid: String) -> void:
 	if meta_text != "无额外冷却修正 · 无次数限制":
 		synergy += "\n" + meta_text
 	_detail_synergy.text = synergy
+
+
+func _exit_tree() -> void:
+	if _palette_cb.is_valid():
+		ThemePalette.disconnect_changed(_palette_cb)
+
+
+func _on_palette_changed() -> void:
+	V.sync_palette()
+	V.refresh_palette_tree(self)

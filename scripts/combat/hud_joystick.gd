@@ -20,6 +20,7 @@ var _active: bool = false
 var _pointer_id: int = -9999
 var _knob_offset: Vector2 = Vector2.ZERO
 var _direction: Vector2 = Vector2.ZERO
+var _palette_cb: Callable = Callable()
 
 
 func configure(p_base_radius: float, p_knob_radius: float, p_deadzone: float) -> void:
@@ -33,9 +34,27 @@ func configure(p_base_radius: float, p_knob_radius: float, p_deadzone: float) ->
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	_palette_cb = _apply_palette
+	ThemePalette.connect_changed(_palette_cb)
+	_apply_palette()
 	if custom_minimum_size == Vector2.ZERO:
 		custom_minimum_size = Vector2(base_radius, base_radius) * 2.0
 		size = custom_minimum_size
+
+
+func _exit_tree() -> void:
+	if _palette_cb.is_valid():
+		ThemePalette.disconnect_changed(_palette_cb)
+
+
+func _apply_palette() -> void:
+	## v5 纸墨摇杆跟随运行时色板：外环底 = surface，描边 = ink，刻度 = muted，旋钮描边/中心点 = joystick_knob。
+	base_color = ThemePalette.get_color("surface")
+	ring_color = ThemePalette.get_color("ink")
+	knob_color = ThemePalette.get_color("surface")
+	knob_outline_color = ThemePalette.get_color("joystick_knob")
+	guide_color = ThemePalette.get_color("muted")
+	queue_redraw()
 
 
 func get_direction() -> Vector2:

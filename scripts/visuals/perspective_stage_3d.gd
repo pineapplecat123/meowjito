@@ -83,6 +83,8 @@ var _ground_mat: StandardMaterial3D
 var _floor_tex_3d: Texture2D
 ## 模拟云关闭时铺在地面上的 4 张四方连续云彩贴图（同边缘，按格子哈希随机混铺）。
 var _cloud_tile_mat: ShaderMaterial
+var _palette_cb: Callable = Callable()
+
 const CLOUD_TILE_PATHS := [
 	"res://assets/ground/cloud_ground_var0.png",
 	"res://assets/ground/cloud_ground_var1.png",
@@ -367,6 +369,25 @@ func _build_ground() -> void:
 	_world_root.add_child(_ground_mesh)
 
 
+func _exit_tree() -> void:
+	if _palette_cb.is_valid():
+		ThemePalette.disconnect_changed(_palette_cb)
+
+
+func _apply_palette_to_ground() -> void:
+	## 运行时色板：纸底主色、坐标十字色、淡云透明度。
+	var opacity := ThemePalette.get_float("cloud_opacity")
+	if cloud_ground != null and is_instance_valid(cloud_ground):
+		cloud_ground.cloud_texture_opacity = opacity
+	if _cloud_tile_mat == null:
+		return
+	var paper := ThemePalette.get_color("paper")
+	var cross := ThemePalette.get_color("ground_cross")
+	_cloud_tile_mat.set_shader_parameter("paper_color", Vector3(paper.r, paper.g, paper.b))
+	_cloud_tile_mat.set_shader_parameter("cross_color", Vector3(cross.r, cross.g, cross.b))
+	_cloud_tile_mat.set_shader_parameter("cloud_opacity", opacity)
+
+
 func _build_cloud_tile_material() -> void:
 	var shader := load("res://shaders/cloud_ground_tiles.gdshader") as Shader
 	if shader == null:
@@ -381,6 +402,9 @@ func _build_cloud_tile_material() -> void:
 	mat.set_shader_parameter("tile_world_size", CLOUD_TILE_WORLD_SIZE * WORLD_SCALE)
 	mat.set_shader_parameter("cloud_opacity", 0.10)
 	_cloud_tile_mat = mat
+	_palette_cb = _apply_palette_to_ground
+	ThemePalette.connect_changed(_palette_cb)
+	_apply_palette_to_ground()
 
 
 func _build_camp_nodes() -> void:

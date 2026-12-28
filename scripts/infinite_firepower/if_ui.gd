@@ -6,6 +6,7 @@ class_name InfiniteFirepowerUI
 signal level_up_picked(card_id: String)
 signal backpack_toggled(open: bool)
 signal sandbox_requested()
+signal settings_requested()
 
 const V = preload("res://scripts/infinite_firepower/if_ui_visuals.gd")
 const Namer = preload("res://scripts/infinite_firepower/if_cocktail_namer.gd")
@@ -46,6 +47,7 @@ var _energy_lines: Array[Dictionary] = []
 var _ding: Label
 var _bag_btn: Button
 var _sandbox_btn: Button
+var _settings_btn: Button
 var _toast_label: Label
 var _toast_timer: float = 0.0
 var _bound_key: String = ""
@@ -55,6 +57,7 @@ var _delayed: Array[Dictionary] = []
 var _hud_motion: Node = null
 var _motion_cat: Node = null
 var _standalone_paused: bool = false
+var _palette_cb: Callable = Callable()
 
 var _level_up_overlay: Control
 var _level_up_title_label: Label
@@ -74,6 +77,7 @@ func setup(p_catalog: InfiniteFirepowerCatalog, p_runtime: InfiniteFirepowerShak
 	runtime = p_runtime
 	layer = 25
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	V.sync_palette()
 	_build_all()
 	runtime.cup_load_started.connect(_on_cup_load_started)
 	runtime.ingredient_tossed.connect(_on_ingredient_tossed)
@@ -83,6 +87,9 @@ func setup(p_catalog: InfiniteFirepowerCatalog, p_runtime: InfiniteFirepowerShak
 	runtime.hook_triggered.connect(_on_hook_triggered)
 	_attach_external_motion()
 	_refresh_cup_strip([])
+	_palette_cb = _on_palette_changed
+	ThemePalette.connect_changed(_palette_cb)
+	V.note_palette_applied()
 
 
 # ---- Cylinder 动效组件使用的公开节点接口 ----
@@ -371,7 +378,7 @@ func _build_hud() -> void:
 	_hp_label = V.label("100", 21, V.INK, true)
 	_hp_label.name = "HpLabel"
 	info.add_child(_hp_label)
-	_hp_bar = V.Bar.new("#D33A3D", "#D33A3D")
+	_hp_bar = V.Bar.new(V.CRIMSON.to_html(false), V.CRIMSON.to_html(false))
 	_hp_bar.custom_minimum_size = Vector2(96, 16)
 	_hp_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	info.add_child(_hp_bar)
@@ -398,7 +405,16 @@ func _build_hud() -> void:
 	info.add_child(_sandbox_btn)
 	V.attach_dither_shadow(_sandbox_btn, V.INK, 5.0)
 
-	_xp_bar_fill = V.Bar.new("#2E2E2E", "#2E2E2E")
+	# v5 顶栏「设置」入口：打开设置弹窗（常规｜配色）并暂停战斗。
+	_settings_btn = V.button("设置", 20)
+	_settings_btn.name = "InfiniteSettingsButton"
+	_settings_btn.custom_minimum_size = Vector2(70, 46)
+	_settings_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_settings_btn.pressed.connect(func() -> void: settings_requested.emit())
+	info.add_child(_settings_btn)
+	V.attach_dither_shadow(_settings_btn, V.INK, 5.0)
+
+	_xp_bar_fill = V.Bar.new(V.INK.to_html(false), V.INK.to_html(false))
 	_xp_bar_fill.set("framed", false)
 	_xp_bar_fill.set("segments", 20)
 	_xp_bar_fill.set("gap", 1.0)
@@ -465,7 +481,7 @@ func _build_hud() -> void:
 	_cup_progress_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	title.add_child(_cup_progress_label)
 
-	_ammo_bar = V.Bar.new("#2E2E2E", "#2E2E2E")
+	_ammo_bar = V.Bar.new(V.INK.to_html(false), V.INK.to_html(false))
 	_ammo_bar.name = "AmmoBar"
 	_ammo_bar.set("segments", 8)
 	_ammo_bar.set("gap", 3.0)
@@ -1194,3 +1210,19 @@ func _format_card_meta(item: Dictionary) -> String:
 	if parts.is_empty():
 		return "无额外冷却修正 · 无次数限制"
 	return " · ".join(parts)
+
+
+func _exit_tree() -> void:
+	if _palette_cb.is_valid():
+		ThemePalette.disconnect_changed(_palette_cb)
+
+
+func _on_palette_changed() -> void:
+	## 配色变更：同步静态色并刷新已生成的 HUD / 弹窗样式。
+	V.sync_palette()
+	if _root != null:
+		V.refresh_palette_tree(_root)
+
+
+func settings_button() -> Button:
+	return _settings_btn

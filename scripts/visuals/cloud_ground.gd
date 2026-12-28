@@ -138,10 +138,26 @@ var _cloud_tint: Color = Color.WHITE
 var _bake_usec: int = 0
 
 
+var _palette_cb: Callable = Callable()
+
+
+func _exit_tree() -> void:
+	if _palette_cb.is_valid():
+		ThemePalette.disconnect_changed(_palette_cb)
+
+
+func _apply_palette() -> void:
+	## 淡云叠加透明度跟随运行时色板。
+	cloud_texture_opacity = ThemePalette.get_float("cloud_opacity")
+
+
 func _ready() -> void:
 	z_index = 0
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	name = "CloudGround"
+	_palette_cb = _apply_palette
+	ThemePalette.connect_changed(_palette_cb)
+	_apply_palette()
 
 	_floor_mat = ShaderMaterial.new()
 	_floor_mat.shader = load("res://shaders/floor_base.gdshader") as Shader

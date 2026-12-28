@@ -788,6 +788,12 @@ func settings_panel_visible() -> bool:
 	return settings_ui != null and settings_ui.is_open()
 
 
+func _on_if_settings_requested() -> void:
+	## 无限火力顶栏「设置」：打开设置弹窗；opened 信号经 _sync_pause 暂停战斗。
+	if settings_ui != null:
+		settings_ui.open_panel()
+
+
 func _build_settings_ui() -> void:
 	settings_ui = SettingsUI.new()
 	add_child(settings_ui)
@@ -2323,6 +2329,7 @@ func enter_infinite_firepower(seed_value: int = -1) -> void:
 	if_ui.level_up_picked.connect(_on_if_level_up_picked)
 	if_ui.backpack_toggled.connect(func(_open: bool) -> void: _sync_pause())
 	if_ui.sandbox_requested.connect(exit_infinite_firepower_to_sandbox)
+	if_ui.settings_requested.connect(_on_if_settings_requested)
 	add_child(if_ui)
 	var motion_cat: Node = _player._visual if _player != null and is_instance_valid(_player) else null
 	if_ui.bind_combat_visuals(if_engine, motion_cat)

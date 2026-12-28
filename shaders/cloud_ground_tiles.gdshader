@@ -14,6 +14,9 @@ uniform vec3 tint = vec3(1.0); // Legacy day/night tint; v5 paper stays consiste
 uniform float cloud_opacity : hint_range(0.0, 1.0, 0.01) = 0.10;
 uniform float coordinate_cross_spacing = 280.0; // 2D world pixels
 uniform float coordinate_cross_opacity : hint_range(0.0, 1.0, 0.01) = 0.25;
+// 运行时色板（ThemePalette）：纸底主色与坐标十字色，默认 v5 值。
+uniform vec3 paper_color = vec3(0.949020, 0.937255, 0.901961); // #F2EFE6
+uniform vec3 cross_color = vec3(0.749020, 0.725490, 0.643137); // #BFB9A4
 
 varying vec3 world_pos;
 
@@ -58,7 +61,7 @@ void fragment() {
 		col = textureGrad(tile3, f, dx, dy).rgb;
 	}
 	// Blend in display space so 10% reads as a subtle warm-paper texture.
-	vec3 paper = vec3(242.0, 239.0, 230.0) / 255.0; // #F2EFE6
+	vec3 paper = paper_color;
 	// GL Compatibility shades in sRGB; Forward+/Mobile shade in linear space.
 	vec3 display_col = col;
 #if CURRENT_RENDERER != RENDERER_COMPATIBILITY
@@ -82,8 +85,7 @@ void fragment() {
 	float horizontal = (1.0 - step(0.8, q.y)) * (1.0 - step(5.5, q.x));
 	float vertical = (1.0 - step(0.8, q.x)) * (1.0 - step(5.5, q.y));
 	float cross_mask = max(horizontal, vertical);
-	vec3 olive = vec3(117.0, 108.0, 65.0) / 255.0; // #756C41
-	ground = mix(ground, olive, cross_mask * clamp(coordinate_cross_opacity, 0.0, 1.0));
+	ground = mix(ground, cross_color, cross_mask * clamp(coordinate_cross_opacity, 0.0, 1.0));
 #if CURRENT_RENDERER != RENDERER_COMPATIBILITY
 	ALBEDO = srgb_to_linear(ground);
 #else

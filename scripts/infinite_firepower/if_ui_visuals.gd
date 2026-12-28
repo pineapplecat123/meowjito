@@ -13,16 +13,46 @@ const TYPE_ZH := {
 static var _bold: FontVariation = null
 
 # ---- v5 MISSION BOARD 色板 × Bayer 4×4 像素网点（HUD / 背包外层结构） ----
-const PAPER := Color("#F2EFE6")
-const SURFACE := Color("#FCFFFF")
-const INK := Color("#2E2E2E")
-const INK_SMALL := Color("#1E1E1E")
-const OLIVE := Color("#756C41")
-const CRIMSON := Color("#D33A3D")
-const GREEN := Color("#1CA84C")
-const GOLD := Color("#CCB356")
-const PALE_STAR := Color("#F1EBB1")
-const DASH := Color("#BFB9A4")
+## 运行时从 ThemePalette 同步（保留原常量名，外部读取方无需改动）；默认值即 v5 默认色板。
+static var PAPER := Color("#F2EFE6")
+static var SURFACE := Color("#FCFFFF")
+static var INK := Color("#2E2E2E")
+static var INK_SMALL := Color("#1E1E1E")
+static var OLIVE := Color("#756C41")
+static var CRIMSON := Color("#D33A3D")
+static var GREEN := Color("#1CA84C")
+static var GOLD := Color("#CCB356")
+static var PALE_STAR := Color("#F1EBB1")
+static var DASH := Color("#BFB9A4")
+static var SHADOW := Color("#2E2E2E")
+static var HOVER := Color("#E6E2D6")
+static var HOVER_INK := Color("#1E1E1E")
+static var CRIMSON_PRESSED := Color("#B82E31")
+static var _palette_revision: int = -1
+
+
+static func sync_palette() -> void:
+	## 把 ThemePalette 当前值同步到上面的静态色；返回是否有变化。
+	ThemePalette.ensure_loaded()
+	var rev := ThemePalette.revision()
+	if rev == _palette_revision:
+		return
+	_palette_revision = rev
+	PAPER = ThemePalette.get_color("paper")
+	SURFACE = ThemePalette.get_color("surface")
+	INK = ThemePalette.get_color("ink")
+	OLIVE = ThemePalette.get_color("muted")
+	CRIMSON = ThemePalette.get_color("accent_primary")
+	GREEN = ThemePalette.get_color("accent_secondary_1")
+	GOLD = ThemePalette.get_color("accent_secondary_2")
+	PALE_STAR = ThemePalette.get_color("accent_secondary_2_light")
+	DASH = ThemePalette.get_color("empty_line")
+	SHADOW = ThemePalette.get_color("shadow")
+	var ink_is_default := INK.is_equal_approx(Color("#2E2E2E"))
+	INK_SMALL = Color("#1E1E1E") if ink_is_default else INK
+	HOVER_INK = Color("#1E1E1E") if ink_is_default else INK.lightened(0.12)
+	HOVER = Color("#E6E2D6") if SURFACE.is_equal_approx(Color("#FCFFFF")) and PAPER.is_equal_approx(Color("#F2EFE6")) else SURFACE.lerp(PAPER, 0.6)
+	CRIMSON_PRESSED = Color("#B82E31") if CRIMSON.is_equal_approx(Color("#D33A3D")) else CRIMSON.darkened(0.15)
 const BAYER4 := [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
 
 
@@ -188,13 +218,13 @@ static func button(text: String, size: int = 20, gold: bool = false) -> Button:
 
 static func style_button(b: Button, gold: bool) -> void:
 	## v5：亮白内底 + 墨色硬墨线；gold=true 表示选中 / 主按钮态（墨色实心反白字）。
-	var s := ink_box(INK if gold else SURFACE, INK, 2, Vector2(10, 3))
-	var h := ink_box(Color("#E6E2D6") if not gold else Color("#1E1E1E"), INK, 2, Vector2(10, 3))
+	var s := ink_box(ThemePalette.get_color("ink") if gold else ThemePalette.get_color("surface"), ThemePalette.get_color("ink"), 2, Vector2(10, 3))
+	var h := ink_box(HOVER if not gold else HOVER_INK, ThemePalette.get_color("ink"), 2, Vector2(10, 3))
 	b.add_theme_stylebox_override("normal", s)
 	b.add_theme_stylebox_override("hover", h)
 	b.add_theme_stylebox_override("pressed", h)
 	b.add_theme_stylebox_override("focus", s)
-	var fg := SURFACE if gold else INK
+	var fg := ThemePalette.get_color("surface") if gold else ThemePalette.get_color("ink")
 	for k in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
 		b.add_theme_color_override(k, fg)
 
@@ -202,11 +232,11 @@ static func style_button(b: Button, gold: bool) -> void:
 static func rarity(catalog: InfiniteFirepowerCatalog, rar: String) -> Color:
 	# v5: rarity is shown with ink / gold diamond pips, never rainbow bars.
 	match rar:
-		"common": return Color.html("#756c41")
-		"uncommon": return Color.html("#2e2e2e")
-		"rare": return Color.html("#ccb356")
-		"epic": return Color.html("#d33a3d")
-		"legendary": return Color.html("#d33a3d")
+		"common": return ThemePalette.get_color("muted")
+		"uncommon": return ThemePalette.get_color("ink")
+		"rare": return GOLD
+		"epic": return ThemePalette.get_color("accent_primary")
+		"legendary": return ThemePalette.get_color("accent_primary")
 	return catalog.rarity_color(rar) if catalog != null else Color.WHITE
 
 static func item_data(catalog: InfiniteFirepowerCatalog, cid: String, extra: Dictionary = {}) -> Dictionary:
@@ -598,8 +628,8 @@ class Icon extends Control:
 		if icon == "cocktail" or icon == "bag":
 			var r := Rect2(center-Vector2(s,s)*0.5, Vector2(s,s))
 			var sb := StyleBoxFlat.new()
-			sb.bg_color = Color("#FCFFFF")
-			sb.border_color = Color("#2E2E2E")
+			sb.bg_color = ThemePalette.get_color("surface")
+			sb.border_color = ThemePalette.get_color("ink")
 			sb.set_border_width_all(2)
 			sb.set_corner_radius_all(0)
 			draw_style_box(sb,r)
@@ -607,18 +637,18 @@ class Icon extends Control:
 		match icon:
 			"cocktail":
 				var glass := PackedVector2Array([Vector2(-10,-8),Vector2(10,-8),Vector2(0,3)])
-				draw_colored_polygon(PackedVector2Array([Vector2(-6,-4),Vector2(6,-4),Vector2(0,2)]), Color("#D33A3D"))
-				draw_polyline(PackedVector2Array([Vector2(-10,-8),Vector2(10,-8),Vector2(0,3),Vector2(-10,-8)]), Color("#2E2E2E"), 2.0, true)
-				draw_line(Vector2(0,3),Vector2(0,10),Color("#2E2E2E"),2.0,true)
-				draw_line(Vector2(-6,10),Vector2(6,10),Color("#2E2E2E"),2.0,true)
+				draw_colored_polygon(PackedVector2Array([Vector2(-6,-4),Vector2(6,-4),Vector2(0,2)]), ThemePalette.get_color("accent_primary"))
+				draw_polyline(PackedVector2Array([Vector2(-10,-8),Vector2(10,-8),Vector2(0,3),Vector2(-10,-8)]), ThemePalette.get_color("ink"), 2.0, true)
+				draw_line(Vector2(0,3),Vector2(0,10),ThemePalette.get_color("ink"),2.0,true)
+				draw_line(Vector2(-6,10),Vector2(6,10),ThemePalette.get_color("ink"),2.0,true)
 			"bag":
-				draw_arc(Vector2(0,-7),5,PI,TAU,12,Color("#2E2E2E"),2.2,true)
+				draw_arc(Vector2(0,-7),5,PI,TAU,12,ThemePalette.get_color("ink"),2.2,true)
 				var body := StyleBoxFlat.new()
 				body.bg_color = Color.html("#fff4d6")
 				body.set_corner_radius_all(1)
-				draw_rect(Rect2(-8,-7,16,17),Color("#FCFFFF"))
-				draw_rect(Rect2(-8,-7,16,17),Color("#2E2E2E"),false,1.6)
-				draw_line(Vector2(-8,-2),Vector2(8,-2),Color("#2E2E2E"),1.5,true)
+				draw_rect(Rect2(-8,-7,16,17),ThemePalette.get_color("surface"))
+				draw_rect(Rect2(-8,-7,16,17),ThemePalette.get_color("ink"),false,1.6)
+				draw_line(Vector2(-8,-2),Vector2(8,-2),ThemePalette.get_color("ink"),1.5,true)
 			"heart":
 				var hp := PackedVector2Array()
 				for i in range(32):
@@ -626,10 +656,10 @@ class Icon extends Control:
 					var x := 16.0*pow(sin(a),3)
 					var y := -(13.0*cos(a)-5.0*cos(2*a)-2.0*cos(3*a)-cos(4*a))
 					hp.append(Vector2(x,y)*0.85)
-				draw_colored_polygon(hp,Color("#D33A3D"))
+				draw_colored_polygon(hp,ThemePalette.get_color("accent_primary"))
 			"branch":
-				draw_polyline(PackedVector2Array([Vector2(-8,-13),Vector2(-8,3),Vector2(11,3)]),Color("#2E2E2E"),3.0,true)
-				draw_polyline(PackedVector2Array([Vector2(4,-4),Vector2(11,3),Vector2(4,10)]),Color("#2E2E2E"),3.0,true)
+				draw_polyline(PackedVector2Array([Vector2(-8,-13),Vector2(-8,3),Vector2(11,3)]),ThemePalette.get_color("ink"),3.0,true)
+				draw_polyline(PackedVector2Array([Vector2(4,-4),Vector2(11,3),Vector2(4,10)]),ThemePalette.get_color("ink"),3.0,true)
 		draw_set_transform(Vector2.ZERO,0.0,Vector2.ONE)
 
 	func rounded(r: Rect2, radius: float) -> PackedVector2Array:
@@ -662,10 +692,10 @@ class Bar extends Control:
 	func _draw() -> void:
 		if size.x <= 0 or size.y <= 0:
 			return
-		var ink := Color("#2E2E2E")
+		var ink := ThemePalette.get_color("ink")
 		var inner := Rect2(Vector2.ZERO, size)
 		if framed:
-			draw_rect(inner, Color("#FCFFFF"))
+			draw_rect(inner, ThemePalette.get_color("surface"))
 			draw_rect(inner, ink, false, 1.5)
 			inner = inner.grow(-2.5)
 		var n := maxi(1, segments)
@@ -682,7 +712,7 @@ class Bar extends Control:
 				draw_rect(r, left_color)
 			else:
 				var dot := 2.0 if size.y < 16.0 else 3.0
-				_bayer(r, Color("#756C41"), dot)
+				_bayer(r, ThemePalette.get_color("muted"), dot)
 
 	func _bayer(r: Rect2, col: Color, cell: float) -> void:
 		const B := [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
@@ -698,3 +728,144 @@ class Bar extends Control:
 				ix += 1
 			y += cell
 			iy += 1
+
+
+
+# ---------------------------------------------------------------- 运行时色板实时刷新
+## 记录「上一次应用到界面上的色板」，刷新时把仍等于旧色的属性换成新色，并记住它对应的色槽。
+const _ROLE_PRIORITY := ["ink", "shadow", "accent_primary", "surface", "paper", "muted", "accent_secondary_1",
+	"accent_secondary_2", "accent_secondary_2_light", "empty_line", "joystick_knob", "ground_cross",
+	"bullet_primary", "hit_ring", "enemy_tint", "xp_gem"]
+const _FONT_KEYS := ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color",
+	"font_disabled_color", "font_outline_color", "font_shadow_color", "default_color", "caret_color"]
+const _STYLE_NAMES := ["normal", "hover", "pressed", "focus", "disabled", "hover_pressed", "panel",
+	"read_only", "slider", "grabber_area", "grabber_area_highlight"]
+
+
+static func _current_snapshot() -> Dictionary:
+	sync_palette()
+	var snap: Dictionary = {}
+	for key in ThemePalette.COLOR_KEYS:
+		snap[key] = ThemePalette.get_color(key)
+	snap["__ink_small"] = INK_SMALL
+	snap["__hover"] = HOVER
+	snap["__hover_ink"] = HOVER_INK
+	snap["__crimson_pressed"] = CRIMSON_PRESSED
+	return snap
+
+
+static func _same_rgb(a: Color, b: Color) -> bool:
+	return absf(a.r - b.r) < 0.004 and absf(a.g - b.g) < 0.004 and absf(a.b - b.b) < 0.004
+
+
+static func _derived_target(slot: String) -> Color:
+	match slot:
+		"__ink_small": return INK_SMALL
+		"__hover": return HOVER
+		"__hover_ink": return HOVER_INK
+		"__crimson_pressed": return CRIMSON_PRESSED
+	return ThemePalette.get_color(slot)
+
+
+static func _derived_default(slot: String) -> Color:
+	match slot:
+		"__hover": return Color("#E6E2D6")
+		"__crimson_pressed": return Color("#B82E31")
+	return Color("#1E1E1E")
+
+
+static func _match_slot(col: Color, shadow_role: bool) -> String:
+	var order: Array = _ROLE_PRIORITY.duplicate()
+	if shadow_role:
+		order.erase("shadow")
+		order.push_front("shadow")
+	for key in order:
+		if _same_rgb(col, ThemePalette.get_previous_color(str(key))):
+			return str(key)
+	for key in ["__ink_small", "__hover", "__hover_ink", "__crimson_pressed"]:
+		if _same_rgb(col, ThemePalette.get_previous_derived(key, _derived_default(key))):
+			return key
+	return ""
+
+
+static func _remap(owner: Object, prop: String, col: Color, shadow_role: bool = false) -> Color:
+	## owner 上按属性名记住色槽；未记录时用旧色板反查。
+	var slots: Dictionary = owner.get_meta("_palette_slots", {})
+	var slot := str(slots.get(prop, ""))
+	if slot != "":
+		# 代码后来可能改写了这个属性（如选中态换色）：若既不是旧色也不是新色，重新识别。
+		var prev := ThemePalette.get_previous_derived(slot, _derived_default(slot)) if slot.begins_with("__") else ThemePalette.get_previous_color(slot)
+		if not _same_rgb(col, prev) and not _same_rgb(col, _derived_target(slot)):
+			slot = ""
+	if slot == "":
+		slot = _match_slot(col, shadow_role)
+		if slot == "":
+			if slots.has(prop):
+				slots.erase(prop)
+				owner.set_meta("_palette_slots", slots)
+			return col
+		slots[prop] = slot
+		owner.set_meta("_palette_slots", slots)
+	var target := _derived_target(slot)
+	return Color(target.r, target.g, target.b, col.a)
+
+
+static func _refresh_stylebox(sb: StyleBox) -> void:
+	if sb is StyleBoxFlat:
+		var f := sb as StyleBoxFlat
+		f.bg_color = _remap(f, "bg_color", f.bg_color)
+		f.border_color = _remap(f, "border_color", f.border_color)
+		f.shadow_color = _remap(f, "shadow_color", f.shadow_color, true)
+
+
+static func note_palette_applied() -> void:
+	## 界面刚按当前色板生成后调用，记录派生色基准。
+	sync_palette()
+	ThemePalette.remember_derived({
+		"__ink_small": INK_SMALL, "__hover": HOVER,
+		"__hover_ink": HOVER_INK, "__crimson_pressed": CRIMSON_PRESSED,
+	})
+
+
+static func refresh_palette_tree(root: Node) -> void:
+	## 色板变更后调用：同步静态色并递归刷新 root 子树里已生成的样式 / 文字 / 投影颜色。
+	## 同一轮色板变更里可以连续刷新多棵子树；基准色板只在色板版本变化时推进。
+	if root == null:
+		return
+	sync_palette()
+	_refresh_node(root)
+	# 记住本次派生色，作为下一轮变更的「旧色」。
+	ThemePalette.remember_derived({
+		"__ink_small": INK_SMALL, "__hover": HOVER,
+		"__hover_ink": HOVER_INK, "__crimson_pressed": CRIMSON_PRESSED,
+	})
+
+
+
+static func _refresh_node(n: Node) -> void:
+	if n is DitherShadow:
+		var ds := n as DitherShadow
+		ds.shadow_color = _remap(ds, "shadow_color", ds.shadow_color, true)
+	elif n is Bar:
+		var bar := n as Bar
+		bar.left_color = _remap(bar, "left_color", bar.left_color)
+		bar.right_color = _remap(bar, "right_color", bar.right_color)
+	if n is ColorRect:
+		var cr := n as ColorRect
+		cr.color = _remap(cr, "color", cr.color)
+	if n is CanvasItem:
+		var ci := n as CanvasItem
+		var m := ci.modulate
+		if not _same_rgb(m, Color.WHITE):
+			ci.modulate = _remap(ci, "modulate", m)
+		ci.queue_redraw()
+	if n is Control:
+		var c := n as Control
+		for k in _FONT_KEYS:
+			if c.has_theme_color_override(k):
+				c.add_theme_color_override(k, _remap(c, "font:" + k, c.get_theme_color(k)))
+		for s in _STYLE_NAMES:
+			if c.has_theme_stylebox_override(s):
+				_refresh_stylebox(c.get_theme_stylebox(s))
+	for child in n.get_children():
+		_refresh_node(child)
