@@ -1462,7 +1462,22 @@ func _deal_damage_to_enemy(e: Enemy, amount: float, source: Dictionary, enemies:
 	var final_dmg := maxf(1.0, amount * mult)
 	_this_cast_hit_or_killed = true
 	var was_alive := e.is_alive()
-	e.receive_hit(final_dmg)
+	var hit_dir := Vector2.ZERO
+	if not source.is_empty():
+		var vel_v: Variant = source.get("vel", Vector2.ZERO)
+		if vel_v is Vector2 and (vel_v as Vector2).length_squared() > 0.01:
+			hit_dir = (vel_v as Vector2).normalized()
+		else:
+			var pos_v: Variant = source.get("pos", null)
+			if pos_v is Vector2:
+				var d := e.global_position - (pos_v as Vector2)
+				if d.length_squared() > 0.01:
+					hit_dir = d.normalized()
+	if hit_dir.length_squared() < 0.01 and player != null and is_instance_valid(player):
+		var dp := e.global_position - player.global_position
+		if dp.length_squared() > 0.01:
+			hit_dir = dp.normalized()
+	e.receive_hit(final_dmg, true, hit_dir, 0.0)
 	if was_alive and not e.is_alive():
 		_fire_entity_hooks(source, "on_kill", e, e, enemies)
 		if _enemy_has_comp(st, "dmg_corpse_spread") or (not source.is_empty() and _entity_has_comp(source, "dmg_corpse_spread")):

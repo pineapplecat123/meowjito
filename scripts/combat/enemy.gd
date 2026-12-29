@@ -6,6 +6,7 @@ class_name Enemy
 ## 仍完整支持 charm 魅惑、freeze 冰冻、burn/poison 持续伤、mark 易伤、血条与伤害数字。
 
 signal died(enemy: Enemy)
+signal damaged(enemy: Enemy, amount: float, hit_dir: Vector2, armor_reduced: bool)
 signal escaped(enemy: Enemy)
 signal wine_dropped(enemy: Enemy, drop_pos: Vector2)
 signal summon_requested(enemy: Enemy, summon_id: String, count: int)
@@ -77,6 +78,9 @@ var _hp_bar_timer: float = 0.0
 var _popup_seq: int = 0
 var _hit_tween: Tween
 var _hit_flash: float = 0.0
+var last_hit_dir: Vector2 = Vector2.ZERO
+var last_hit_armored: bool = false
+var _hit_seq: int = 0
 var _body_squash: Vector2 = Vector2.ONE
 var _anim_t: float = 0.0
 var _name_label: Label = null
@@ -1200,6 +1204,14 @@ func receive_hit(amount: float, show_popup: bool = true, hit_dir: Vector2 = Vect
 		return
 	var final_dmg := amount
 	var btype := behavior_type()
+	var armor_reduced := false
+	var resolved_hit_dir := hit_dir.normalized() if hit_dir.length_squared() > 0.0001 else Vector2.ZERO
+	if resolved_hit_dir.length_squared() < 0.0001 and _player_alive():
+		var dp := global_position - _player.global_position
+		if dp.length_squared() > 0.0001:
+			resolved_hit_dir = dp.normalized()
+	if resolved_hit_dir.length_squared() < 0.0001:
+		resolved_hit_dir = -facing_dir.normalized() if facing_dir.length_squared() > 0.0001 else Vector2.RIGHT
 	if show_popup and amount > 0.0:
 		if asleep:
 			asleep = false
@@ -1209,6 +1221,7 @@ func receive_hit(amount: float, show_popup: bool = true, hit_dir: Vector2 = Vect
 			var mul := float(behavior.get("front_damage_mul", 0.5))
 			if _is_frontal_hit(hit_dir, arc):
 				final_dmg *= mul
+				armor_reduced = true
 		if btype == "shell_guard":
 			var recoil := float(behavior.get("on_hit_recoil_dist", 42.0))
 			var push_dir := hit_dir.normalized() if hit_dir.length_squared() > 0.0001 else -facing_dir
@@ -1224,8 +1237,12 @@ func receive_hit(amount: float, show_popup: bool = true, hit_dir: Vector2 = Vect
 	if final_dmg > 0.0:
 		_show_hp_bar(before)
 		if show_popup:
+			last_hit_dir = resolved_hit_dir
+			last_hit_armored = armor_reduced or EnemyMotionFx.is_armored_enemy(enemy_id, btype)
+			_hit_seq += 1
 			_spawn_damage_popup(final_dmg)
 			_play_hit_feedback()
+			damaged.emit(self, final_dmg, resolved_hit_dir, last_hit_armored)
 	if hp <= 0.0:
 		_die()
 	elif btype == "archdemon_3phase":
