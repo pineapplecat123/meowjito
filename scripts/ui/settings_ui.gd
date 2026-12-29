@@ -3,7 +3,7 @@ class_name SettingsUI
 
 ## 「设置」按钮 + 设置面板：v5 纸墨风「设置 · 配色」面板（打开即是配色页，没有标签页）。
 ## 暴露 ThemePalette 的 16 个颜色槽 + 淡云透明度，
-## 支持实时预览、HSL 滑条 + #HEX 直填、预设切换、恢复默认、复制 / 粘贴色板与本地持久化。
+## 支持实时预览、HSL 滑条 + #HEX 直填、预设切换、恢复默认、单个色槽复制 / 粘贴颜色与本地持久化。
 ## 色板列表支持从任意位置（色卡、色块、滑条、输入框）上下拖动滚动。
 ## 面板打开时暂停游戏；自身 PROCESS_MODE_ALWAYS，暂停时仍可点击。
 ## 关闭后发出 closed，由 CombatRun 按当前状态重新判断暂停，本来就暂停的不会被恢复。
@@ -34,12 +34,14 @@ var _preset_buttons: Dictionary = {}
 var _reset_button: Button
 var _copy_button: Button
 var _copy_timer: Timer
-var _paste_button: Button
 var _paste_status: Label
-var _paste_box: VBoxContainer
-var _paste_edit: TextEdit
-var _paste_apply: Button
-var _paste_collapse: Button
+## 单个颜色的游戏内暂存：手机网页端无法读写系统剪贴板时也能复制、粘贴。
+var _copied_slot_hex: String = ""
+var _last_clipboard_written: String = ""
+var _stale_clipboard: String = ""
+var _copied_slot_key: String = ""
+var _pasted_slot_key: String = ""
+var _slot_feedback_timer: Timer
 var _scroll: ScrollContainer
 
 ## 色板列表拖动滚动状态（鼠标 + 触摸）。
@@ -276,15 +278,23 @@ func _make_color_row(key: String) -> Control:
 	head.custom_minimum_size = Vector2(0, 52)
 	head.mouse_filter = Control.MOUSE_FILTER_PASS
 	head.pressed.connect(func() -> void: toggle_editor(key))
-	wrap.add_child(head)
+	# 复制 / 粘贴与展开按钮互为独立控件，点击复制或粘贴不会展开色槽。
+	var stack := MarginContainer.new()
+	stack.name = "RowStack_%s" % key
+	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	wrap.add_child(stack)
+	stack.add_child(head)
+
+	var inset := MarginContainer.new()
+	inset.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	inset.add_theme_constant_override("margin_left", 12)
+	inset.add_theme_constant_override("margin_right", 12)
+	stack.add_child(inset)
 
 	var line := HBoxContainer.new()
-	line.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	line.offset_left = 12
-	line.offset_right = -12
 	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	line.add_theme_constant_override("separation", 12)
-	head.add_child(line)
+	line.add_theme_constant_override("separation", 10)
+	inset.add_child(line)
 
 	var swatch := Control.new()
 	swatch.name = "Swatch_%s" % key
@@ -307,6 +317,25 @@ func _make_color_row(key: String) -> Control:
 	hex.name = "Hex_%s" % key
 	hex.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	line.add_child(hex)
+
+	# 每个色槽都能直接复制 / 粘贴单个颜色，无需展开调色器。
+	var copy_slot := _make_button("复制", 19)
+	copy_slot.name = "CopySlot_%s" % key
+	copy_slot.mouse_filter = Control.MOUSE_FILTER_PASS
+	copy_slot.custom_minimum_size = Vector2(58, 40)
+	copy_slot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	copy_slot.tooltip_text = "复制这个颜色"
+	copy_slot.pressed.connect(func() -> void: copy_slot_color(key))
+	line.add_child(copy_slot)
+
+	var paste_slot := _make_button("粘贴", 19)
+	paste_slot.name = "PasteSlot_%s" % key
+	paste_slot.mouse_filter = Control.MOUSE_FILTER_PASS
+	paste_slot.custom_minimum_size = Vector2(58, 40)
+	paste_slot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	paste_slot.tooltip_text = "粘贴到这个颜色"
+	paste_slot.pressed.connect(func() -> void: paste_slot_color(key))
+	line.add_child(paste_slot)
 
 	# 行内调色器：H / S / L 三条滑条 + #HEX 输入框
 	var editor := VBoxContainer.new()
@@ -371,6 +400,7 @@ func _make_color_row(key: String) -> Control:
 
 	_color_rows[key] = {
 		"wrap": wrap, "head": head, "swatch": swatch, "name": nm, "hex": hex,
+		"copy": copy_slot, "paste": paste_slot,
 		"editor": editor, "sliders": sliders, "values": value_labels, "edit": edit,
 	}
 	return wrap
@@ -450,13 +480,6 @@ func _build_action_bar() -> void:
 	_copy_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_copy_button.pressed.connect(copy_palette)
 	actions.add_child(_copy_button)
-	_paste_button = _make_button("粘贴配色", 23)
-	_paste_button.name = "PastePaletteButton"
-	_paste_button.custom_minimum_size = Vector2(0, 58)
-	_paste_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_paste_button.pressed.connect(paste_palette)
-	actions.add_child(_paste_button)
-
 	_paste_status = _make_label("", 19, _muted(), true)
 	_paste_status.name = "PasteStatusLabel"
 	_paste_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -464,34 +487,14 @@ func _build_action_bar() -> void:
 	_paste_status.visible = false
 	bar.add_child(_paste_status)
 
-	# 粘贴输入框：手机网页端读不到剪贴板时的兜底，也可随时展开后长按粘贴。
-	_paste_box = VBoxContainer.new()
-	_paste_box.name = "PasteInputBox"
-	_paste_box.add_theme_constant_override("separation", 8)
-	_paste_box.visible = false
-	bar.add_child(_paste_box)
-	_paste_edit = TextEdit.new()
-	_paste_edit.name = "PasteTextEdit"
-	_paste_edit.custom_minimum_size = Vector2(0, 120)
-	_paste_edit.placeholder_text = "在这里长按粘贴配色文本"
-	_paste_edit.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
-	UiFont.apply_to_control(_paste_edit, 19)
-	_paste_box.add_child(_paste_edit)
-	var prow := HBoxContainer.new()
-	prow.name = "PasteButtonRow"
-	prow.add_theme_constant_override("separation", 8)
-	_paste_box.add_child(prow)
-	_paste_apply = _make_button("应用粘贴", 23)
-	_paste_apply.name = "ApplyPasteButton"
-	_paste_apply.custom_minimum_size = Vector2(0, 54)
-	_paste_apply.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_paste_apply.pressed.connect(apply_paste_text)
-	prow.add_child(_paste_apply)
-	_paste_collapse = _make_button("收起", 23)
-	_paste_collapse.name = "CollapsePasteButton"
-	_paste_collapse.custom_minimum_size = Vector2(140, 54)
-	_paste_collapse.pressed.connect(func() -> void: set_paste_box_visible(false))
-	prow.add_child(_paste_collapse)
+	_slot_feedback_timer = Timer.new()
+	_slot_feedback_timer.one_shot = true
+	_slot_feedback_timer.wait_time = 1.4
+	_slot_feedback_timer.process_mode = Node.PROCESS_MODE_ALWAYS
+	_slot_feedback_timer.timeout.connect(func() -> void:
+		_pasted_slot_key = ""
+		_style_slot_clipboard_buttons())
+	add_child(_slot_feedback_timer)
 
 	_copy_timer = Timer.new()
 	_copy_timer.one_shot = true
@@ -762,8 +765,6 @@ func copy_palette() -> String:
 		_copy_button.text = "已复制"
 		if _copy_timer != null:
 			_copy_timer.start()
-	if _paste_box != null and _paste_box.visible and _paste_edit != null:
-		_paste_edit.text = text
 	_show_paste_status("已复制配色到剪贴板", false)
 	return text
 
@@ -771,6 +772,7 @@ func copy_palette() -> String:
 func _show_paste_status(msg: String, is_error: bool) -> void:
 	if _paste_status == null:
 		return
+	_paste_status.set_meta("is_error", is_error)
 	_paste_status.text = msg
 	_paste_status.visible = msg != ""
 	_paste_status.add_theme_color_override("font_color", _accent() if is_error else _ink())
@@ -780,57 +782,87 @@ func paste_status_text() -> String:
 	return _paste_status.text if _paste_status != null else ""
 
 
-func set_paste_box_visible(shown: bool) -> void:
-	if _paste_box != null:
-		_paste_box.visible = shown
+## 复制单个色槽的颜色到游戏内暂存，并尽量写入系统剪贴板。
+func copy_slot_color(key: String) -> String:
+	if not ThemePalette.is_color_key(key):
+		return ""
+	var hex := ThemePalette.get_hex(key)
+	_copied_slot_hex = hex
+	_last_clipboard_written = hex
+	_stale_clipboard = ""
+	if DisplayServer.has_feature(DisplayServer.FEATURE_CLIPBOARD):
+		var previous := DisplayServer.clipboard_get().strip_edges()
+		DisplayServer.clipboard_set(hex)
+		# 部分手机浏览器不允许写入剪贴板：记住旧内容，避免粘贴到旧颜色。
+		if previous != hex:
+			_stale_clipboard = previous
+	_copied_slot_key = key
+	_pasted_slot_key = ""
+	if _slot_feedback_timer != null:
+		_slot_feedback_timer.stop()
+	_show_paste_status("已复制 %s" % hex, false)
+	_style_slot_clipboard_buttons()
+	return hex
 
 
-func is_paste_box_visible() -> bool:
-	return _paste_box != null and _paste_box.visible
-
-
-func paste_text_edit() -> TextEdit:
-	return _paste_edit
-
-
-func _applied_count(result: Dictionary) -> int:
-	return int(result.get("applied_colors", 0)) + (1 if bool(result.get("applied_cloud", false)) else 0)
-
-
-## 「粘贴配色」：先试剪贴板；读不到 / 内容无效时展开输入框，已展开时再点一次收起。
-func paste_palette() -> Dictionary:
+## 只把一个颜色粘贴到指定色槽，不影响其它色槽。
+func paste_slot_color(key: String) -> bool:
+	if not ThemePalette.is_color_key(key):
+		return false
 	var clip := ""
-	# 无头模式 / 部分手机浏览器不允许读取剪贴板。
 	if DisplayServer.has_feature(DisplayServer.FEATURE_CLIPBOARD):
 		clip = DisplayServer.clipboard_get().strip_edges()
-	if clip != "":
-		var result: Dictionary = ThemePalette.import_palette_text(clip, true)
-		if bool(result.get("ok", false)):
-			_refresh_palette_controls()
-			_show_paste_status("已粘贴并应用 %d 项配色" % _applied_count(result), false)
-			return result
-	if is_paste_box_visible():
-		set_paste_box_visible(false)
-		return {"ok": false, "applied_colors": 0, "applied_cloud": false, "error": ""}
-	set_paste_box_visible(true)
-	if clip != "" and _paste_edit != null and _paste_edit.text.strip_edges() == "":
-		_paste_edit.text = clip
-	_show_paste_status("读不到可用的剪贴板配色，请在下方输入框粘贴后点「应用粘贴」", true)
-	if _paste_edit != null:
-		_paste_edit.grab_focus()
-	return {"ok": false, "applied_colors": 0, "applied_cloud": false, "error": "clipboard"}
+	var clip_color: Variant = ThemePalette.parse_hex(clip)
+	if clip != "" and clip == _last_clipboard_written:
+		# 系统剪贴板已同步，之后出现的旧内容视为外部新复制的颜色。
+		_stale_clipboard = ""
+	elif clip_color != null and clip != _stale_clipboard:
+		_stale_clipboard = ""
+
+	var resolved := ""
+	if clip_color != null and clip != _last_clipboard_written and not (_copied_slot_hex != "" and clip == _stale_clipboard):
+		resolved = ThemePalette.to_hex(clip_color as Color)
+	elif _copied_slot_hex != "":
+		resolved = _copied_slot_hex
+	elif clip_color != null:
+		resolved = ThemePalette.to_hex(clip_color as Color)
+
+	var col: Variant = ThemePalette.parse_hex(resolved)
+	if col == null:
+		_pasted_slot_key = ""
+		_show_paste_status("请先复制一个颜色", true)
+		_style_slot_clipboard_buttons()
+		return false
+
+	ThemePalette.set_color(key, col as Color)
+	_refresh_palette_controls()
+	if _color_rows.has(key):
+		_sync_editor(key)
+		(_color_rows[key]["edit"] as LineEdit).text = ThemePalette.get_hex(key)
+	_pasted_slot_key = key
+	if _slot_feedback_timer != null:
+		_slot_feedback_timer.start()
+	_show_paste_status("已粘贴 %s" % resolved, false)
+	_style_slot_clipboard_buttons()
+	return true
 
 
-## 「应用粘贴」：应用输入框里的配色文本。
-func apply_paste_text() -> Dictionary:
-	var text := _paste_edit.text if _paste_edit != null else ""
-	var result: Dictionary = ThemePalette.import_palette_text(text, true)
-	if bool(result.get("ok", false)):
-		_refresh_palette_controls()
-		_show_paste_status("已粘贴并应用 %d 项配色" % _applied_count(result), false)
-	else:
-		_show_paste_status(str(result.get("error", "没有找到可用的配色")), true)
-	return result
+func _style_slot_clipboard_buttons() -> void:
+	var ink := _ink()
+	for key in _color_rows:
+		var row: Dictionary = _color_rows[key]
+		for field in ["copy", "paste"]:
+			var b := row[field] as Button
+			var filled: bool = (field == "copy" and str(key) == _copied_slot_key) or (field == "paste" and str(key) == _pasted_slot_key)
+			_style_ink_button(b, filled)
+			for st in ["normal", "hover", "pressed", "focus"]:
+				var style := (b.get_theme_stylebox(st) as StyleBoxFlat).duplicate() as StyleBoxFlat
+				style.content_margin_left = 6
+				style.content_margin_right = 6
+				style.content_margin_top = 2
+				style.content_margin_bottom = 2
+				style.border_color = ink
+				b.add_theme_stylebox_override(st, style)
 
 
 func _refresh_palette_controls() -> void:
@@ -895,6 +927,7 @@ func _apply_panel_style() -> void:
 			_style_slider(row["sliders"][comp])
 		for comp in row["values"]:
 			(row["values"][comp] as Label).add_theme_color_override("font_color", _muted())
+	_style_slot_clipboard_buttons()
 	if _rows_box != null:
 		for c in _rows_box.get_children():
 			if c is Label and str(c.name).begins_with("Group_"):
@@ -907,20 +940,8 @@ func _apply_panel_style() -> void:
 		_style_ink_button(_reset_button)
 	if _copy_button != null:
 		_style_ink_button(_copy_button)
-	if _paste_button != null:
-		_style_ink_button(_paste_button)
-	if _paste_apply != null:
-		_style_accent_button(_paste_apply)
-	if _paste_collapse != null:
-		_style_ink_button(_paste_collapse)
 	if _paste_status != null and _paste_status.visible:
-		pass
-	if _paste_edit != null:
-		_paste_edit.add_theme_color_override("font_color", ink)
-		_paste_edit.add_theme_color_override("font_placeholder_color", _muted())
-		_paste_edit.add_theme_color_override("caret_color", ink)
-		_paste_edit.add_theme_stylebox_override("normal", _flat(_surface(), ink, 2, Vector2(8, 6)))
-		_paste_edit.add_theme_stylebox_override("focus", _flat(_surface(), _accent(), 2, Vector2(8, 6)))
+		_paste_status.add_theme_color_override("font_color", _accent() if bool(_paste_status.get_meta("is_error", false)) else ink)
 	_refresh_presets()
 
 

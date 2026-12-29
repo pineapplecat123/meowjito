@@ -439,71 +439,214 @@ func test_import_palette_text_rejects_garbage_without_changes() -> void:
 	assert_eq(ThemePalette.get_revision(), rev, "no revision bump on failure")
 
 
-func test_paste_palette_button_and_fallback_box() -> void:
+func _set_test_clipboard(text: String) -> void:
+	if DisplayServer.has_feature(DisplayServer.FEATURE_CLIPBOARD):
+		DisplayServer.clipboard_set(text)
+
+
+func _system_clipboard_works() -> bool:
+	if not DisplayServer.has_feature(DisplayServer.FEATURE_CLIPBOARD):
+		return false
+	DisplayServer.clipboard_set("#010203")
+	var ok := DisplayServer.clipboard_get() == "#010203"
+	DisplayServer.clipboard_set("")
+	return ok
+
+
+func _slot_button(ui: SettingsUI, prefix: String, key: String) -> Button:
+	return ui.find_child("%s_%s" % [prefix, key], true, false) as Button
+
+
+func test_single_slot_copy_and_paste_changes_only_target() -> void:
+	_set_test_clipboard("")
 	var run := _main_run()
 	await _frames()
 	var ui: SettingsUI = run.settings_ui
 	ui.open_panel()
 	await _frames()
-	var paste := ui.find_child("PastePaletteButton", true, false) as Button
-	assert_not_null(paste, "粘贴配色 button exists")
-	assert_eq(paste.text, "粘贴配色")
+	assert_null(ui.find_child("PastePaletteButton", true, false), "whole-palette paste removed")
+	assert_null(ui.find_child("PasteInputBox", true, false), "whole-palette paste input removed")
 	assert_not_null(ui.find_child("CopyPaletteButton", true, false))
-	assert_false(ui.is_paste_box_visible(), "paste box starts collapsed")
+	assert_not_null(ui.find_child("ResetPaletteButton", true, false))
 
-	# 剪贴板里有合法配色：直接应用
-	var clip_ok := DisplayServer.has_feature(DisplayServer.FEATURE_CLIPBOARD)
-	if clip_ok:
-		DisplayServer.clipboard_set("paper = #0A0B0C\ncloud_opacity = 0.33")
-		paste.pressed.emit()
-		await _frames()
-	if clip_ok and DisplayServer.clipboard_get().strip_edges() != "":
-		assert_eq(ThemePalette.get_hex("paper"), "#0A0B0C", "clipboard palette applied")
-		assert_almost_eq(ThemePalette.get_float("cloud_opacity"), 0.33, 0.0001)
-		assert_eq(_saved_palette_value("paper"), "#0A0B0C", "paste saved to settings.cfg")
-		assert_true(ui.paste_status_text().begins_with("已粘贴并应用"), "confirmation shown")
-		assert_false(ui.is_paste_box_visible(), "box stays collapsed when clipboard works")
+	ThemePalette.set_hex("accent_primary", "#E04080")
+	var before := ThemePalette.snapshot()
+	_slot_button(ui, "CopySlot", "accent_primary").pressed.emit()
+	assert_eq(ui.paste_status_text(), "已复制 #E04080")
+	assert_eq(str(ui.get("_copied_slot_hex")), "#E04080")
+	assert_eq(ui.expanded_key(), "", "copy does not expand the row")
+	assert_eq(ThemePalette.snapshot(), before, "copying changes no colors")
 
-	# 剪贴板为空 / 不可用：展开输入框
-	if clip_ok:
-		DisplayServer.clipboard_set("")
-	if not clip_ok or DisplayServer.clipboard_get().strip_edges() == "":
-		paste.pressed.emit()
-		await _frames()
-		assert_true(ui.is_paste_box_visible(), "empty clipboard opens fallback input box")
-		paste.pressed.emit()
-		await _frames()
-		assert_false(ui.is_paste_box_visible(), "clicking again collapses the box")
+	# 源色随后改变，不应影响已经复制的颜色。
+	ThemePalette.set_hex("accent_primary", "#102030")
+	ui.toggle_editor("bullet_primary")
+	var edit := ui.find_child("HexEdit_bullet_primary", true, false) as LineEdit
+	edit.grab_focus()
+	edit.text = "#12"
+	before = ThemePalette.snapshot()
+	_slot_button(ui, "PasteSlot", "bullet_primary").pressed.emit()
+	assert_eq(ThemePalette.get_hex("bullet_primary"), "#E04080")
+	assert_eq(ui.paste_status_text(), "已粘贴 #E04080")
+	assert_eq(_saved_palette_value("bullet_primary"), "#E04080", "pasted color saved")
+	var after := ThemePalette.snapshot()
+	for key in before:
+		if str(key) != "bullet_primary":
+			assert_eq(after[key], before[key], "%s unchanged" % str(key))
+	var target := ui.color_row("bullet_primary")
+	assert_eq((target["hex"] as Label).text, "#E04080")
+	assert_eq(edit.text, "#E04080", "target editor input updated")
+	var hsl := SettingsUI.rgb_to_hsl(Color.html("#E04080"))
+	assert_almost_eq((target["sliders"]["h"] as HSlider).value, roundf(hsl.x), 1.0)
+	assert_almost_eq((target["sliders"]["s"] as HSlider).value, roundf(hsl.y * 100.0), 1.0)
+	assert_almost_eq((target["sliders"]["l"] as HSlider).value, roundf(hsl.z * 100.0), 1.0)
 
-	# 手动展开，粘贴进输入框并点「应用粘贴」
-	ui.set_paste_box_visible(true)
-	await _frames()
-	var edit := ui.paste_text_edit()
-	assert_not_null(edit)
-	assert_true(edit.is_visible_in_tree())
-	edit.text = "{\"ink\": \"#ABCDEF\", \"xp_gem\": \"#123123\"}"
-	var apply := ui.find_child("ApplyPasteButton", true, false) as Button
-	assert_not_null(apply)
-	assert_eq(apply.text, "应用粘贴")
-	apply.pressed.emit()
-	await _frames()
-	assert_eq(ThemePalette.get_hex("ink"), "#ABCDEF")
-	assert_eq(ThemePalette.get_hex("xp_gem"), "#123123")
-	assert_eq(_saved_palette_value("ink"), "#ABCDEF", "fallback paste saved")
-	assert_eq(ui.paste_status_text(), "已粘贴并应用 2 项配色")
-	var ink_hex := ui.find_child("Hex_ink", true, false) as Label
-	assert_eq(ink_hex.text, "#ABCDEF", "row label refreshed")
+	# 系统剪贴板为空或不是单个颜色时，使用游戏内暂存。
+	_set_test_clipboard("")
+	_slot_button(ui, "PasteSlot", "xp_gem").pressed.emit()
+	assert_eq(ThemePalette.get_hex("xp_gem"), "#E04080")
+	_set_test_clipboard(ThemePalette.export_palette_text())
+	before = ThemePalette.snapshot()
+	_slot_button(ui, "PasteSlot", "hit_ring").pressed.emit()
+	assert_eq(ThemePalette.get_hex("hit_ring"), "#E04080")
+	after = ThemePalette.snapshot()
+	for key in before:
+		if str(key) != "hit_ring":
+			assert_eq(after[key], before[key], "whole-palette text never applied: %s" % str(key))
 
-	edit.text = "这不是配色"
-	apply.pressed.emit()
-	assert_eq(ThemePalette.get_hex("ink"), "#ABCDEF", "invalid paste keeps palette")
-	assert_true(ui.paste_status_text().contains("没有找到可用的配色"))
-
-	var collapse := ui.find_child("CollapsePasteButton", true, false) as Button
-	assert_not_null(collapse)
-	collapse.pressed.emit()
-	assert_false(ui.is_paste_box_visible(), "收起 hides the box")
+	ThemePalette.reload()
+	assert_eq(ThemePalette.get_hex("bullet_primary"), "#E04080", "reloaded pasted color")
+	# 重新加载会改回磁盘值；所有粘贴都已保存。
+	edit.release_focus()
+	_set_test_clipboard("")
 	ui.close_panel()
+
+
+func test_single_slot_paste_without_color_and_external_clipboard() -> void:
+	var clip_ok := _system_clipboard_works()
+	_set_test_clipboard("")
+	var run := _main_run()
+	await _frames()
+	var ui: SettingsUI = run.settings_ui
+	ui.open_panel()
+	await _frames()
+	var before := ThemePalette.snapshot()
+	var rev := ThemePalette.get_revision()
+	_slot_button(ui, "PasteSlot", "xp_gem").pressed.emit()
+	assert_eq(ThemePalette.snapshot(), before, "nothing pasted before copying")
+	assert_eq(ThemePalette.get_revision(), rev)
+	assert_eq(ui.paste_status_text(), "请先复制一个颜色")
+
+	if clip_ok:
+		DisplayServer.clipboard_set(ThemePalette.export_palette_text())
+		_slot_button(ui, "PasteSlot", "ink").pressed.emit()
+		assert_eq(ThemePalette.snapshot(), before, "whole palette is not a single color")
+
+		DisplayServer.clipboard_set("  #abcdef \n")
+		_slot_button(ui, "PasteSlot", "ink").pressed.emit()
+		assert_eq(ThemePalette.get_hex("ink"), "#ABCDEF", "external hex pasted")
+		assert_eq(_saved_palette_value("ink"), "#ABCDEF")
+
+		_slot_button(ui, "CopySlot", "xp_gem").pressed.emit()
+		assert_eq(DisplayServer.clipboard_get(), "#1CA84C")
+		DisplayServer.clipboard_set("#123456")
+		_slot_button(ui, "PasteSlot", "hit_ring").pressed.emit()
+		assert_eq(ThemePalette.get_hex("hit_ring"), "#123456", "newer external color wins")
+
+		# 模拟手机浏览器剪贴板写入失败：粘贴仍使用游戏内复制的颜色。
+		ui.copy_slot_color("accent_primary")
+		DisplayServer.clipboard_set("#777777")
+		ui.set("_stale_clipboard", "#777777")
+		_slot_button(ui, "PasteSlot", "ground_cross").pressed.emit()
+		assert_eq(ThemePalette.get_hex("ground_cross"), "#D33A3D", "stale clipboard falls back to in-app copy")
+	_set_test_clipboard("")
+	ui.close_panel()
+
+
+func test_single_slot_buttons_layout_taps_and_drag_scroll() -> void:
+	_set_test_clipboard("")
+	var root := get_tree().root
+	var old_size := root.size
+	root.size = Vector2i(720, 1280)
+	var run := _main_run()
+	await _frames(4)
+	var ui: SettingsUI = run.settings_ui
+	ui.open_panel()
+	await _frames(4)
+	var scroll := ui.palette_scroll()
+	var vp := ui.get_viewport()
+	var saved := _gut_overlay_ignore()
+	scroll.scroll_vertical = 0
+	await _frames(2)
+
+	var scroll_rect := scroll.get_global_rect()
+	for key in ThemePalette.COLOR_KEYS:
+		var row := ui.color_row(key)
+		var head := row["head"] as Control
+		var controls: Array[Control] = [row["swatch"], row["name"], row["hex"], row["copy"], row["paste"]]
+		assert_lte(head.get_global_rect().end.x, scroll_rect.end.x + 1.0, "%s row fits" % key)
+		for i in controls.size():
+			var c := controls[i]
+			assert_true(head.get_global_rect().grow(1.0).encloses(c.get_global_rect()), "%s control %d inside row: %s in %s" % [key, i, str(c.get_global_rect()), str(head.get_global_rect())])
+			if i > 0:
+				assert_lte(controls[i - 1].get_global_rect().end.x, c.get_global_rect().position.x + 0.5, "%s controls do not overlap" % key)
+		for field in ["name", "hex"]:
+			var l := row[field] as Label
+			var width := l.get_theme_font("font").get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size("font_size")).x
+			assert_lte(width, l.size.x + 1.0, "%s %s text fully visible" % [key, field])
+		for prefix in ["CopySlot", "PasteSlot"]:
+			var b := _slot_button(ui, str(prefix), key)
+			assert_not_null(b)
+			assert_true(b.is_visible_in_tree(), "available without expanding")
+			assert_eq(b.mouse_filter, Control.MOUSE_FILTER_PASS)
+
+	# 先拖动粘贴：没有复制内容，也不会触发提示。
+	var paste := _slot_button(ui, "PasteSlot", "surface")
+	var copy := _slot_button(ui, "CopySlot", "surface")
+	await _drag_vertical(vp, paste.get_global_rect().get_center(), -120.0)
+	await _frames(2)
+	assert_gt(scroll.scroll_vertical, 30, "drag on paste scrolls")
+	assert_eq(ui.paste_status_text(), "", "drag on empty paste does not trigger it")
+
+	scroll.scroll_vertical = 0
+	await _frames(2)
+	await _drag_vertical(vp, copy.get_global_rect().get_center(), -120.0)
+	await _frames(2)
+	assert_gt(scroll.scroll_vertical, 30, "drag on copy scrolls")
+	assert_eq(str(ui.get("_copied_slot_hex")), "", "drag on copy does not copy")
+	assert_eq(ui.expanded_key(), "")
+
+	# 真正轻点：复制和粘贴生效，不展开色槽。
+	scroll.scroll_vertical = 0
+	await _frames(2)
+	var source := _slot_button(ui, "CopySlot", "ink")
+	var pos := source.get_global_rect().get_center()
+	vp.push_input(_mouse_button(pos, true), true)
+	vp.push_input(_mouse_button(pos, false), true)
+	await _frames(2)
+	assert_eq(str(ui.get("_copied_slot_hex")), "#2E2E2E", "tap copies")
+	assert_eq(ui.expanded_key(), "", "tapping copy does not expand")
+
+	var before := ThemePalette.snapshot()
+	scroll.scroll_vertical = 0
+	await _frames(2)
+	await _drag_vertical(vp, paste.get_global_rect().get_center(), -120.0)
+	await _frames(2)
+	assert_gt(scroll.scroll_vertical, 30, "drag on paste scrolls after copying")
+	assert_eq(ThemePalette.snapshot(), before, "drag on paste does not paste")
+
+	scroll.scroll_vertical = 0
+	await _frames(2)
+	pos = paste.get_global_rect().get_center()
+	vp.push_input(_mouse_button(pos, true), true)
+	vp.push_input(_mouse_button(pos, false), true)
+	await _frames(2)
+	assert_eq(ThemePalette.get_hex("surface"), "#2E2E2E", "tap pastes")
+	assert_eq(ui.expanded_key(), "", "tapping paste does not expand")
+
+	_gut_overlay_restore(saved)
+	ui.close_panel()
+	root.size = old_size
+	_set_test_clipboard("")
 
 
 # ---------------------------------------------------------------- 列表拖动滚动
