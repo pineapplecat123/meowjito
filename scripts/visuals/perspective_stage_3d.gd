@@ -557,7 +557,10 @@ func _process(delta: float) -> void:
 	_sync_ground_snap()
 	_rebuild_camp_visuals(false)
 	_sync_player()
-	_sync_enemies()
+	_anim_time += delta
+	_ensure_death_watch_container()
+	_sync_enemies(delta)
+	_step_death_fx(delta)
 	_sync_turrets()
 	_sync_pickups_and_drops()
 	_sync_bullets()
@@ -871,7 +874,8 @@ func _sync_player() -> void:
 		_cat_mirror.sync_brew_motion_from(cv)
 
 
-func _sync_enemies() -> void:
+func _sync_enemies(delta: float = 0.0) -> void:
+	_ensure_death_watch_container()
 	var idx := 0
 	if entities_node != null and is_instance_valid(entities_node):
 		for n in entities_node.get_children():
@@ -942,6 +946,8 @@ func _sync_enemies() -> void:
 				vis.hp_fill.global_position = Vector3(pos.x - (1.0 - frac) * 0.24, hp_y + 0.005, pos.z + 0.01)
 				vis.hp_fill.scale = Vector3(maxf(0.02, frac), 1.0, 1.0)
 
+			_apply_enemy_locomotion(vis, e, eid, is_elite, bool(e.get("asleep")), r, pos, sh_s, delta)
+
 			# Carrying wine bottle indicator for WineDemon
 			var carrying: bool = (e is WineDemon and (e as WineDemon).carrying_bottle) or (e.get("carrying_bottle") == true)
 			vis.bottle.visible = carrying
@@ -956,6 +962,351 @@ func _sync_enemies() -> void:
 		vis.hp_bg.visible = false
 		vis.hp_fill.visible = false
 		vis.bottle.visible = false
+	_prune_enemy_anim()
+	_scan_dead_enemies_for_burst()
+
+
+## ---------------------------------------------------------------- Enemy locomotion
+
+var _anim_time: float = 0.0
+## instance id -> {phase, last_pos, seen_frame, dead_checked}
+var _enemy_anim: Dictionary = {}
+var _anim_frame: int = 0
+var _burst_done: Dictionary = {}
+
+
+func _enemy_is_moving(e: Enemy, st: Dictionary) -> bool:
+	if bool(e.get("immobile")) or e.is_frozen():
+		return false
+	if e.velocity.length() > EnemyMotionFx.MOVE_SPEED_EPS:
+		return true
+	var last: Variant = st.get("last_pos")
+	if last is Vector2:
+		var d := (e.global_position - (last as Vector2)).length()
+		return d > EnemyMotionFx.MOVE_SPEED_EPS * 0.004
+	return false
+
+
+func _apply_enemy_locomotion(vis: EnemyVis3D, e: Enemy, eid: String, is_elite: bool, asleep: bool, r: float, pos: Vector3, sh_s: float, delta: float) -> void:
+	var id := e.get_instance_id()
+	var st: Dictionary = _enemy_anim.get(id, {})
+	if st.is_empty():
+		st = {"phase": float(id % 97) / 97.0 * PI, "last_pos": e.global_position}
+	var moving := _enemy_is_moving(e, st)
+	st["last_pos"] = e.global_position
+	st["seen_frame"] = _anim_frame
+	var tier := str(e.get("tier"))
+	if moving and not asleep:
+		st["phase"] = float(st["phase"]) + delta * EnemyMotionFx.phase_speed(eid, tier, is_elite)
+	_enemy_anim[id] = st
+	var pose := EnemyMotionFx.locomotion_pose(eid, tier, is_elite, moving, asleep, float(st["phase"]), _anim_time)
+	var sx := float(pose["sx"])
+	var sy := float(pose["sy"])
+	var base := vis.sprite.scale
+	vis.sprite.scale = Vector3(base.x * sx, base.y * sy, 1.0)
+	vis.sprite.global_position = pos + Vector3(0.0, float(pose["lift_px"]) * WORLD_SCALE, 0.0)
+	var sway := float(pose["rot"])
+	vis.sprite.rotation.z = sway
+	# Billboard materials discard node roll, so the sway also nudges the texture sideways.
+	var off := vis.sprite.offset
+	var sway_px := sin(sway) * float(vis.sprite.texture.get_height() if vis.sprite.texture != null else 64) * 0.35
+	vis.sprite.offset = Vector2(off.x + sway_px, off.y)
+	var ss := sh_s * float(pose["shadow_scale"])
+	vis.shadow.scale = Vector3(ss, 1.0, ss)
+	var smat := vis.shadow.material_override as StandardMaterial3D
+	if smat != null:
+		var base_a := 0.55
+		smat.albedo_color = Color(0.180, 0.180, 0.180, base_a * float(pose["shadow_alpha"]))
+	_watch_enemy_death(e)
+
+
+func _prune_enemy_anim() -> void:
+	_anim_frame += 1
+	if _enemy_anim.size() > 400:
+		for k in _enemy_anim.keys():
+			if int((_enemy_anim[k] as Dictionary).get("seen_frame", -10)) < _anim_frame - 3:
+				_enemy_anim.erase(k)
+	if _burst_done.size() > 600:
+		_burst_done.clear()
+
+
+
+## ---------------------------------------------------------------- Death shards (pooled)
+
+class ShardSlot:
+	var node: MeshInstance3D
+	var mat: StandardMaterial3D
+	var active: bool = false
+	var age: float = 0.0
+	var life: float = 0.45
+	var pos: Vector3 = Vector3.ZERO
+	var vel: Vector3 = Vector3.ZERO
+	var roll: float = 0.0
+	var spin: float = 0.0
+	var size: float = 0.08
+	var born: int = 0
+	var color: Color = Color.WHITE
+
+
+class FlashSlot:
+	var node: MeshInstance3D
+	var mat: StandardMaterial3D
+	var active: bool = false
+	var age: float = 0.0
+	var size: float = 0.5
+
+
+var _shard_pool: Array[ShardSlot] = []
+var _flash_pool: Array[FlashSlot] = []
+var _shard_mesh: QuadMesh
+var _shard_serial: int = 0
+var _shard_active_count: int = 0
+var _death_bursts_total: int = 0
+var _watched_deaths: Dictionary = {}
+
+
+func active_shard_count() -> int:
+	return _shard_active_count
+
+
+var _death_watch_container: Node = null
+
+
+## Connect every enemy's died signal as soon as it enters the entity container, so a
+## kill that happens (and is freed) before the next stage sync still bursts.
+func _ensure_death_watch_container() -> void:
+	if entities_node == null or not is_instance_valid(entities_node):
+		return
+	if _death_watch_container == entities_node:
+		return
+	_death_watch_container = entities_node
+	if not entities_node.child_entered_tree.is_connected(_on_entity_child_entered):
+		entities_node.child_entered_tree.connect(_on_entity_child_entered)
+	for n in entities_node.get_children():
+		_on_entity_child_entered(n)
+
+
+func _on_entity_child_entered(n: Node) -> void:
+	if n is Enemy:
+		_watch_enemy_death(n as Enemy)
+
+
+func _watch_enemy_death(e: Enemy) -> void:
+	var id := e.get_instance_id()
+	if _watched_deaths.has(id):
+		return
+	_watched_deaths[id] = true
+	e.died.connect(_on_stage_enemy_died)
+
+
+func _on_stage_enemy_died(e: Enemy) -> void:
+	if e == null or not is_instance_valid(e):
+		return
+	_spawn_death_burst(e)
+
+
+## Backup: a killed enemy stays in the tree (dead) until the deferred free, so a
+## death whose signal was missed is still caught here. Burrowed escapes are skipped.
+func _scan_dead_enemies_for_burst() -> void:
+	if entities_node == null or not is_instance_valid(entities_node):
+		return
+	for n in entities_node.get_children():
+		if not (n is Enemy):
+			continue
+		var e := n as Enemy
+		if e.is_alive() or bool(e.get("burrowed")):
+			continue
+		if _burst_done.has(e.get_instance_id()):
+			continue
+		_spawn_death_burst(e)
+
+
+func _spawn_death_burst(e: Enemy) -> void:
+	var id := e.get_instance_id()
+	if _burst_done.has(id):
+		return
+	_burst_done[id] = true
+	_death_bursts_total += 1
+	_ensure_shard_pool()
+	var eid := EnemyStageVisuals.enemy_visual_id(e)
+	var tier := str(e.get("tier"))
+	var elite := EnemyStageVisuals.is_enemy_elite(e)
+	var r := maxf(10.0, e.radius)
+	var center := Vector3(e.global_position.x * WORLD_SCALE, r * 1.1 * WORLD_SCALE, e.global_position.y * WORLD_SCALE)
+	_spawn_death_flash(center, r)
+
+	var want := EnemyMotionFx.shard_count_for(tier, elite, id)
+	# Same-frame budget: when the pool is crowded, shrink this burst instead of growing it.
+	var free_slots := EnemyMotionFx.SHARD_POOL_CAP - _shard_active_count
+	if free_slots < want:
+		want = maxi(3, free_slots) if free_slots > 0 else maxi(3, want / 3)
+	var palette := EnemyMotionFx.shard_palette(eid)
+	if palette.is_empty():
+		palette = PackedColorArray([e.color, Color(0.12, 0.11, 0.12)])
+	var life := EnemyMotionFx.shard_life_for(id / 7)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = id
+	var big := EnemyMotionFx.is_big_death(tier, elite)
+	for i in want:
+		var slot := _acquire_shard()
+		var ang := TAU * float(i) / float(want) + rng.randf_range(-0.25, 0.25)
+		var spd := rng.randf_range(1.6, 3.2) * (1.25 if big else 1.0) * clampf(r / 18.0, 0.7, 2.0)
+		slot.active = true
+		slot.age = 0.0
+		slot.life = clampf(life * rng.randf_range(0.9, 1.0), EnemyMotionFx.SHARD_LIFE_MIN, EnemyMotionFx.SHARD_LIFE_MAX)
+		slot.pos = center + Vector3(cos(ang), rng.randf_range(-0.2, 0.4), sin(ang)) * (r * 0.35 * WORLD_SCALE)
+		slot.vel = Vector3(cos(ang) * spd, rng.randf_range(1.4, 3.0), sin(ang) * spd * 0.8)
+		slot.roll = rng.randf_range(0.0, TAU)
+		slot.spin = rng.randf_range(-14.0, 14.0)
+		var px := rng.randf_range(5.0, 9.0) * (1.2 if big else 1.0)
+		slot.size = px * WORLD_SCALE * clampf(r / 18.0, 0.8, 1.8)
+		# Mostly body colours, with roughly every third shard from the ink outline.
+		var ci := 0 if (i % 3 == 0) else rng.randi_range(0, palette.size() - 1)
+		slot.color = palette[ci % palette.size()]
+		slot.born = _shard_serial
+		_shard_serial += 1
+		slot.node.visible = true
+		_shard_active_count += 1
+		_place_shard(slot)
+
+
+func _acquire_shard() -> ShardSlot:
+	var oldest: ShardSlot = null
+	for s in _shard_pool:
+		if not s.active:
+			return s
+		if oldest == null or s.born < oldest.born:
+			oldest = s
+	# Pool full: recycle the oldest active shard (hard cap never exceeded).
+	oldest.active = false
+	_shard_active_count -= 1
+	return oldest
+
+
+func _spawn_death_flash(center: Vector3, r: float) -> void:
+	var pick: FlashSlot = null
+	for f in _flash_pool:
+		if not f.active:
+			pick = f
+			break
+	if pick == null:
+		pick = _flash_pool[0]
+		for f in _flash_pool:
+			if f.age > pick.age:
+				pick = f
+	pick.active = true
+	pick.age = 0.0
+	pick.size = r * 3.2 * WORLD_SCALE
+	pick.node.visible = true
+	pick.node.global_position = center
+	pick.mat.albedo_color = Color(1.0, 1.0, 1.0, 0.95)
+
+
+func _ensure_shard_pool() -> void:
+	if not _shard_pool.is_empty():
+		return
+	_shard_mesh = QuadMesh.new()
+	_shard_mesh.size = Vector2.ONE
+	for i in EnemyMotionFx.SHARD_POOL_CAP:
+		var s := ShardSlot.new()
+		s.node = MeshInstance3D.new()
+		s.node.mesh = _shard_mesh
+		s.mat = StandardMaterial3D.new()
+		s.mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		s.mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		s.mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		s.mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		s.node.material_override = s.mat
+		s.node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		s.node.visible = false
+		_entity_root.add_child(s.node)
+		_shard_pool.append(s)
+	for j in EnemyMotionFx.FLASH_POOL_CAP:
+		var f := FlashSlot.new()
+		f.node = MeshInstance3D.new()
+		var qm := QuadMesh.new()
+		qm.size = Vector2.ONE
+		f.node.mesh = qm
+		f.mat = StandardMaterial3D.new()
+		f.mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		f.mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		f.mat.albedo_texture = _bake_flash_tex()
+		f.mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		f.mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		f.node.material_override = f.mat
+		f.node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		f.node.visible = false
+		_entity_root.add_child(f.node)
+		_flash_pool.append(f)
+
+
+static func _bake_flash_tex() -> Texture2D:
+	# Pixel burst star: white core with 4 spikes.
+	var sz := 16
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var c := 7.5
+	for y in sz:
+		for x in sz:
+			var dx := absf(float(x) - c)
+			var dy := absf(float(y) - c)
+			if dx + dy <= 3.5 or (dx <= 0.6 and dy <= 7.0) or (dy <= 0.6 and dx <= 7.0):
+				img.set_pixel(x, y, Color(1, 1, 1, 1))
+	return ImageTexture.create_from_image(img)
+
+
+func _camera_basis() -> Basis:
+	if _camera_3d != null and is_instance_valid(_camera_3d) and _camera_3d.is_inside_tree():
+		return _camera_3d.global_transform.basis.orthonormalized()
+	return Basis.IDENTITY
+
+
+func _place_shard(s: ShardSlot) -> void:
+	var t := clampf(s.age / s.life, 0.0, 1.0)
+	var fade := 1.0 - t * t
+	var shrink := lerpf(1.0, 0.35, t)
+	var b := _camera_basis() * Basis(Vector3(0.0, 0.0, 1.0), s.roll)
+	var w := s.size * shrink
+	var h := s.size * shrink * 0.75
+	s.node.global_transform = Transform3D(b * Basis.from_scale(Vector3(w, h, 1.0)), s.pos)
+	s.mat.albedo_color = Color(s.color.r, s.color.g, s.color.b, fade)
+
+
+func _step_death_fx(delta: float) -> void:
+	_scan_dead_enemies_for_burst()
+	if _shard_pool.is_empty():
+		return
+	const GRAVITY := 9.5
+	for s in _shard_pool:
+		if not s.active:
+			continue
+		s.age += delta
+		if s.age >= s.life:
+			s.active = false
+			s.node.visible = false
+			_shard_active_count -= 1
+			continue
+		s.vel.y -= GRAVITY * delta
+		s.pos += s.vel * delta
+		if s.pos.y < 0.02:
+			s.pos.y = 0.02
+			if s.vel.y < 0.0:
+				s.vel.y = -s.vel.y * 0.25
+				s.vel.x *= 0.6
+				s.vel.z *= 0.6
+		s.roll += s.spin * delta
+		_place_shard(s)
+	for f in _flash_pool:
+		if not f.active:
+			continue
+		f.age += delta
+		if f.age >= EnemyMotionFx.FLASH_LIFE:
+			f.active = false
+			f.node.visible = false
+			continue
+		var k := 1.0 + f.age / EnemyMotionFx.FLASH_LIFE * 0.6
+		var b := _camera_basis()
+		f.node.global_transform = Transform3D(b * Basis.from_scale(Vector3(f.size * k, f.size * k, 1.0)), f.node.global_position)
+		f.mat.albedo_color = Color(1.0, 1.0, 1.0, 0.95 * (1.0 - f.age / EnemyMotionFx.FLASH_LIFE))
 
 
 func _get_enemy_vis(idx: int) -> EnemyVis3D:
