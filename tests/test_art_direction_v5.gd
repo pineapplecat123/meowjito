@@ -23,31 +23,97 @@ func _same_color(a: Color, b: Color) -> bool:
 	return a.to_html(false) == b.to_html(false)
 
 
-func test_enemy_textures_use_ink_and_white_print_style() -> void:
+func _count_opaque(img: Image) -> int:
+	var n := 0
+	for y in img.get_height():
+		for x in img.get_width():
+			if img.get_pixel(x, y).a >= 0.5:
+				n += 1
+	return n
+
+
+func _count_transparent(img: Image) -> int:
+	var n := 0
+	for y in img.get_height():
+		for x in img.get_width():
+			if img.get_pixel(x, y).a < 0.05:
+				n += 1
+	return n
+
+
+func _distinct_colours(img: Image) -> int:
+	var seen := {}
+	for y in img.get_height():
+		for x in img.get_width():
+			var c := img.get_pixel(x, y)
+			if c.a >= 0.9:
+				seen[c.to_html(false)] = true
+	return seen.size()
+
+
+func test_enemy_textures_use_v10_cutout_art_in_original_colours() -> void:
+	IFUITheme.clear_palette_override()
 	EnemyStageVisuals.clear_cache()
 	var ids := EnemyCatalog.load_default().all_ids()
 	assert_eq(ids.size(), 19)
-	var ink := Color("#2e2e2e")
-	var white := Color("#fcffff")
 	for eid in ids:
-		var img := EnemyStageVisuals.get_texture(eid, false, false).get_image()
-		var ink_n := 0
-		var white_n := 0
-		var other := 0
-		for y in img.get_height():
-			for x in img.get_width():
-				var c := img.get_pixel(x, y)
-				if c.a < 0.5:
-					continue
-				if c.is_equal_approx(ink):
-					ink_n += 1
-				elif c.is_equal_approx(white):
-					white_n += 1
-				elif not c.is_equal_approx(Color("#d33a3d")):
-					other += 1
-		assert_gt(ink_n, 50, "%s has charcoal ink lines" % eid)
-		assert_gt(white_n, 50, "%s has white body" % eid)
-		assert_eq(other, 0, "%s uses only ink / white / crimson" % eid)
+		var path := EnemyStageVisuals.cutout_path(eid)
+		assert_true(ResourceLoader.exists(path), "%s cutout PNG exists" % eid)
+		var src := (load(path) as Texture2D).get_image()
+		assert_gt(_count_transparent(src), 100, "%s PNG has a transparent background" % eid)
+		assert_gt(_count_opaque(src), 1000, "%s PNG has an opaque body" % eid)
+		assert_true(EnemyStageVisuals.has_cutout(eid), "%s cutout loads" % eid)
+		var tex := EnemyStageVisuals.get_texture(eid, false, false)
+		assert_true(bool(tex.get_meta("cutout", false)), "%s uses cutout art" % eid)
+		var img := tex.get_image()
+		assert_gt(_count_transparent(img), 100, "%s keeps transparent background" % eid)
+		assert_gt(_distinct_colours(img), 8, "%s keeps its painted multi-colour art under default enemy_tint" % eid)
+		# Default palette must not darken the art: opaque pixels match the source PNG.
+		var pad := EnemyStageVisuals.CUTOUT_PAD
+		var diff := 0
+		for y in src.get_height():
+			for x in src.get_width():
+				var a := src.get_pixel(x, y)
+				var b := img.get_pixel(x + pad, y + pad)
+				if a.a >= 0.9 and (absf(a.r - b.r) > 0.02 or absf(a.g - b.g) > 0.02 or absf(a.b - b.b) > 0.02):
+					diff += 1
+		assert_eq(diff, 0, "%s default enemy_tint leaves art pixel-identical" % eid)
+		assert_true(tex.has_meta("foot_offset_y"), "%s stores foot anchor" % eid)
+	var stage_src := FileAccess.get_file_as_string("res://scripts/visuals/perspective_stage_3d.gd")
+	assert_true(stage_src.contains("v.sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST"), "enemy sprites render with nearest filtering")
+	assert_true(stage_src.contains("EnemyStageVisuals.sprite_offset_for"), "enemy sprites use the cutout foot anchor")
+	for eid in ids:
+		var cfg := ConfigFile.new()
+		assert_eq(cfg.load(EnemyStageVisuals.cutout_path(eid) + ".import"), OK)
+		assert_eq(int(cfg.get_value("params", "mipmaps/generate", true)), 0, "%s import has no mipmaps" % eid)
+		assert_eq(int(cfg.get_value("params", "compress/mode", -1)), 0, "%s import is lossless" % eid)
+	# Unknown ids still fall back to the procedural baker.
+	var unk := EnemyStageVisuals.get_texture("unknown_enemy_xyz")
+	assert_eq(unk.get_width(), EnemyStageVisuals.TEX_SIZE)
+	assert_false(bool(unk.get_meta("cutout", false)))
+
+
+func test_enemy_elite_and_sleep_variants_keep_cutout_alpha() -> void:
+	IFUITheme.clear_palette_override()
+	EnemyStageVisuals.clear_cache()
+	for eid in ["day_mud_slime", "night_imp", "sin_day1_sloth"]:
+		var base := EnemyStageVisuals.get_texture(eid, false, false)
+		var elite := EnemyStageVisuals.get_texture(eid, true, false)
+		var asleep := EnemyStageVisuals.get_texture(eid, false, true)
+		assert_ne(base, elite, "%s elite texture is distinct" % eid)
+		assert_ne(base.get_image().get_data(), elite.get_image().get_data(), "%s elite adds outline" % eid)
+		assert_ne(base.get_image().get_data(), asleep.get_image().get_data(), "%s sleep variant differs" % eid)
+		var bimg := base.get_image()
+		var eimg := elite.get_image()
+		assert_gt(_count_transparent(eimg), 100, "%s elite keeps transparency" % eid)
+		assert_gt(_count_transparent(asleep.get_image()), 100, "%s sleep keeps transparency" % eid)
+		var gold := 0
+		for y in eimg.get_height():
+			for x in eimg.get_width():
+				var c := eimg.get_pixel(x, y)
+				if c.a >= 0.5 and bimg.get_pixel(x, y).a < 0.5 and absf(c.r - EnemyStageVisuals.ELITE_AURA_COLOR.r) < 0.01 and absf(c.g - EnemyStageVisuals.ELITE_AURA_COLOR.g) < 0.01 and absf(c.b - EnemyStageVisuals.ELITE_AURA_COLOR.b) < 0.01:
+					gold += 1
+		assert_gt(gold, 50, "%s elite outline is golden" % eid)
 
 
 func test_shockwave_fx_is_tagged_as_compact_print_hit() -> void:
@@ -105,41 +171,25 @@ func test_runtime_palette_recolors_chips_motion_monsters_bullets_hits_and_gems()
 
 	var monster_after := EnemyStageVisuals.get_texture("day_tin_beetle").get_image()
 	assert_ne(monster_after.get_data(), monster_before, "monster texture rebakes on palette change")
-	var tint_px := 0
-	var old_ink := 0
+	var demon_after := EnemyStageVisuals.get_texture("night_imp").get_image().get_data()
+	assert_ne(demon_after, demon_before, "night monsters rebake too")
+	# v10 cutout art: a custom enemy_tint only gently shifts the painted colours.
+	var mul := EnemyStageVisuals.cutout_tint_multiplier()
+	var expect_mul := Color.WHITE.lerp(Color("#401060"), EnemyStageVisuals.CUSTOM_TINT_STRENGTH)
+	assert_true(_same_color(mul, expect_mul), "custom enemy_tint blends softly from white")
+	assert_gt(mul.r + mul.g + mul.b, 2.0, "custom tint multiplier stays light, never a dark silhouette")
+	assert_gt(_distinct_colours(monster_after), 8, "custom enemy_tint keeps the beetle multi-colour art")
+	var dark_px := 0
+	var body_px := 0
 	for y in monster_after.get_height():
 		for x in monster_after.get_width():
 			var c := monster_after.get_pixel(x, y)
 			if c.a < 0.5:
 				continue
-			if _same_color(c, Color("#401060")):
-				tint_px += 1
-			if _same_color(c, Color("#2e2e2e")):
-				old_ink += 1
-	assert_gt(tint_px, 20, "monster outline uses custom enemy_tint")
-	assert_eq(old_ink, 0, "monster no longer uses default charcoal ink")
-	var demon_after := EnemyStageVisuals.get_texture("night_imp").get_image().get_data()
-	assert_ne(demon_after, demon_before, "night monsters rebake too")
-
-
-	var surface_px := 0
-	for y in monster_after.get_height():
-		for x in monster_after.get_width():
-			var c := monster_after.get_pixel(x, y)
-			if c.a >= 0.5 and _same_color(c, Color("#fff4d0")):
-				surface_px += 1
-	assert_gt(surface_px, 50, "monster fill uses custom surface")
-	var demon_eye := Vector2(64.0 + 128.0 * 0.295 * (0.12 - 0.30), 128.0 * 0.56 - 128.0 * 0.295 * 0.06)
-	var demon_img := EnemyStageVisuals.get_texture("night_imp").get_image()
-	assert_true(_same_color(demon_img.get_pixel(int(demon_eye.x), int(demon_eye.y)), Color("#fff4d0")), "light monster eyes use custom surface")
-	var boss_img := EnemyStageVisuals.get_texture("boss_day7_archdemon").get_image()
-	var boss_px := 0
-	for y in boss_img.get_height():
-		for x in boss_img.get_width():
-			var c := boss_img.get_pixel(x, y)
-			if c.a >= 0.5 and _same_color(c, Color("#2255ee")):
-				boss_px += 1
-	assert_gt(boss_px, 0, "boss accents use custom accent_primary")
+			body_px += 1
+			if c.r + c.g + c.b < 0.25:
+				dark_px += 1
+	assert_lt(float(dark_px) / float(maxi(body_px, 1)), 0.6, "custom enemy_tint does not crush the monster to black")
 
 	var water := BulletLiquidField._palette_bullet_tint(Color("#7FD8FF"))
 	assert_true(_same_color(water, Color("#22cc66")), "default water bullet follows bullet_primary")

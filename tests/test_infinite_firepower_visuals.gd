@@ -148,10 +148,11 @@ func test_all_19_enemies_and_elite_textures_in_perspective_stage_3d() -> void:
 		var tex := EnemyStageVisuals.get_texture(eid, false, false)
 		assert_not_null(tex, "Normal texture should bake for %s" % eid)
 		var img := tex.get_image()
-		assert_eq(img.get_width(), EnemyStageVisuals.TEX_SIZE)
-		assert_eq(img.get_height(), EnemyStageVisuals.TEX_SIZE)
-		# Verify non-empty center pixel
-		var center_px := img.get_pixel(EnemyStageVisuals.TEX_SIZE / 2, int(EnemyStageVisuals.TEX_SIZE * 0.56))
+		# v10 cutout art keeps its own aspect (longest side 256 + outline padding).
+		assert_true(EnemyStageVisuals.has_cutout(eid), "Cutout PNG should load for %s" % eid)
+		assert_eq(maxi(img.get_width(), img.get_height()), 256 + EnemyStageVisuals.CUTOUT_PAD * 2, "Cutout canvas for %s" % eid)
+		# Verify non-empty body pixel near the centre
+		var center_px := img.get_pixel(img.get_width() / 2, int(img.get_height() * 0.56))
 		assert_gt(center_px.a, 0.5, "Center pixel should be opaque for %s" % eid)
 
 		# Verify elite texture differs from normal texture

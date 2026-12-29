@@ -20,6 +20,7 @@ static var _catalog: EnemyCatalog = null
 static func clear_cache() -> void:
 	_cache.clear()
 	_elite_ring_tex = null
+	_cutout_sources.clear()
 
 
 static func is_enemy_elite(enemy: Node) -> bool:
@@ -80,12 +81,218 @@ static func _print_crimson() -> Color:
 	return IFUITheme.palette_color("accent_primary", PRINT_CRIMSON)
 
 
+## v10 approved cutout art: transparent PNG per catalog id (max side 256, lossless, no mipmaps).
+const CUTOUT_DIR := "res://assets/sprites/enemies/"
+const CUTOUT_PAD := 6 ## transparent margin so the elite outline is never clipped
+const ELITE_OUTLINE_PX := 3
+const SLEEP_DIM := 0.72
+const CUSTOM_TINT_STRENGTH := 0.30
+## enemy_tint values that mean "show the art's own colours".
+const NEUTRAL_ENEMY_TINTS := ["2e2e2e", "ffffff"]
+
+static var _cutout_sources: Dictionary = {} ## enemy_id -> Image (or false when missing)
+
+
+static func cutout_path(enemy_id: String) -> String:
+	return CUTOUT_DIR + enemy_id + ".png"
+
+
+static func has_cutout(enemy_id: String) -> bool:
+	return _load_cutout_source(enemy_id) != null
+
+
+static func _load_cutout_source(enemy_id: String) -> Image:
+	if enemy_id.is_empty():
+		return null
+	if _cutout_sources.has(enemy_id):
+		var cached: Variant = _cutout_sources[enemy_id]
+		return cached as Image if cached is Image else null
+	var path := cutout_path(enemy_id)
+	var img: Image = null
+	if ResourceLoader.exists(path):
+		var res: Resource = ResourceLoader.load(path, "Texture2D")
+		if res is Texture2D:
+			img = (res as Texture2D).get_image()
+	if img != null:
+		if img.is_compressed():
+			img.decompress()
+		img.convert(Image.FORMAT_RGBA8)
+	_cutout_sources[enemy_id] = img if img != null else false
+	return img
+
+
+## Colour multiplier for the cutout art. Default paper-ink enemy_tint (#2E2E2E) and
+## white keep the painted colours untouched; any custom enemy_tint gently shifts
+## the art toward that colour instead of flattening it into a silhouette.
+static func cutout_tint_multiplier() -> Color:
+	var tint := _print_ink()
+	if tint.to_html(false).to_lower() in NEUTRAL_ENEMY_TINTS:
+		return Color.WHITE
+	return Color.WHITE.lerp(Color(tint.r, tint.g, tint.b, 1.0), CUSTOM_TINT_STRENGTH)
+
+
+static func _build_cutout_texture(enemy_id: String, is_elite: bool, asleep: bool) -> Texture2D:
+	var src := _load_cutout_source(enemy_id)
+	if src == null:
+		return null
+	var pad := CUTOUT_PAD
+	var w := src.get_width() + pad * 2
+	var h := src.get_height() + pad * 2
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	img.blit_rect(src, Rect2i(0, 0, src.get_width(), src.get_height()), Vector2i(pad, pad))
+
+	if is_elite:
+		# Thin golden outline hugging the silhouette (ground elite ring stays as before).
+		var solid := PackedByteArray()
+		solid.resize(w * h)
+		for y in h:
+			for x in w:
+				solid[y * w + x] = 1 if img.get_pixel(x, y).a >= 0.5 else 0
+		var r2 := ELITE_OUTLINE_PX * ELITE_OUTLINE_PX
+		for y in h:
+			for x in w:
+				if solid[y * w + x] == 1:
+					continue
+				var near := false
+				for dy in range(-ELITE_OUTLINE_PX, ELITE_OUTLINE_PX + 1):
+					if near:
+						break
+					for dx in range(-ELITE_OUTLINE_PX, ELITE_OUTLINE_PX + 1):
+						if dx * dx + dy * dy > r2:
+							continue
+						var nx := x + dx
+						var ny := y + dy
+						if nx < 0 or ny < 0 or nx >= w or ny >= h:
+							continue
+						if solid[ny * w + nx] == 1:
+							near = true
+							break
+				if near:
+					var prev := img.get_pixel(x, y)
+					var gold := ELITE_AURA_COLOR
+					# Keep soft edge pixels, paint gold behind them.
+					var a := maxf(prev.a, 0.95)
+					img.set_pixel(x, y, Color(gold.r, gold.g, gold.b, a) if prev.a < 0.5 else prev)
+
+	var mul := cutout_tint_multiplier()
+	var dim := SLEEP_DIM if asleep else 1.0
+	if mul != Color.WHITE or asleep:
+		for y in h:
+			for x in w:
+				var c := img.get_pixel(x, y)
+				if c.a <= 0.0:
+					continue
+				img.set_pixel(x, y, Color(c.r * mul.r * dim, c.g * mul.g * dim, c.b * mul.b * dim, c.a))
+
+	if asleep:
+		_draw_sleep_zzz(img)
+
+	var tex := ImageTexture.create_from_image(img)
+	_stamp_foot_anchor(tex, img)
+	return tex
+
+
+## Small pixel "z Z" above the upper-right of the sleeping monster.
+static func _draw_sleep_zzz(img: Image) -> void:
+	var w := img.get_width()
+	var h := img.get_height()
+	var min_x := w
+	var max_x := 0
+	var min_y := h
+	for y in h:
+		for x in w:
+			if img.get_pixel(x, y).a >= 0.5:
+				min_x = mini(min_x, x)
+				max_x = maxi(max_x, x)
+				min_y = mini(min_y, y)
+	if max_x <= min_x:
+		return
+	var ink := Color("#2e2e2e")
+	var glyphs := [
+		["111", "001", "010", "100", "111"],
+	]
+	var spots := [Vector2i(0, 12), Vector2i(11, 0)]
+	var scales := [3, 4]
+	var base_x := mini(w - 26, max_x - int(float(max_x - min_x) * 0.18))
+	var base_y := maxi(0, min_y - 2)
+	for gi in spots.size():
+		var sc: int = scales[gi]
+		var ox: int = base_x + spots[gi].x
+		var oy: int = base_y + spots[gi].y
+		var g: Array = glyphs[0]
+		for gy in g.size():
+			var row: String = g[gy]
+			for gx in row.length():
+				if row[gx] != "1":
+					continue
+				for sy in sc:
+					for sx in sc:
+						var px := ox + gx * sc + sx
+						var py := oy + gy * sc + sy
+						# 1px ink outline for readability.
+						for oy2 in range(-1, 2):
+							for ox2 in range(-1, 2):
+								var qx := px + ox2
+								var qy := py + oy2
+								if qx >= 0 and qy >= 0 and qx < w and qy < h and img.get_pixel(qx, qy).a < 0.5:
+									img.set_pixel(qx, qy, Color(1.0, 1.0, 1.0, 0.9))
+		for gy in g.size():
+			var row2: String = g[gy]
+			for gx in row2.length():
+				if row2[gx] != "1":
+					continue
+				for sy in sc:
+					for sx in sc:
+						var px2 := ox + gx * sc + sx
+						var py2 := oy + gy * sc + sy
+						if px2 >= 0 and py2 >= 0 and px2 < w and py2 < h:
+							img.set_pixel(px2, py2, ink)
+
+
+## Store the vertical Sprite3D offset (texture px, +up) that puts the lowest
+## opaque pixel on the ground plane.
+static func _stamp_foot_anchor(tex: ImageTexture, img: Image) -> void:
+	var w := img.get_width()
+	var h := img.get_height()
+	var bottom := -1
+	for y in range(h - 1, -1, -1):
+		for x in w:
+			if img.get_pixel(x, y).a >= 0.35:
+				bottom = y
+				break
+		if bottom >= 0:
+			break
+	if bottom < 0:
+		bottom = h - 1
+	tex.set_meta("foot_offset_y", float(bottom + 1) - float(h) * 0.5)
+	tex.set_meta("cutout", true)
+
+
+## Uniform scale so a TEX_SIZE-tall texture keeps the legacy on-screen size.
+static func sprite_scale_for(radius: float, tex: Texture2D) -> float:
+	var h := float(TEX_SIZE)
+	if tex != null and tex.get_height() > 0:
+		h = float(tex.get_height())
+	return (radius * 3.35) / h
+
+
+static func sprite_offset_for(tex: Texture2D) -> Vector2:
+	if tex != null and tex.has_meta("foot_offset_y"):
+		return Vector2(0.0, float(tex.get_meta("foot_offset_y")))
+	var h := float(TEX_SIZE)
+	if tex != null and tex.get_height() > 0:
+		h = float(tex.get_height())
+	return Vector2(0.0, h * 0.44)
+
+
 static func get_texture(enemy_id: String, is_elite: bool = false, asleep: bool = false) -> Texture2D:
 	_palette_sig()
 	var key := "%s|%d|%d" % [enemy_id, 1 if is_elite else 0, 1 if asleep else 0]
 	if _cache.has(key):
 		return _cache[key] as Texture2D
-	var tex := _bake_enemy_texture(enemy_id, is_elite, asleep)
+	var tex := _build_cutout_texture(enemy_id, is_elite, asleep)
+	if tex == null:
+		tex = _bake_enemy_texture(enemy_id, is_elite, asleep)
 	_cache[key] = tex
 	return tex
 

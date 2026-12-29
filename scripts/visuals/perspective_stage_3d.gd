@@ -891,9 +891,9 @@ func _sync_enemies() -> void:
 			if not eid.is_empty():
 				var is_asleep := bool(e.get("asleep"))
 				vis.sprite.texture = EnemyStageVisuals.get_texture(eid, is_elite, is_asleep)
-				var s := (r * 3.35) / float(EnemyStageVisuals.TEX_SIZE)
+				var s := EnemyStageVisuals.sprite_scale_for(r, vis.sprite.texture)
 				vis.sprite.scale = Vector3(s, s, 1.0)
-				vis.sprite.offset = Vector2(0.0, float(EnemyStageVisuals.TEX_SIZE) * 0.44)
+				vis.sprite.offset = EnemyStageVisuals.sprite_offset_for(vis.sprite.texture)
 				var face_v: Variant = e.get("facing_dir")
 				if face_v is Vector2 and (face_v as Vector2).x < -0.15:
 					vis.sprite.flip_h = true
@@ -902,6 +902,12 @@ func _sync_enemies() -> void:
 				var mod := Color.WHITE
 				if e.has_method("is_charmed") and e.is_charmed():
 					mod = Enemy.CHARM_TINT
+				var flash_v: Variant = e.get("_hit_flash")
+				if typeof(flash_v) == TYPE_FLOAT and float(flash_v) > 0.001:
+					# Hit flash: brighten toward white (modulate can exceed 1.0).
+					var f := clampf(float(flash_v), 0.0, 1.0) * 0.75
+					mod = Color(mod.r, mod.g, mod.b).lerp(Color(2.6, 2.6, 2.6), f)
+					mod.a = 1.0
 				vis.sprite.modulate = mod
 			else:
 				vis.sprite.texture = _tex_enemy
