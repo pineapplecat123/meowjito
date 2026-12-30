@@ -5,10 +5,11 @@ extends GutTest
 
 func test_all_95_catalog_items_have_ink_and_white_icons() -> void:
 	var catalog := InfiniteFirepowerCatalog.new()
-	catalog.load_default()
-	var ids := catalog.all_item_ids()
+	catalog.reload()
+	var ids: Array = catalog.items.keys()
 	assert_eq(ids.size(), 95, "catalog has 95 items")
-	for cid in ids:
+	for cid_v in ids:
+		var cid := str(cid_v)
 		var ink := ItemIconLibrary.get_icon(cid, false)
 		var white := ItemIconLibrary.get_icon(cid, true)
 		assert_not_null(ink, "ink icon exists for %s" % cid)
@@ -36,7 +37,8 @@ func test_level_up_cards_display_nearest_icons() -> void:
 	var run := CombatRun.new()
 	add_child_autofree(run)
 	run.enter_infinite_firepower(77)
-	run.if_ui.show_level_up_choices(2, ["car_ray", "kin_pinball", "elem_fire"])
+	var picks: Array[String] = ["car_ray", "kin_pinball", "elem_fire"]
+	run.if_ui.open_level_up_choices(2, picks)
 	assert_true(run.if_ui.level_up_open)
 	for slot in run.if_ui._level_up_slots:
 		var ir: TextureRect = slot.get("icon_rect", null)
