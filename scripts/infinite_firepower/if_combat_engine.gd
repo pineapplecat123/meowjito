@@ -698,15 +698,15 @@ func _spawn_carrier(
 			if not fx_cards.has(ic):
 				fx_cards.append(ic)
 		var multi_vfx := LiquidFxProfile.resolve_multi_vfx(fx_cards)
-		fx["fx_flags"] = int(multi_vfx["fx_flags"])
-		fx["fx_colors"] = multi_vfx["fx_colors"]
-		fx["bomb_urgency"] = float(multi_vfx["bomb_urgency"])
+		for mk in ["fx_flags", "fx_body_mask", "fx_deco_mask", "fx_field_mask", "fx_shape_mask", "fx_colors", "fx_color_primary", "fx_color_secondary", "bomb_urgency"]:
+			fx[mk] = multi_vfx[mk]
+			b_node.set_meta(mk, multi_vfx[mk])
+		var fx_scale_val: float = clampf((radius * mb_scale) / 10.0, 0.65, 2.6)
+		fx["fx_scale"] = fx_scale_val
+		b_node.set_meta("fx_scale", fx_scale_val)
 		b_node.set_meta("liquid_fx", fx)
 		b_node.set_meta("cup_liquid_fx", _active_cup_liquid_fx)
 		b_node.set_meta("liquid_fx_cards", fx_cards)
-		b_node.set_meta("fx_flags", int(multi_vfx["fx_flags"]))
-		b_node.set_meta("fx_colors", multi_vfx["fx_colors"])
-		b_node.set_meta("bomb_urgency", float(multi_vfx["bomb_urgency"]))
 		b_node.set_meta("card_id", car_id)
 		bullet_container.add_child(b_node)
 
@@ -825,9 +825,9 @@ func _compute_merged_liquid_fx(car_id: String, immediate_cards: Array[String]) -
 		if not all_cards.has(ic):
 			all_cards.append(ic)
 	var mv := LiquidFxProfile.resolve_multi_vfx(all_cards)
-	fx["fx_flags"] = int(mv["fx_flags"])
-	fx["fx_colors"] = mv["fx_colors"]
-	fx["bomb_urgency"] = float(mv["bomb_urgency"])
+	for mk in ["fx_flags", "fx_body_mask", "fx_deco_mask", "fx_field_mask", "fx_shape_mask", "fx_colors", "fx_color_primary", "fx_color_secondary", "bomb_urgency"]:
+		fx[mk] = mv[mk]
+	fx["fx_scale"] = float(fx.get("fx_scale", 1.0))
 	return fx
 
 

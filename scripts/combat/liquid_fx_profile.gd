@@ -98,9 +98,21 @@ static func resolve_multi_vfx(card_ids: Array) -> Dictionary:
 			if not seen_hex.has(hex):
 				seen_hex[hex] = true
 				colors.append(Color.html(hex))
+	var body_mask: int = flags & 0x0F
+	var deco_mask: int = (flags >> 4) & 0x0F
+	var field_mask: int = (flags >> 8) & 0x07
+	var shape_mask: int = (flags >> 11) & 0x0F
+	var primary_col: Color = colors[0] if not colors.is_empty() else Color(0, 0, 0, 0)
+	var secondary_col: Color = colors[1] if colors.size() >= 2 else primary_col
 	return {
 		"fx_flags": flags,
+		"fx_body_mask": body_mask,
+		"fx_deco_mask": deco_mask,
+		"fx_field_mask": field_mask,
+		"fx_shape_mask": shape_mask,
 		"fx_colors": colors,
+		"fx_color_primary": primary_col,
+		"fx_color_secondary": secondary_col,
 		"bomb_urgency": 0.0,
 	}
 
