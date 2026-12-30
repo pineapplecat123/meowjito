@@ -3226,6 +3226,19 @@ class _OverlaySplashFx extends Node2D:
 				_arc(p1, r, 0.0, TAU, segs, c_out, w)
 				_arc(p1, r * 0.84, 0.0, TAU, maxi(12, segs - 6), c_in, maxf(0.9, w * 0.55))
 				drawn += 1
+			elif kind == "lightning" or (kind == "beam" and (bool(fx.get("lightning", false)) or base_col.to_html(false) == "73d7ff")):
+				var p2l: Vector2 = fx.get("pos2", p1)
+				var pr1l: Dictionary = field.project_world_to_overlay(p1)
+				var pr2l: Dictionary = field.project_world_to_overlay(p2l)
+				if not bool(pr1l["ok"]) or not bool(pr2l["ok"]):
+					continue
+				var sp1l: Vector2 = pr1l["screen"]
+				var sp2l: Vector2 = pr2l["screen"]
+				var w_bolt := maxf(1.8, base_w * (1.0 - 0.35 * t))
+				var flicker_step := floorf(age * 24.0)
+				var seed_v := flicker_step * 7.31 + p1.x * 0.037 + p2l.y * 0.053
+				BulletFxBatchLayer.draw_lightning_bolt(self, sp1l, sp2l, w_bolt, alpha, seed_v)
+				drawn += 1
 			elif kind == "beam":
 				var p2: Vector2 = fx.get("pos2", p1)
 				var pr1: Dictionary = field.project_world_to_overlay(p1)

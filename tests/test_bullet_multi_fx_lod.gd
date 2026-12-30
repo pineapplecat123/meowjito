@@ -335,3 +335,35 @@ func test_enemy_hit_fx_pool_for_fire_poison_ice_fragile_bomb_and_auto_bomb_deton
 	for _i in 60:
 		field._sync_field(DT)
 	assert_eq(int(batch.last_draw_stats.get("hit_fx_active", 0)), 0, "pooled hit FX expire cleanly")
+
+func test_chain_lightning_bolt_has_jagged_trunk_and_branching_forks() -> void:
+	var p1 := Vector2(100.0, 200.0)
+	var p2 := Vector2(260.0, 220.0)
+	var bolt := FxBatch.build_lightning_bolt(p1, p2, 1.0, 6)
+	var main: PackedVector2Array = bolt["main"]
+	var forks: Array = bolt["forks"]
+
+	assert_eq(main.size(), 7, "6-segment lightning trunk has 7 vertices")
+	assert_eq(main[0], p1, "bolt starts at source enemy")
+	assert_eq(main[main.size() - 1], p2, "bolt ends at target enemy")
+	assert_gte(forks.size(), 1, "bolt spawns at least 1 branching fork")
+	assert_lte(forks.size(), 2, "bolt spawns at most 2 branching forks")
+
+	# Verify trunk is genuinely jagged (not a straight line)
+	var dir := (p2 - p1).normalized()
+	var perp := Vector2(-dir.y, dir.x)
+	var max_dev := 0.0
+	for i in range(1, main.size() - 1):
+		max_dev = maxf(max_dev, absf((main[i] - p1).dot(perp)))
+	assert_gt(max_dev, 5.0, "lightning trunk deviates from straight line into jagged bends")
+
+	# Verify flicker seed changes interior bend positions dynamically
+	var bolt2 := FxBatch.build_lightning_bolt(p1, p2, 8.31, 6)
+	var main2: PackedVector2Array = bolt2["main"]
+	var moved := false
+	for i in range(1, main.size() - 1):
+		if main[i].distance_to(main2[i]) > 1.0:
+			moved = true
+			break
+	assert_true(moved, "different flicker step produces dynamic crackling path")
+

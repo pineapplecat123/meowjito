@@ -961,3 +961,83 @@ func _draw_hit_fx_pool(ink: Color) -> void:
 				var p0 := pos + sd * (r_b * (0.25 + 0.85 * t))
 				var p1 := p0 + sd * (6.5 * sc * (1.0 - t * 0.5))
 				draw_line(p0, p1, Color(BOMB_SPARK.r, BOMB_SPARK.g, BOMB_SPARK.b, 0.96 * fade), 2.0 * sc, false)
+
+## Deterministic-per-flicker-step jagged lightning bolt + 1-2 branching sub-forks between two points.
+## Shared by BulletLiquidField (3D perspective overlay) and IFCombatEngine (2D fallback) for volt chain arcs.
+static func build_lightning_bolt(p1: Vector2, p2: Vector2, seed_val: float, segments: int = 6) -> Dictionary:
+	var delta := p2 - p1
+	var dist := delta.length()
+	var main := PackedVector2Array()
+	var forks: Array = []
+	if dist <= 1.0:
+		main.append(p1)
+		main.append(p2)
+		return {"main": main, "forks": forks}
+	var dir := delta / dist
+	var perp := Vector2(-dir.y, dir.x)
+	var segs := clampi(segments, 4, 8)
+	var jitter_amp := clampf(dist * 0.16, 9.0, 32.0)
+	main.append(p1)
+	for i in range(1, segs):
+		var frac := float(i) / float(segs)
+		var env := sin(frac * PI)
+		var h1 := sin(seed_val * 12.9898 + float(i) * 78.233) * 43758.5453
+		var r1 := (h1 - floorf(h1)) * 2.0 - 1.0
+		var sign_bias := 1.0 if (i % 2 == 0) else -1.0
+		var offset := (sign_bias * 0.55 + r1 * 0.65) * jitter_amp * (0.45 + 0.55 * env)
+		var along_j := ((sin(seed_val * 3.7 + float(i) * 19.1) * 0.5) * 0.06) * dist
+		main.append(p1 + dir * (dist * frac + along_j) + perp * offset)
+	main.append(p2)
+
+	# 1-2 branching fine electric forks crawling off interior vertices
+	var fork_count := 2 if dist >= 48.0 else 1
+	for fi in range(fork_count):
+		var idx := clampi(1 + int(floorf(float(fi + 1) * float(segs - 2) / float(fork_count + 1))), 1, segs - 1)
+		var start_p: Vector2 = main[idx]
+		var fh := sin(seed_val * 27.13 + float(fi) * 91.7) * 19341.3
+		var fr := fh - floorf(fh)
+		var f_side := 1.0 if ((fi + int(floorf(seed_val))) % 2 == 0) else -1.0
+		var f_ang := dir.angle() + f_side * lerpf(0.45, 1.05, fr)
+		var f_len := clampf(dist * lerpf(0.22, 0.36, fr), 14.0, 56.0)
+		var f_dir := Vector2.from_angle(f_ang)
+		var f_perp := Vector2(-f_dir.y, f_dir.x)
+		var f_pts := PackedVector2Array()
+		f_pts.append(start_p)
+		var mid_p := start_p + f_dir * (f_len * 0.52) + f_perp * (f_side * f_len * 0.24)
+		var end_p := start_p + f_dir * f_len - f_perp * (f_side * f_len * 0.14)
+		f_pts.append(mid_p)
+		f_pts.append(end_p)
+		forks.append(f_pts)
+
+	return {"main": main, "forks": forks}
+
+
+static func draw_lightning_bolt(canvas: CanvasItem, p1: Vector2, p2: Vector2, base_w: float, alpha: float, seed_val: float) -> void:
+	if canvas == null or alpha <= 0.02:
+		return
+	var bolt := build_lightning_bolt(p1, p2, seed_val, 6)
+	var main: PackedVector2Array = bolt["main"]
+	var forks: Array = bolt["forks"]
+	var w := maxf(1.6, base_w)
+	var ink_c := Color(INK.r, INK.g, INK.b, alpha * 0.72)
+	var glow_c := Color(VOLT_GOLD.r, VOLT_GOLD.g, VOLT_GOLD.b, alpha * 0.42)
+	var mid_c := Color(VOLT_GOLD.r, VOLT_GOLD.g, VOLT_GOLD.b, alpha * 0.96)
+	var core_c := Color(1.0, 0.985, 0.86, minf(1.0, alpha * 1.05))
+
+	# Main jagged trunk: ink backing + electric-yellow outer glow + vivid yellow bolt + yellow-white core
+	canvas.draw_polyline(main, ink_c, w + 2.4, false)
+	canvas.draw_polyline(main, glow_c, w * 2.1, false)
+	canvas.draw_polyline(main, mid_c, w, false)
+	canvas.draw_polyline(main, core_c, maxf(1.1, w * 0.46), false)
+
+	# Branching electric sub-forks
+	var fw := maxf(1.1, w * 0.56)
+	var f_ink := Color(INK.r, INK.g, INK.b, alpha * 0.52)
+	var f_mid := Color(VOLT_GOLD.r, VOLT_GOLD.g, VOLT_GOLD.b, alpha * 0.86)
+	var f_core := Color(1.0, 0.98, 0.84, alpha * 0.90)
+	for f_raw in forks:
+		var fp: PackedVector2Array = f_raw
+		canvas.draw_polyline(fp, f_ink, fw + 1.6, false)
+		canvas.draw_polyline(fp, f_mid, fw, false)
+		canvas.draw_polyline(fp, f_core, maxf(0.9, fw * 0.45), false)
+
