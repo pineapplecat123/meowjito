@@ -58,6 +58,8 @@ const HIT_FX_SUPPORTED_MASK := FX_FIRE | FX_POISON | FX_ICE | FX_FRAGILE | FX_BO
 const MAX_OIL_DRIPS := 48
 const MAX_HIT_FX := 40
 const LOD2_MAX_HIT_FX := 18
+const MAX_SCORCH_MARKS := 36
+const LOD2_MAX_SCORCH_MARKS := 16
 
 
 static func pack_shader_variant(base_variant: int, fx_flags: int) -> int:
@@ -133,6 +135,8 @@ var _oil_drips: Array = []
 var _oil_emit_timers: Dictionary = {}
 var _hit_fx: Array = []
 var _hit_fx_spawned_total: int = 0
+var _scorch_marks: Array = []
+var _scorch_spawned_total: int = 0
 var _oil_drips_spawned_total: int = 0
 var _rng := RandomNumberGenerator.new()
 
@@ -343,10 +347,23 @@ func step_pools(dt: float) -> void:
 		_hit_fx = kept_hits
 		changed = true
 
+	if not _scorch_marks.is_empty():
+		var kept_scorch: Array = []
+		for sc_var in _scorch_marks:
+			var sm_d: Dictionary = sc_var
+			var age := float(sm_d["age"]) + step_dt
+			if age >= float(sm_d["life"]):
+				continue
+			sm_d["age"] = age
+			kept_scorch.append(sm_d)
+		_scorch_marks = kept_scorch
+		changed = true
+
 	if changed:
 		last_draw_stats["oil_drips_active"] = _oil_drips.size()
 		last_draw_stats["hit_fx_active"] = _hit_fx.size()
-		visible = (not _entries.is_empty()) or (not _oil_drips.is_empty()) or (not _hit_fx.is_empty())
+		last_draw_stats["scorch_marks_active"] = _scorch_marks.size()
+		visible = (not _entries.is_empty()) or (not _oil_drips.is_empty()) or (not _hit_fx.is_empty()) or (not _scorch_marks.is_empty())
 		if visible:
 			queue_redraw()
 
@@ -372,7 +389,7 @@ func spawn_hit_fx(pos: Vector2, fx_flags: int, bullet_dir: Vector2 = Vector2.RIG
 	elif (masked & FX_POISON) != 0:
 		life = 0.62
 	elif (masked & FX_BOMB) != 0:
-		life = 0.55
+		life = 0.68
 	elif (masked & FX_ICE) != 0:
 		life = 0.48
 	_hit_fx.append({
@@ -385,10 +402,28 @@ func spawn_hit_fx(pos: Vector2, fx_flags: int, bullet_dir: Vector2 = Vector2.RIG
 		"seed": _rng.randi(),
 	})
 	_hit_fx_spawned_total += 1
+	if (masked & FX_BOMB) != 0:
+		_spawn_scorch_mark(pos, clampf(scale_mul, 0.55, 2.0))
 	last_draw_stats["hit_fx_active"] = _hit_fx.size()
 	last_draw_stats["hit_fx_spawned_total"] = _hit_fx_spawned_total
+	last_draw_stats["scorch_marks_active"] = _scorch_marks.size()
+	last_draw_stats["scorch_marks_spawned_total"] = _scorch_spawned_total
 	visible = true
 	queue_redraw()
+
+
+func _spawn_scorch_mark(pos: Vector2, scale_mul: float) -> void:
+	var cap := LOD2_MAX_SCORCH_MARKS if _lod_level >= 2 else MAX_SCORCH_MARKS
+	while _scorch_marks.size() >= cap:
+		_scorch_marks.pop_front()
+	_scorch_marks.append({
+		"pos": pos,
+		"radius": clampf(26.0 * scale_mul, 16.0, 52.0),
+		"age": 0.0,
+		"life": 2.8 if _lod_level >= 2 else 4.6,
+		"seed": _rng.randi(),
+	})
+	_scorch_spawned_total += 1
 
 
 func _maybe_emit_oil_drip(seed_i: int, pos: Vector2, r: float, dir: Vector2) -> void:
@@ -471,7 +506,7 @@ func set_entries(entries: Array, lod_level: int, anim_time: float) -> void:
 
 
 func clear_entries() -> void:
-	var has_pools := (not _oil_drips.is_empty()) or (not _hit_fx.is_empty())
+	var has_pools := (not _oil_drips.is_empty()) or (not _hit_fx.is_empty()) or (not _scorch_marks.is_empty())
 	if _entries.is_empty() and not has_pools and not visible:
 		return
 	_entries = []
@@ -495,9 +530,13 @@ func clear_entries() -> void:
 
 
 func _draw() -> void:
-	if _entries.is_empty() and _oil_drips.is_empty() and _hit_fx.is_empty():
+	if _entries.is_empty() and _oil_drips.is_empty() and _hit_fx.is_empty() and _scorch_marks.is_empty():
 		return
 	var ink_col := IFUITheme.palette_color("ink", INK)
+
+	# 0. Persistent charred ground scorch marks from timed-bomb explosions
+	if not _scorch_marks.is_empty():
+		_draw_scorch_marks()
 
 	# 1. Falling oil drips (drawn beneath bullets for clean layering)
 	if not _oil_drips.is_empty():
@@ -980,27 +1019,121 @@ func _draw_hit_fx_pool(ink: Color) -> void:
 					var tail := dp - (base_v + grav * t).normalized() * (dr * 2.0)
 					draw_line(dp, tail, Color(BLOOD_RED.r, BLOOD_RED.g, BLOOD_RED.b, 0.75 * fade), maxf(1.2, dr * 0.8), false)
 
-		# 5. FX_BOMB: timed-bomb explosion — red-orange-white shockwave + black smoke + flying sparks
+		# 5. FX_BOMB: chaotic, exaggerated asymmetric blast — jagged starburst + offset fireballs + billowing smoke + flying char debris
 		if (flags & FX_BOMB) != 0:
-			var r_b := 36.0 * sc
-			if t < 0.32:
-				var core_a := (1.0 - t / 0.32) * 0.96
-				draw_circle(pos, r_b * (0.28 + t * 1.45), Color(1.0, 0.97, 0.86, core_a))
-			draw_arc(pos, r_b * (0.25 + 1.15 * pow(t, 0.7)), 0.0, TAU, 20, Color(BOMB_RED.r, BOMB_RED.g, BOMB_RED.b, 0.95 * fade), maxf(2.4, 5.2 * sc * (1.0 - t * 0.65)), false)
-			draw_arc(pos, r_b * (0.18 + 0.92 * pow(t, 0.75)), 0.0, TAU, 16, Color(BOMB_SPARK.r, BOMB_SPARK.g, BOMB_SPARK.b, 0.92 * fade), maxf(1.8, 3.2 * sc * (1.0 - t * 0.5)), false)
-			var smokes := 5 if _lod_level < 2 else 3
+			var r_b := 48.0 * sc
+			var burst_pop := 1.0 - pow(1.0 - clampf(t * 2.2, 0.0, 1.0), 2.4)
+
+			# 5a. Chaotic jagged starburst blast wave (breaks tidy concentric circles)
+			if t < 0.56:
+				var wave_a := (1.0 - smoothstep(0.18, 0.56, t)) * 0.94
+				var spikes := 16 if _lod_level == 0 else (12 if _lod_level == 1 else 10)
+				var star_pts := PackedVector2Array()
+				for si in spikes:
+					var sa := phase * 0.7 + float(si) * (TAU / float(spikes))
+					var sh := sin(phase * 3.1 + float(si) * 19.7)
+					var rad_mul := (1.08 + 0.34 * absf(sh)) if (si % 2 == 0) else (0.58 + 0.16 * sh)
+					var rr := r_b * (0.28 + 1.05 * burst_pop) * rad_mul
+					star_pts.append(pos + Vector2.from_angle(sa) * rr)
+				var closed_star := star_pts.duplicate()
+				closed_star.append(star_pts[0])
+				draw_polyline(closed_star, Color(ink.r, ink.g, ink.b, wave_a * 0.72), maxf(2.6, 4.4 * sc * (1.0 - t)), false)
+				draw_polyline(closed_star, Color(BOMB_RED.r, BOMB_RED.g, BOMB_RED.b, wave_a), maxf(1.8, 3.0 * sc * (1.0 - t * 0.7)), false)
+
+			# 5b. Billowing irregular dark-black smoke clouds rolling outward & upward
+			var smokes := 8 if _lod_level == 0 else (6 if _lod_level == 1 else 4)
 			for sm_i in smokes:
-				var sa := phase + float(sm_i) * (TAU / float(smokes))
-				var sp := pos + Vector2.from_angle(sa) * (r_b * 0.58 * t) + Vector2(0.0, -8.0 * t * sc)
-				var sr := (5.5 + 4.5 * t) * sc
-				draw_circle(sp, sr, Color(BOMB_SMOKE.r, BOMB_SMOKE.g, BOMB_SMOKE.b, 0.70 * fade))
-			var sparks := 8 if _lod_level == 0 else 4
-			for sp_i in sparks:
-				var spa := phase * 1.3 + float(sp_i) * (TAU / float(sparks))
-				var sd := Vector2.from_angle(spa)
-				var p0 := pos + sd * (r_b * (0.25 + 0.85 * t))
-				var p1 := p0 + sd * (6.5 * sc * (1.0 - t * 0.5))
-				draw_line(p0, p1, Color(BOMB_SPARK.r, BOMB_SPARK.g, BOMB_SPARK.b, 0.96 * fade), 2.0 * sc, false)
+				var sm_h := sin(phase * 2.3 + float(sm_i) * 11.4)
+				var sa := phase * 0.9 + float(sm_i) * (TAU / float(smokes)) + sm_h * 0.42
+				var dist_m := (0.26 + 0.56 * absf(cos(phase + float(sm_i) * 4.7))) * pow(t, 0.65)
+				var sp := pos + Vector2.from_angle(sa) * (r_b * dist_m) + Vector2(sm_h * 6.0 * t * sc, -(10.0 + float(sm_i % 3) * 5.0) * t * sc)
+				var sr := (7.5 + 8.5 * pow(t, 0.6) + 3.0 * absf(sm_h)) * sc
+				var sm_a := smoothstep(0.03, 0.16, t) * (1.0 - smoothstep(0.55, 1.0, t)) * 0.84
+				if sm_a > 0.02:
+					draw_circle(sp, sr + 1.4 * sc, Color(ink.r, ink.g, ink.b, sm_a * 0.65))
+					draw_circle(sp, sr, Color(BOMB_SMOKE.r, BOMB_SMOKE.g, BOMB_SMOKE.b, sm_a))
+
+			# 5c. Multi-lobe asymmetric chaotic fireballs (staggered crimson -> blazing orange -> white-hot flash)
+			if t < 0.62:
+				var fire_a := 1.0 - smoothstep(0.24, 0.62, t)
+				var lobes := 6 if _lod_level < 2 else 4
+				for li in lobes:
+					var lh := sin(phase * 4.1 + float(li) * 7.9)
+					var la := phase * 1.4 + float(li) * (TAU / float(lobes)) + lh * 0.55
+					var l_off := r_b * (0.14 + 0.34 * absf(lh)) * burst_pop
+					var lp_c := pos + Vector2.from_angle(la) * l_off
+					var lr := r_b * (0.28 + 0.20 * absf(cos(phase + float(li) * 3.3))) * (0.55 + 0.62 * burst_pop) * (1.0 - t * 0.45)
+					draw_circle(lp_c, lr + 1.6 * sc, Color(ink.r, ink.g, ink.b, fire_a * 0.72))
+					draw_circle(lp_c, lr, Color(BOMB_RED.r, BOMB_RED.g, BOMB_RED.b, fire_a * 0.94))
+					draw_circle(lp_c + Vector2(lh * 2.5, -1.8) * sc, lr * 0.72, Color(FIRE_MID.r, FIRE_MID.g, FIRE_MID.b, fire_a * 0.96))
+					if t < 0.34:
+						var hot_a := (1.0 - t / 0.34) * 0.98
+						draw_circle(lp_c, lr * 0.44, Color(1.0, 0.98, 0.86, hot_a))
+
+			# 5d. High-speed chaotic flying sparks + tumbling black char/debris chunks
+			var debris := 13 if _lod_level == 0 else (9 if _lod_level == 1 else 6)
+			for di in debris:
+				var dh := sin(phase * 5.7 + float(di) * 13.3)
+				var da := phase * 1.1 + float(di) * (TAU / float(debris)) + dh * 0.36
+				var spd := r_b * (0.85 + 0.85 * absf(dh))
+				var d_dir := Vector2.from_angle(da)
+				var grav_y := 58.0 * sc * t * t
+				var dp := pos + d_dir * (spd * pow(t, 0.72)) + Vector2(0.0, grav_y)
+				if di % 3 == 0:
+					# Tumbling black-outlined charred debris chunk
+					var csz := maxf(2.2, (3.6 + 2.0 * absf(dh)) * sc * (1.0 - t * 0.4))
+					draw_rect(Rect2(dp - Vector2(csz * 0.65, csz * 0.65), Vector2(csz * 1.3, csz * 1.3)), Color(ink.r, ink.g, ink.b, 0.92 * fade), true)
+					draw_rect(Rect2(dp - Vector2(csz * 0.42, csz * 0.42), Vector2(csz * 0.84, csz * 0.84)), Color(BOMB_SMOKE.r, BOMB_SMOKE.g, BOMB_SMOKE.b, 0.95 * fade), true)
+				else:
+					# High-speed glowing orange/white spark streak
+					var tail := dp - d_dir * (maxf(4.0, (9.5 + 5.0 * absf(dh)) * sc * (1.0 - t * 0.55)))
+					var sp_c := BOMB_SPARK if di % 2 == 0 else FIRE_CORE
+					draw_line(tail, dp, Color(sp_c.r, sp_c.g, sp_c.b, 0.96 * fade), maxf(1.5, 2.4 * sc * (1.0 - t * 0.45)), true)
+
+
+func _draw_scorch_marks() -> void:
+	for sc_var in _scorch_marks:
+		var sm: Dictionary = sc_var
+		var pos: Vector2 = sm["pos"]
+		var r: float = float(sm["radius"])
+		var age: float = float(sm["age"])
+		var life: float = maxf(float(sm["life"]), 0.01)
+		var fade_in := smoothstep(0.0, 0.10, age)
+		var fade_out := 1.0 - smoothstep(maxf(0.0, life - 1.25), life, age)
+		var a := fade_in * fade_out
+		if a <= 0.02:
+			continue
+		var sd := float(int(sm["seed"]) % 113) * 0.37
+		# Slightly flattened vertically so soot stain sits naturally on the ground
+		var y_sq := 0.78
+		var outer_soot := Color(0.10, 0.09, 0.12, 0.30 * a)
+		var mid_char := Color(0.07, 0.06, 0.08, 0.56 * a)
+		var core_char := Color(0.03, 0.03, 0.04, 0.74 * a)
+
+		# Irregular outer diffused soot blotch (offset overlapping ovals)
+		var lobes := 5 if _lod_level < 2 else 3
+		for i in lobes:
+			var lh := sin(sd * 2.1 + float(i) * 5.3)
+			var ang := sd + float(i) * (TAU / float(lobes)) + lh * 0.45
+			var off := Vector2(cos(ang), sin(ang) * y_sq) * (r * (0.28 + 0.22 * absf(lh)))
+			var lr := r * (0.58 + 0.20 * absf(cos(sd + float(i) * 3.1)))
+			draw_circle(pos + off, lr, outer_soot)
+			draw_circle(pos + off * 0.65, lr * 0.66, mid_char)
+
+		# Charred pitch-black crater center
+		draw_circle(pos, r * 0.44, core_char)
+
+		# Scattered radial soot splatters & scorch streaks around the crater
+		var splatters := 6 if _lod_level == 0 else (4 if _lod_level == 1 else 2)
+		for si in splatters:
+			var sh := sin(sd * 3.7 + float(si) * 9.1)
+			var sang := sd * 1.5 + float(si) * (TAU / float(splatters)) + sh * 0.48
+			var sdir := Vector2(cos(sang), sin(sang) * y_sq)
+			var sp := pos + sdir * (r * (0.85 + 0.45 * absf(sh)))
+			var sr := maxf(1.8, r * (0.11 + 0.08 * absf(cos(sd + float(si) * 4.3))))
+			draw_circle(sp, sr, mid_char)
+			if _lod_level == 0 and si % 2 == 0:
+				draw_line(pos + sdir * (r * 0.42), sp, Color(0.06, 0.05, 0.07, 0.42 * a), maxf(1.4, sr * 0.75), true)
 
 ## Deterministic-per-flicker-step jagged lightning bolt + 1-2 branching sub-forks between two points.
 ## Shared by BulletLiquidField (3D perspective overlay) and IFCombatEngine (2D fallback) for volt chain arcs.

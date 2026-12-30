@@ -367,3 +367,17 @@ func test_chain_lightning_bolt_has_jagged_trunk_and_branching_forks() -> void:
 			break
 	assert_true(moved, "different flicker step produces dynamic crackling path")
 
+func test_bomb_explosion_leaves_pooled_ground_scorch_marks() -> void:
+	var w := _make_world()
+	var field: BulletLiquidField = w["field"]
+	field.spawn_enemy_hit_fx(Vector2(240, 260), FxBatch.FX_BOMB, Vector2.RIGHT)
+	var batch := field.get_fx_batch_layer_2d()
+	assert_not_null(batch)
+	assert_eq(int(batch.last_draw_stats.get("scorch_marks_active", 0)), 1, "bomb explosion leaves a ground scorch mark")
+	assert_eq(int(batch.last_draw_stats.get("scorch_marks_spawned_total", 0)), 1)
+
+	# Cap enforcement: spawning 45 bombs never exceeds MAX_SCORCH_MARKS
+	for i in 45:
+		batch.spawn_hit_fx(Vector2(50 + i * 25, 100 + (i % 5) * 30), FxBatch.FX_BOMB, Vector2.RIGHT)
+	assert_lte(int(batch.last_draw_stats.get("scorch_marks_active", 0)), FxBatch.MAX_SCORCH_MARKS, "scorch pool stays bounded")
+
