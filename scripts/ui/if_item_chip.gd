@@ -7,7 +7,10 @@ class_name IFItemChip
 const UI_SCALE := 720.0 / 390.0
 const KINDS := ["carrier", "modifier", "burst", "hook", "host", "pointer", "empty"]
 const POP_DURATION := 0.30
-const PULSE_DURATION := 0.28
+const PULSE_DURATION := 0.26
+const ACTIVATE_FLASH_RED_END := 0.065
+const ACTIVATE_FLASH_BLACK_END := 0.140
+const ACTIVATE_TOTAL := 0.260
 const SWEEP_DURATION := 0.38
 
 const SHORT_NAMES := {
@@ -459,7 +462,7 @@ func _sync_material() -> void:
 	_mat.set_shader_parameter("kind", KINDS.find(kind))
 	_mat.set_shader_parameter("display_mode", 0 if display_mode == "logic" else (2 if display_mode == "backpack" else 1))
 	_mat.set_shader_parameter("flash", _flash)
-	_mat.set_shader_parameter("pulse", _pulse)
+	_mat.set_shader_parameter("pulse", 0.0 if _uses_lockon_activate() else _pulse)
 	_mat.set_shader_parameter("pulse_color", _pulse_tint)
 	_mat.set_shader_parameter("sweep", _sweep_t / _sweep_duration if _sweep_t >= 0.0 else -1.0)
 	_mat.set_shader_parameter("sweep_color", _sweep_color)
@@ -476,16 +479,13 @@ func _draw() -> void:
 	if size.x <= 0.0 or size.y <= 0.0:
 		return
 	var u := _unit()
-	if _pulse > 0.0:
-		var progress := clampf(_pulse_t / maxf(_pulse_duration, 0.001), 0.0, 1.0)
-		var expand := lerpf(0.5, 1.5, 1.0 - pow(1.0 - progress, 3.0))
-		var ring := PackedVector2Array()
-		for i in 33:
-			var a := TAU * float(i) / 32.0
-			ring.append(size * 0.5 + Vector2(cos(a) * size.x, sin(a) * size.y) * 0.5 * expand)
-		var rc := _pulse_tint
-		rc.a *= _pulse * 0.85
-		draw_polyline(ring, rc, 1.5 * u, true)
+	var act_t := _activation_elapsed()
+	var act_phase := get_activation_phase()
+	if act_phase == "red" or act_phase == "black":
+		_draw_activation_flash_fill(act_phase, u)
+	if act_t >= 0.0:
+		_draw_lockon_brackets(act_t, u)
+		_draw_rect_ripple(act_t, u)
 	if kind == "burst":
 		_draw_burst_stars(u)
 	if kind == "empty":
@@ -551,7 +551,91 @@ func _shows_item_icon() -> bool:
 	return kind != "empty" and not item_id.is_empty() and display_mode in ["slot", "backpack"]
 
 
+func _uses_lockon_activate() -> bool:
+	return kind != "empty" and display_mode in ["slot", "backpack"]
+
+
+func _activation_elapsed() -> float:
+	if _pulse_t < 0.0 or not _uses_lockon_activate():
+		return -1.0
+	var dur := maxf(_pulse_duration, 0.001)
+	return clampf((_pulse_t / dur) * ACTIVATE_TOTAL, 0.0, ACTIVATE_TOTAL)
+
+
+func get_activation_phase() -> String:
+	var t := _activation_elapsed()
+	if t < 0.0:
+		return ""
+	if t < ACTIVATE_FLASH_RED_END:
+		return "red"
+	if t < ACTIVATE_FLASH_BLACK_END:
+		return "black"
+	return "recover"
+
+
+func _draw_activation_flash_fill(phase: String, u: float) -> void:
+	var ink := IFUITheme.palette_color("ink", IFUITheme.INK)
+	var fill := IFUITheme.palette_color("accent_primary", IFUITheme.CRIMSON) if phase == "red" else ink
+	var rect := Rect2(Vector2.ZERO, size)
+	draw_rect(rect, fill, true)
+	var bw := maxf(1.5, round(1.5 * u))
+	draw_rect(rect, ink, false, bw, false)
+
+
+func _draw_lockon_brackets(t: float, u: float) -> void:
+	if t >= ACTIVATE_FLASH_BLACK_END:
+		return
+	var ink := IFUITheme.palette_color("ink", IFUITheme.INK)
+	var red := IFUITheme.palette_color("accent_primary", IFUITheme.CRIMSON)
+	var col := ink
+	var gap := 1.2 * u
+	if t < ACTIVATE_FLASH_RED_END:
+		var snap := clampf(t / ACTIVATE_FLASH_RED_END, 0.0, 1.0)
+		var eased := 1.0 - pow(1.0 - snap, 3.0)
+		gap = lerpf(5.5 * u, 1.2 * u, eased)
+	else:
+		var fade := 1.0 - smoothstep(0.115, ACTIVATE_FLASH_BLACK_END, t) * 0.35
+		col = Color(red.r, red.g, red.b, fade)
+	var thick := maxf(2.0, round(1.8 * u))
+	var arm := maxf(6.0, round(minf(size.x, size.y) * 0.24))
+	var x0 := -gap - thick
+	var y0 := -gap - thick
+	var x1 := size.x + gap
+	var y1 := size.y + gap
+	# Top-left ⌜
+	draw_rect(Rect2(Vector2(x0, y0), Vector2(arm, thick)), col, true)
+	draw_rect(Rect2(Vector2(x0, y0), Vector2(thick, arm)), col, true)
+	# Top-right ⌝
+	draw_rect(Rect2(Vector2(x1 + thick - arm, y0), Vector2(arm, thick)), col, true)
+	draw_rect(Rect2(Vector2(x1, y0), Vector2(thick, arm)), col, true)
+	# Bottom-left ⌞
+	draw_rect(Rect2(Vector2(x0, y1), Vector2(arm, thick)), col, true)
+	draw_rect(Rect2(Vector2(x0, y1 + thick - arm), Vector2(thick, arm)), col, true)
+	# Bottom-right ⌟
+	draw_rect(Rect2(Vector2(x1 + thick - arm, y1), Vector2(arm, thick)), col, true)
+	draw_rect(Rect2(Vector2(x1, y1 + thick - arm), Vector2(thick, arm)), col, true)
+
+
+func _draw_rect_ripple(t: float, u: float) -> void:
+	if t < 0.045:
+		return
+	var p := clampf((t - 0.045) / (ACTIVATE_TOTAL - 0.045), 0.0, 1.0)
+	var expand := lerpf(1.2 * u, 9.0 * u, 1.0 - pow(1.0 - p, 2.0))
+	var alpha := (1.0 - smoothstep(0.25, 1.0, p)) * 0.92
+	if alpha <= 0.01:
+		return
+	var red := IFUITheme.palette_color("accent_primary", IFUITheme.CRIMSON)
+	var col := Color(red.r, red.g, red.b, alpha)
+	var rw := maxf(1.2, round(1.2 * u))
+	draw_rect(Rect2(Vector2(-expand, -expand), size + Vector2.ONE * expand * 2.0), col, false, rw, false)
+
+
 func _icon_bg_color() -> Color:
+	var act_phase := get_activation_phase()
+	if act_phase == "red":
+		return IFUITheme.palette_color("accent_primary", IFUITheme.CRIMSON)
+	if act_phase == "black":
+		return IFUITheme.palette_color("ink", IFUITheme.INK)
 	var st := IFUITheme.style(kind)
 	var colors: Array = st.get("colors", [])
 	if not colors.is_empty():

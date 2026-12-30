@@ -407,3 +407,33 @@ func test_item_chip_icon_covers_all_95_catalog_items() -> void:
 		assert_not_null(chip.get_icon_texture(), "slot chip icon missing for " + cid)
 		chip.free()
 
+func test_slot_activation_uses_pixel_lockon_red_black_flash_and_inverts_icon() -> void:
+	IFUITheme.clear_palette_override()
+	var chip := _chip("elem_fire", "slot")
+	assert_eq(chip.get_activation_phase(), "", "idle slot has no activation phase")
+	assert_eq(chip.get_icon_texture(), ItemIconLibrary.get_icon("elem_fire", false), "idle light slot uses ink icon")
+
+	# 0-65ms: red flash + white inverted icon
+	chip.play_pulse()
+	assert_eq(chip.get_activation_phase(), "red", "0ms enters red flash phase")
+	assert_eq(chip.get_icon_texture(), ItemIconLibrary.get_icon("elem_fire", true), "red flash flips to white icon")
+
+	chip.advance(0.040)
+	assert_eq(chip.get_activation_phase(), "red", "40ms stays in red flash phase")
+
+	# 65-140ms: black flash + white inverted icon
+	chip.advance(0.040)
+	assert_eq(chip.get_activation_phase(), "black", "80ms enters black flash phase")
+	assert_eq(chip.get_icon_texture(), ItemIconLibrary.get_icon("elem_fire", true), "black flash keeps white icon")
+
+	# 140-260ms: recover to white bg + ink icon while thin red rect ripple fades out
+	chip.advance(0.080)
+	assert_eq(chip.get_activation_phase(), "recover", "160ms enters recover phase")
+	assert_eq(chip.get_icon_texture(), ItemIconLibrary.get_icon("elem_fire", false), "recover restores ink icon")
+
+	# >260ms: animation finishes cleanly
+	chip.advance(0.150)
+	assert_false(chip.is_animating(), "activation finishes after 260ms")
+	assert_eq(chip.get_activation_phase(), "", "activation phase resets to idle")
+	assert_eq(chip.get_icon_texture(), ItemIconLibrary.get_icon("elem_fire", false))
+
