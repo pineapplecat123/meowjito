@@ -123,7 +123,7 @@ var _prev_unit_count: int = -1
 const BUCKET := 160.0
 var _last_update_usec: int = 0
 ## v5 paper ground: opacity of the four cloud tiles. 0.0 = pure #F2EFE6 paper.
-@export_range(0.0, 1.0, 0.01) var cloud_texture_opacity: float = 0.10:
+@export_range(0.0, 1.0, 0.01) var cloud_texture_opacity: float = 0.50:
 	set(value):
 		cloud_texture_opacity = clampf(value, 0.0, 1.0)
 

@@ -52,17 +52,76 @@ func _same(a: Color, hex: String) -> bool:
 
 func test_defaults_for_all_16_slots_and_cloud_opacity() -> void:
 	var expected := {
-		"paper": "#F2EFE6", "surface": "#FCFFFF", "ink": "#2E2E2E", "muted": "#756C41",
-		"accent_primary": "#D33A3D", "accent_secondary_1": "#1CA84C", "accent_secondary_2": "#CCB356",
-		"accent_secondary_2_light": "#F1EBB1", "empty_line": "#BFB9A4", "shadow": "#2E2E2E",
-		"joystick_knob": "#2E2E2E", "ground_cross": "#BFB9A4", "bullet_primary": "#D33A3D",
-		"hit_ring": "#D33A3D", "enemy_tint": "#2E2E2E", "xp_gem": "#1CA84C",
+		"paper": "#FFFFFF",
+		"surface": "#FCFFFF",
+		"ink": "#000000",
+		"muted": "#888888",
+		"accent_primary": "#FF1A38",
+		"accent_secondary_1": "#888888",
+		"accent_secondary_2": "#FF1A38",
+		"accent_secondary_2_light": "#FFFFFF",
+		"empty_line": "#888888",
+		"shadow": "#888888",
+		"joystick_knob": "#888888",
+		"ground_cross": "#888888",
+		"bullet_primary": "#90F9E4",
+		"hit_ring": "#FF1A38",
+		"enemy_tint": "#888888",
+		"xp_gem": "#A5FF75",
 	}
 	assert_eq(ThemePalette.COLOR_KEYS.size(), 16)
 	for key in expected:
 		assert_true(_same(ThemePalette.get_color(key), expected[key]), "%s default" % key)
 		assert_eq(ThemePalette.get_hex(key), expected[key], "%s hex uppercase" % key)
-	assert_almost_eq(ThemePalette.get_float("cloud_opacity"), 0.10, 0.0001)
+	assert_almost_eq(ThemePalette.get_float("cloud_opacity"), 0.50, 0.0001)
+	assert_almost_eq(ThemePalette.DEFAULT_CLOUD_OPACITY, 0.50, 0.0001)
+	assert_false(FileAccess.file_exists(TEST_CFG), "first launch has no saved palette")
+	assert_eq(ThemePalette.PRESET_IDS[0], "default")
+	assert_eq(ThemePalette.DEFAULTS, expected)
+	for key in expected:
+		assert_eq(ThemePalette.PRESETS["default"][key], expected[key])
+		assert_eq(ThemePalette.to_hex(ThemePalette.default_color(key)), expected[key])
+		assert_false(IFUITheme.palette_is_custom([key]), "%s matches UI default" % key)
+	assert_almost_eq(float(ThemePalette.PRESETS["default"]["cloud_opacity"]), 0.50, 0.0001)
+	ThemePalette.apply_preset("terminal")
+	ThemePalette.reset_defaults()
+	ThemePalette.reload()
+	var reset_expected := expected.duplicate()
+	reset_expected["cloud_opacity"] = 0.50
+	assert_eq(ThemePalette.snapshot(), reset_expected, "reset restores and persists every default")
+
+
+func test_warm_paper_preset_preserves_previous_default() -> void:
+	var warm := {
+		"paper": "#F2EFE6", "surface": "#FCFFFF", "ink": "#2E2E2E", "muted": "#756C41",
+		"accent_primary": "#D33A3D", "accent_secondary_1": "#1CA84C", "accent_secondary_2": "#CCB356",
+		"accent_secondary_2_light": "#F1EBB1", "empty_line": "#BFB9A4", "shadow": "#2E2E2E",
+		"joystick_knob": "#2E2E2E", "ground_cross": "#BFB9A4", "bullet_primary": "#D33A3D",
+		"hit_ring": "#D33A3D", "enemy_tint": "#2E2E2E", "xp_gem": "#1CA84C",
+		"cloud_opacity": 0.10,
+	}
+	assert_eq(ThemePalette.PRESET_IDS, ["default", "warm_paper", "mono", "terminal"])
+	assert_eq(ThemePalette.PRESET_NAMES["warm_paper"], "暖纸复古")
+	var run := _main_run()
+	await _frames()
+	var ui: SettingsUI = run.settings_ui
+	ui.open_panel()
+	await _frames()
+	var button := ui.find_child("Preset_warm_paper", true, false) as Button
+	assert_not_null(button)
+	assert_eq(button.text, "暖纸复古")
+	assert_eq(button.get_index(), 1)
+	button.pressed.emit()
+	assert_eq(ThemePalette.snapshot(), warm)
+	assert_eq(ThemePalette.current_preset_id(), "warm_paper")
+	ThemePalette.reload()
+	assert_eq(ThemePalette.snapshot(), warm, "warm paper preset persisted")
+	(ui.find_child("ResetPaletteButton", true, false) as Button).pressed.emit()
+	assert_eq(ThemePalette.get_hex("paper"), "#FFFFFF")
+	assert_eq(ThemePalette.current_preset_id(), "default")
+	assert_almost_eq(ThemePalette.get_cloud_opacity(), 0.50, 0.0001)
+	ui.close_panel()
+	await _frames()
 
 
 func test_set_color_and_set_hex_validation() -> void:
@@ -132,19 +191,19 @@ func test_presets_and_reset_defaults() -> void:
 	ThemePalette.reload()
 	assert_eq(ThemePalette.get_hex("paper"), "#141917", "preset persisted")
 	ThemePalette.reset_defaults()
-	assert_eq(ThemePalette.get_hex("paper"), "#F2EFE6")
-	assert_eq(ThemePalette.get_hex("accent_primary"), "#D33A3D")
-	assert_almost_eq(ThemePalette.get_float("cloud_opacity"), 0.10, 0.0001)
+	assert_eq(ThemePalette.get_hex("paper"), "#FFFFFF")
+	assert_eq(ThemePalette.get_hex("accent_primary"), "#FF1A38")
+	assert_almost_eq(ThemePalette.get_float("cloud_opacity"), 0.50, 0.0001)
 	assert_eq(ThemePalette.current_preset_id(), "default")
 	ThemePalette.reload()
-	assert_eq(ThemePalette.get_hex("ink"), "#2E2E2E", "reset persisted")
+	assert_eq(ThemePalette.get_hex("ink"), "#000000", "reset persisted")
 
 
 func test_export_palette_text_is_readable() -> void:
 	var text := ThemePalette.export_palette_text()
 	for key in ThemePalette.COLOR_KEYS:
 		assert_true(text.contains("%s = %s" % [key, ThemePalette.get_hex(key)]), "exports %s" % key)
-	assert_true(text.contains("cloud_opacity = 0.10"))
+	assert_true(text.contains("cloud_opacity = 0.50"))
 	assert_true(text.contains("{"), "contains JSON block")
 
 
@@ -181,7 +240,7 @@ func _count_signal() -> void:
 
 func test_cylinder_static_api_contract() -> void:
 	# get_color 带可选 fallback：已知槽返回槽色，未知槽返回 fallback（默认白色）。
-	assert_true(_same(ThemePalette.get_color("ink", Color.WHITE), "#2E2E2E"))
+	assert_true(_same(ThemePalette.get_color("ink", Color.WHITE), "#000000"))
 	assert_eq(ThemePalette.get_color("not_a_slot"), Color.WHITE)
 	assert_eq(ThemePalette.get_color("not_a_slot", Color.BLUE), Color.BLUE)
 	# get_cloud_opacity 与 get_float("cloud_opacity") 一致。
@@ -253,10 +312,10 @@ func test_settings_palette_panel_and_controls() -> void:
 	assert_not_null(cloud)
 	assert_almost_eq(cloud.max_value, 1.0, 0.0001, "cloud opacity slider goes up to 1.00")
 	assert_almost_eq(cloud.step, 0.01, 0.0001)
-	assert_eq((ui.find_child("CloudOpacityValue", true, false) as Label).text, "10%")
+	assert_eq((ui.find_child("CloudOpacityValue", true, false) as Label).text, "50%")
 	for pid in ["default", "mono", "terminal"]:
 		assert_not_null(ui.find_child("Preset_%s" % pid, true, false))
-	assert_eq((ui.find_child("Preset_default", true, false) as Button).text, "默认纸墨")
+	assert_eq((ui.find_child("Preset_default", true, false) as Button).text, "默认")
 	assert_eq((ui.find_child("Preset_mono", true, false) as Button).text, "复古纯黑白")
 	assert_eq((ui.find_child("Preset_terminal", true, false) as Button).text, "深夜终端")
 
@@ -283,8 +342,8 @@ func test_settings_palette_panel_and_controls() -> void:
 	(ui.find_child("Preset_terminal", true, false) as Button).pressed.emit()
 	assert_eq(ThemePalette.get_hex("paper"), "#141917")
 	(ui.find_child("ResetPaletteButton", true, false) as Button).pressed.emit()
-	assert_eq(ThemePalette.get_hex("paper"), "#F2EFE6")
-	assert_almost_eq(ThemePalette.get_float("cloud_opacity"), 0.10, 0.0001)
+	assert_eq(ThemePalette.get_hex("paper"), "#FFFFFF")
+	assert_almost_eq(ThemePalette.get_float("cloud_opacity"), 0.50, 0.0001)
 	var copy := ui.find_child("CopyPaletteButton", true, false) as Button
 	assert_eq(copy.text, "复制色板")
 	var copied := ui.copy_palette()
@@ -360,7 +419,7 @@ func test_palette_change_updates_owned_ui_and_ground_live() -> void:
 	assert_almost_eq(run.cloud_ground.cloud_texture_opacity, 0.06, 0.001)
 	ThemePalette.reset_defaults(false)
 	await _frames()
-	assert_true(_same(hp_bar.get("left_color"), "#D33A3D"), "HP bar back to default")
+	assert_true(_same(hp_bar.get("left_color"), "#FF1A38"), "HP bar back to default")
 	assert_true(_same(cs.bg_color, "#FCFFFF"), "cup panel back to default")
 
 
@@ -414,7 +473,7 @@ func test_import_palette_text_partial_and_single_notification() -> void:
 	assert_true(bool(res["ok"]))
 	assert_eq(int(res["applied_colors"]), 1, "invalid color skipped")
 	assert_eq(ThemePalette.get_hex("xp_gem"), "#010203")
-	assert_eq(ThemePalette.get_hex("bullet_primary"), "#D33A3D", "invalid color not applied")
+	assert_eq(ThemePalette.get_hex("bullet_primary"), "#90F9E4", "invalid color not applied")
 	assert_almost_eq(ThemePalette.get_float("cloud_opacity"), 0.0, 0.0001, "negative cloud opacity clamped to 0")
 	assert_eq(_hits, 1, "batch import notifies once")
 	assert_eq(ThemePalette.get_revision(), rev + 1, "batch import bumps revision once")
@@ -547,7 +606,7 @@ func test_single_slot_paste_without_color_and_external_clipboard() -> void:
 		assert_eq(_saved_palette_value("ink"), "#ABCDEF")
 
 		_slot_button(ui, "CopySlot", "xp_gem").pressed.emit()
-		assert_eq(DisplayServer.clipboard_get(), "#1CA84C")
+		assert_eq(DisplayServer.clipboard_get(), "#A5FF75")
 		DisplayServer.clipboard_set("#123456")
 		_slot_button(ui, "PasteSlot", "hit_ring").pressed.emit()
 		assert_eq(ThemePalette.get_hex("hit_ring"), "#123456", "newer external color wins")
@@ -557,7 +616,7 @@ func test_single_slot_paste_without_color_and_external_clipboard() -> void:
 		DisplayServer.clipboard_set("#777777")
 		ui.set("_stale_clipboard", "#777777")
 		_slot_button(ui, "PasteSlot", "ground_cross").pressed.emit()
-		assert_eq(ThemePalette.get_hex("ground_cross"), "#D33A3D", "stale clipboard falls back to in-app copy")
+		assert_eq(ThemePalette.get_hex("ground_cross"), "#FF1A38", "stale clipboard falls back to in-app copy")
 	_set_test_clipboard("")
 	ui.close_panel()
 
@@ -623,7 +682,7 @@ func test_single_slot_buttons_layout_taps_and_drag_scroll() -> void:
 	vp.push_input(_mouse_button(pos, true), true)
 	vp.push_input(_mouse_button(pos, false), true)
 	await _frames(2)
-	assert_eq(str(ui.get("_copied_slot_hex")), "#2E2E2E", "tap copies")
+	assert_eq(str(ui.get("_copied_slot_hex")), "#000000", "tap copies")
 	assert_eq(ui.expanded_key(), "", "tapping copy does not expand")
 
 	var before := ThemePalette.snapshot()
@@ -640,7 +699,7 @@ func test_single_slot_buttons_layout_taps_and_drag_scroll() -> void:
 	vp.push_input(_mouse_button(pos, true), true)
 	vp.push_input(_mouse_button(pos, false), true)
 	await _frames(2)
-	assert_eq(ThemePalette.get_hex("surface"), "#2E2E2E", "tap pastes")
+	assert_eq(ThemePalette.get_hex("surface"), "#000000", "tap pastes")
 	assert_eq(ui.expanded_key(), "", "tapping paste does not expand")
 
 	_gut_overlay_restore(saved)

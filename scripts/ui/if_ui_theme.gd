@@ -6,102 +6,102 @@ class_name IFUITheme
 ## Skin format: {"styles": {kind: {...}}, "palettes": {name: [...]}, "motion": {name: Color}}.
 
 const PALETTES := {
-	"fire": ["#fcffff", "#fcffff", "#fcffff", 46, 46, 46, 0.0, 0.0],
-	"green": ["#fcffff", "#fcffff", "#fcffff", 46, 46, 46, 0.0, 0.0],
-	"gold": ["#fcffff", "#fcffff", "#fcffff", 46, 46, 46, 0.0, 0.0],
-	"ice": ["#fcffff", "#fcffff", "#fcffff", 46, 46, 46, 0.0, 0.0],
-	"blue": ["#fcffff", "#fcffff", "#fcffff", 46, 46, 46, 0.0, 0.0],
-	"volt": ["#fcffff", "#fcffff", "#fcffff", 46, 46, 46, 0.0, 0.0],
-	"poison": ["#fcffff", "#fcffff", "#fcffff", 46, 46, 46, 0.0, 0.0],
+	"fire": ["#fcffff", "#fcffff", "#fcffff", 0, 0, 0, 0.0, 0.0],
+	"green": ["#fcffff", "#fcffff", "#fcffff", 0, 0, 0, 0.0, 0.0],
+	"gold": ["#fcffff", "#fcffff", "#fcffff", 0, 0, 0, 0.0, 0.0],
+	"ice": ["#fcffff", "#fcffff", "#fcffff", 0, 0, 0, 0.0, 0.0],
+	"blue": ["#fcffff", "#fcffff", "#fcffff", 0, 0, 0, 0.0, 0.0],
+	"volt": ["#fcffff", "#fcffff", "#fcffff", 0, 0, 0, 0.0, 0.0],
+	"poison": ["#fcffff", "#fcffff", "#fcffff", 0, 0, 0, 0.0, 0.0],
 }
 
 
 ## v5 MISSION BOARD palette.
-const PAPER := Color("#f2efe6")
+const PAPER := Color("#ffffff")
 const SURFACE := Color("#fcffff")
-const INK := Color("#2e2e2e")
+const INK := Color("#000000")
 const INK_SMALL := Color("#1e1e1e")
-const MUTED := Color("#756c41")
-const CRIMSON := Color("#d33a3d")
-const TERMINAL_GREEN := Color("#1ca84c")
-const GOLD := Color("#ccb356")
-const PALE_STAR := Color("#f1ebb1")
-const EMPTY_LINE := Color("#bfb9a4")
+const MUTED := Color("#888888")
+const CRIMSON := Color("#ff1a38")
+const TERMINAL_GREEN := Color("#888888")
+const GOLD := Color("#ff1a38")
+const PALE_STAR := Color("#ffffff")
+const EMPTY_LINE := Color("#888888")
 
 const DEFAULT_STYLES := {
 	"carrier": {
-		"colors": [Color("#2e2e2e"), Color("#2e2e2e"), Color("#2e2e2e"), Color("#2e2e2e")],
-		"accent": Color("#2e2e2e"), "text": Color("#fcffff"), "shadow": Color(0, 0, 0, 0),
-		"border": Color("#2e2e2e"), "border_width": 0.0, "radius": 0.0,
+		"colors": [Color("#000000"), Color("#000000"), Color("#000000"), Color("#000000")],
+		"accent": Color("#000000"), "text": Color("#fcffff"), "shadow": Color(0, 0, 0, 0),
+		"border": Color("#000000"), "border_width": 0.0, "radius": 0.0,
 		"glow": Color(0, 0, 0, 0), "glow_radius": 1.0,
 		"bag_glow_alpha": -1.0, "bag_glow_radius": 1.0, "scale": 1.0
 	},
 	"modifier": {
 		"colors": [Color("#fcffff"), Color("#fcffff"), Color("#fcffff"), Color("#fcffff")],
-		"accent": Color("#2e2e2e"), "text": Color("#2e2e2e"), "shadow": Color(0, 0, 0, 0),
-		"border": Color("#2e2e2e"), "border_width": 1.2, "radius": 0.0, "bag_radius": 0.0,
+		"accent": Color("#000000"), "text": Color("#000000"), "shadow": Color(0, 0, 0, 0),
+		"border": Color("#000000"), "border_width": 1.2, "radius": 0.0, "bag_radius": 0.0,
 		"glow": Color(0, 0, 0, 0), "glow_radius": 1.0,
 		"bag_glow_alpha": -1.0, "bag_glow_radius": 1.0, "scale": 1.0
 	},
 	"burst": {
-		"colors": [Color("#d33a3d"), Color("#d33a3d"), Color("#d33a3d"), Color("#d33a3d")],
-		"accent": Color("#d33a3d"), "text": Color("#fcffff"), "shadow": Color(0, 0, 0, 0),
-		"border": Color("#2e2e2e"), "border_width": 1.5, "radius": 0.0,
+		"colors": [Color("#ff1a38"), Color("#ff1a38"), Color("#ff1a38"), Color("#ff1a38")],
+		"accent": Color("#ff1a38"), "text": Color("#fcffff"), "shadow": Color(0, 0, 0, 0),
+		"border": Color("#000000"), "border_width": 1.5, "radius": 0.0,
 		"glow": Color(0, 0, 0, 0), "glow_radius": 1.0,
 		"bag_glow_alpha": -1.0, "bag_glow_radius": 1.0, "scale": 1.03
 	},
 	"hook": {
-		"colors": [Color("#f1ebb1"), Color("#ccb356"), Color("#ccb356"), Color("#ccb356")],
-		"accent": Color("#ccb356"), "text": Color("#1e1e1e"), "shadow": Color(0, 0, 0, 0),
-		"border": Color("#2e2e2e"), "border_width": 1.5, "radius": 0.0,
+		"colors": [Color("#ffffff"), Color("#ff1a38"), Color("#ff1a38"), Color("#ff1a38")],
+		"accent": Color("#ff1a38"), "text": Color("#1e1e1e"), "shadow": Color(0, 0, 0, 0),
+		"border": Color("#000000"), "border_width": 1.5, "radius": 0.0,
 		"glow": Color(0, 0, 0, 0), "glow_radius": 1.0,
 		"bag_glow_alpha": -1.0, "bag_glow_radius": 1.0, "scale": 1.0
 	},
 	"host": {
 		"colors": [Color(0, 0, 0, 0)],
-		"accent": Color("#2e2e2e"), "text": Color("#2e2e2e"), "shadow": Color(0, 0, 0, 0),
-		"border": Color("#2e2e2e"), "border_width": 1.8, "radius": 0.0,
+		"accent": Color("#000000"), "text": Color("#000000"), "shadow": Color(0, 0, 0, 0),
+		"border": Color("#000000"), "border_width": 1.8, "radius": 0.0,
 		"glow": Color(0, 0, 0, 0), "glow_radius": 1.0,
 		"bag_glow_alpha": -1.0, "bag_glow_radius": 1.0, "scale": 1.0
 	},
 	"pointer": {
 		"colors": [Color(0, 0, 0, 0)],
-		"accent": Color("#1ca84c"), "text": Color("#2e2e2e"), "shadow": Color(0, 0, 0, 0),
+		"accent": Color("#888888"), "text": Color("#000000"), "shadow": Color(0, 0, 0, 0),
 		"border": Color(0, 0, 0, 0), "border_width": 0.0, "radius": 0.0,
-		"bracket": Color("#1ca84c"),
+		"bracket": Color("#888888"),
 		"glow": Color(0, 0, 0, 0), "glow_radius": 1.0,
 		"bag_glow_alpha": -1.0, "bag_glow_radius": 1.0, "scale": 1.0
 	},
 	"empty": {
 		"colors": [Color(0, 0, 0, 0)],
-		"accent": Color("#bfb9a4"), "text": Color("#bfb9a4"), "shadow": Color(0, 0, 0, 0),
-		"border": Color("#bfb9a4"), "border_width": 1.5, "radius": 0.0,
+		"accent": Color("#888888"), "text": Color("#888888"), "shadow": Color(0, 0, 0, 0),
+		"border": Color("#888888"), "border_width": 1.5, "radius": 0.0,
 		"glow": Color(0, 0, 0, 0), "glow_radius": 1.0,
 		"bag_glow_alpha": -1.0, "bag_glow_radius": 1.0, "scale": 1.0
 	}
 }
 
 const DEFAULT_MOTION := {
-	"gold": Color("#ccb356"),
-	"cyan": Color("#1ca84c"),
-	"red_gold": Color("#d33a3d"),
-	"spark": Color("#2e2e2e"),
-	"drop": Color("#2e2e2e"),
-	"drop_gold": Color("#ccb356"),
-	"pulse": Color(0.827, 0.227, 0.239, 1.0),
-	"burst": Color("#d33a3d"),
-	"ammo_start": Color("#d33a3d"),
-	"ammo_end": Color("#d33a3d"),
+	"gold": Color("#ff1a38"),
+	"cyan": Color("#888888"),
+	"red_gold": Color("#ff1a38"),
+	"spark": Color("#000000"),
+	"drop": Color("#000000"),
+	"drop_gold": Color("#ff1a38"),
+	"pulse": Color(1.0, 0.101961, 0.219608, 1.0),
+	"burst": Color("#ff1a38"),
+	"ammo_start": Color("#ff1a38"),
+	"ammo_end": Color("#ff1a38"),
 	"ammo_shine": Color(0.988, 1.0, 1.0, 0.9),
 	"badge": Color("#fcffff"),
-	"badge_border": Color("#2e2e2e"),
+	"badge_border": Color("#000000"),
 	"badge_shadow": Color(0, 0, 0, 0),
-	"badge_text": Color("#2e2e2e"),
-	"ding_flash": Color(0.827, 0.227, 0.239, 0.08),
-	"title_shine": Color(0.8, 0.702, 0.337, 0.30),
+	"badge_text": Color("#000000"),
+	"ding_flash": Color(1.0, 0.101961, 0.219608, 0.08),
+	"title_shine": Color(1.0, 0.101961, 0.219608, 0.30),
 	"ding_outline": Color(0.988, 1.0, 1.0, 0.9),
-	"ding_text": Color("#d33a3d"),
-	"ding_star": Color("#d33a3d"),
+	"ding_text": Color("#ff1a38"),
+	"ding_star": Color("#ff1a38"),
 	"pop_sweep": Color(0.988, 1.0, 1.0, 0.85),
 	"hook_sweep": Color(0.988, 1.0, 1.0, 0.9)
 }
@@ -168,9 +168,9 @@ static func palette_is_custom(keys: Array = []) -> bool:
 		"paper": PAPER, "surface": SURFACE, "ink": INK, "muted": MUTED,
 		"accent_primary": CRIMSON, "accent_secondary_1": TERMINAL_GREEN,
 		"accent_secondary_2": GOLD, "accent_secondary_2_light": PALE_STAR,
-		"empty_line": EMPTY_LINE, "shadow": INK, "joystick_knob": INK,
-		"ground_cross": EMPTY_LINE, "bullet_primary": CRIMSON, "hit_ring": CRIMSON,
-		"enemy_tint": INK, "xp_gem": TERMINAL_GREEN,
+		"empty_line": EMPTY_LINE, "shadow": Color("#888888"), "joystick_knob": Color("#888888"),
+		"ground_cross": Color("#888888"), "bullet_primary": Color("#90f9e4"), "hit_ring": Color("#ff1a38"),
+		"enemy_tint": Color("#888888"), "xp_gem": Color("#a5ff75"),
 	}
 	var check: Array = keys if not keys.is_empty() else defaults.keys()
 	for k in check:
@@ -396,9 +396,9 @@ uniform vec4 pulse_color : source_color = vec4(1.0, 0.92, 0.55, 1.0);
 uniform float sweep = -1.0;
 uniform vec4 sweep_color : source_color = vec4(1.0);
 
-uniform vec4 u_ink : source_color = vec4(0.180392, 0.180392, 0.180392, 1.0);
+uniform vec4 u_ink : source_color = vec4(0.0, 0.0, 0.0, 1.0);
 uniform vec4 u_surface : source_color = vec4(0.988235, 1.0, 1.0, 1.0);
-uniform vec4 u_empty_line : source_color = vec4(0.74902, 0.72549, 0.643137, 1.0);
+uniform vec4 u_empty_line : source_color = vec4(0.533333, 0.533333, 0.533333, 1.0);
 
 void vertex() {
 	p = VERTEX;

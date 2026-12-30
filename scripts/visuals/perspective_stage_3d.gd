@@ -9,7 +9,7 @@ class_name PerspectiveStage3D
 ##   soft-edge 3D ground clouds that the cat genuinely walks behind and in front of.
 
 const WORLD_SCALE := 0.01 ## 100 2D px = 1.0 3D unit
-const PAPER_COLOR := Color("f2efe6")
+const PAPER_COLOR := Color("ffffff")
 ## v5 paper ground is always used (cloud_effect_enabled=false); the simulated 3D
 ## cloud sea stays off. The subtle cloud tile texture follows palette cloud_opacity.
 const CAMERA_FOV := 48.0
@@ -400,7 +400,7 @@ func _build_cloud_tile_material() -> void:
 			return
 		mat.set_shader_parameter("tile%d" % i, load(path) as Texture2D)
 	mat.set_shader_parameter("tile_world_size", CLOUD_TILE_WORLD_SIZE * WORLD_SCALE)
-	mat.set_shader_parameter("cloud_opacity", 0.10)
+	mat.set_shader_parameter("cloud_opacity", 0.50)
 	_cloud_tile_mat = mat
 	_palette_cb = _apply_palette_to_ground
 	ThemePalette.connect_changed(_palette_cb)
@@ -613,8 +613,8 @@ func _sync_palette() -> void:
 			_env.background_color = sky
 			_env.fog_light_color = sky.lerp(_current_tint, 0.35)
 		else:
-			_env.background_color = PAPER_COLOR
-			_env.fog_light_color = PAPER_COLOR
+			_env.background_color = ThemePalette.get_color("paper")
+			_env.fog_light_color = ThemePalette.get_color("paper")
 	if _ground_mat != null:
 		if sea_on:
 			var day_sea := Color(0.725, 0.824, 0.949, 1.0)

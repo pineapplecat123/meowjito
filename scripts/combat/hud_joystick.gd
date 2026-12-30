@@ -11,10 +11,10 @@ var knob_radius: float = 42.0
 var deadzone: float = 0.12
 ## v5 MISSION BOARD paper-and-ink palette: white paper + charcoal ink + olive guide ticks, no orange, no glow.
 var base_color: Color = Color("#FCFFFF")
-var ring_color: Color = Color("#2E2E2E")
+var ring_color: Color = Color("#000000")
 var knob_color: Color = Color("#FCFFFF")
-var knob_outline_color: Color = Color("#2E2E2E")
-var guide_color: Color = Color("#756C41")
+var knob_outline_color: Color = Color("#888888")
+var guide_color: Color = Color("#888888")
 
 var _active: bool = false
 var _pointer_id: int = -9999

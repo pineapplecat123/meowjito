@@ -14,20 +14,20 @@ static var _bold: FontVariation = null
 
 # ---- v5 MISSION BOARD 色板 × Bayer 4×4 像素网点（HUD / 背包外层结构） ----
 ## 运行时从 ThemePalette 同步（保留原常量名，外部读取方无需改动）；默认值即 v5 默认色板。
-static var PAPER := Color("#F2EFE6")
+static var PAPER := Color("#FFFFFF")
 static var SURFACE := Color("#FCFFFF")
-static var INK := Color("#2E2E2E")
-static var INK_SMALL := Color("#1E1E1E")
-static var OLIVE := Color("#756C41")
-static var CRIMSON := Color("#D33A3D")
-static var GREEN := Color("#1CA84C")
-static var GOLD := Color("#CCB356")
-static var PALE_STAR := Color("#F1EBB1")
-static var DASH := Color("#BFB9A4")
-static var SHADOW := Color("#2E2E2E")
-static var HOVER := Color("#E6E2D6")
-static var HOVER_INK := Color("#1E1E1E")
-static var CRIMSON_PRESSED := Color("#B82E31")
+static var INK := Color("#000000")
+static var INK_SMALL := Color("#000000")
+static var OLIVE := Color("#888888")
+static var CRIMSON := Color("#FF1A38")
+static var GREEN := Color("#888888")
+static var GOLD := Color("#FF1A38")
+static var PALE_STAR := Color("#FFFFFF")
+static var DASH := Color("#888888")
+static var SHADOW := Color("#888888")
+static var HOVER := Color("#FCFFFF").lerp(Color("#FFFFFF"), 0.6)
+static var HOVER_INK := Color("#000000")
+static var CRIMSON_PRESSED := Color("#FF1A38").darkened(0.15)
 static var _palette_revision: int = -1
 
 
@@ -132,7 +132,7 @@ static func set_shadow_color(target: Control, col: Color) -> void:
 
 
 class DitherShadow extends Control:
-	var shadow_color: Color = Color("#2E2E2E"):
+	var shadow_color: Color = Color("#888888"):
 		set(v):
 			shadow_color = v
 			queue_redraw()
@@ -189,7 +189,7 @@ static func box(bg: Color, border: Color = Color(0, 0, 0, 0), width: int = 0, ra
 	s.content_margin_bottom = pad.y
 	return s
 
-static func label(text: String, size: int = 20, color: Color = Color.html("#2e2e2e"), bold: bool = false) -> Label:
+static func label(text: String, size: int = 20, color: Color = Color.html("#000000"), bold: bool = false) -> Label:
 	var l := Label.new()
 	l.text = text
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -678,12 +678,12 @@ class Bar extends Control:
 		set(v):
 			value = clampf(v,0.0,1.0)
 			queue_redraw()
-	var left_color := Color("#D33A3D")
-	var right_color := Color("#D33A3D")
+	var left_color := Color("#FF1A38")
+	var right_color := Color("#FF1A38")
 	var segments: int = 10
 	var gap: float = 2.0
 	var framed: bool = true
-	func _init(a: String = "#D33A3D", b: String = "#D33A3D") -> void:
+	func _init(a: String = "#FF1A38", b: String = "#FF1A38") -> void:
 		left_color = Color.html(a)
 		right_color = Color.html(b)
 		mouse_filter = Control.MOUSE_FILTER_IGNORE

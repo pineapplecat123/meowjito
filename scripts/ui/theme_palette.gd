@@ -9,7 +9,7 @@ const SECTION := "palette"
 const KEY_CLOUD_OPACITY := "cloud_opacity"
 const CLOUD_OPACITY_MIN := 0.0
 const CLOUD_OPACITY_MAX := 1.0
-const DEFAULT_CLOUD_OPACITY := 0.10
+const DEFAULT_CLOUD_OPACITY := 0.50
 
 const COLOR_KEYS: Array[String] = [
 	"paper", "surface", "ink", "muted",
@@ -19,22 +19,22 @@ const COLOR_KEYS: Array[String] = [
 ]
 
 const DEFAULTS := {
-	"paper": "#F2EFE6",
+	"paper": "#FFFFFF",
 	"surface": "#FCFFFF",
-	"ink": "#2E2E2E",
-	"muted": "#756C41",
-	"accent_primary": "#D33A3D",
-	"accent_secondary_1": "#1CA84C",
-	"accent_secondary_2": "#CCB356",
-	"accent_secondary_2_light": "#F1EBB1",
-	"empty_line": "#BFB9A4",
-	"shadow": "#2E2E2E",
-	"joystick_knob": "#2E2E2E",
-	"ground_cross": "#BFB9A4",
-	"bullet_primary": "#D33A3D",
-	"hit_ring": "#D33A3D",
-	"enemy_tint": "#2E2E2E",
-	"xp_gem": "#1CA84C",
+	"ink": "#000000",
+	"muted": "#888888",
+	"accent_primary": "#FF1A38",
+	"accent_secondary_1": "#888888",
+	"accent_secondary_2": "#FF1A38",
+	"accent_secondary_2_light": "#FFFFFF",
+	"empty_line": "#888888",
+	"shadow": "#888888",
+	"joystick_knob": "#888888",
+	"ground_cross": "#888888",
+	"bullet_primary": "#90F9E4",
+	"hit_ring": "#FF1A38",
+	"enemy_tint": "#888888",
+	"xp_gem": "#A5FF75",
 }
 
 const SLOT_NAMES := {
@@ -64,15 +64,35 @@ const GROUPS := [
 	["战斗画面", ["ground_cross", "bullet_primary", "hit_ring", "enemy_tint", "xp_gem"], true],
 ]
 
-const PRESET_IDS: Array[String] = ["default", "mono", "terminal"]
+const PRESET_IDS: Array[String] = ["default", "warm_paper", "mono", "terminal"]
 const PRESET_NAMES := {
-	"default": "默认纸墨（MISSION BOARD）",
+	"default": "默认",
+	"warm_paper": "暖纸复古",
 	"mono": "复古纯黑白",
 	"terminal": "深夜终端",
 }
 
 const PRESETS := {
 	"default": {
+		"paper": "#FFFFFF",
+		"surface": "#FCFFFF",
+		"ink": "#000000",
+		"muted": "#888888",
+		"accent_primary": "#FF1A38",
+		"accent_secondary_1": "#888888",
+		"accent_secondary_2": "#FF1A38",
+		"accent_secondary_2_light": "#FFFFFF",
+		"empty_line": "#888888",
+		"shadow": "#888888",
+		"joystick_knob": "#888888",
+		"ground_cross": "#888888",
+		"bullet_primary": "#90F9E4",
+		"hit_ring": "#FF1A38",
+		"enemy_tint": "#888888",
+		"xp_gem": "#A5FF75",
+		"cloud_opacity": 0.50,
+	},
+	"warm_paper": {
 		"paper": "#F2EFE6", "surface": "#FCFFFF", "ink": "#2E2E2E", "muted": "#756C41",
 		"accent_primary": "#D33A3D", "accent_secondary_1": "#1CA84C", "accent_secondary_2": "#CCB356", "accent_secondary_2_light": "#F1EBB1",
 		"empty_line": "#BFB9A4", "shadow": "#2E2E2E", "joystick_knob": "#2E2E2E",

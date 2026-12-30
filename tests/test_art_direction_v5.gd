@@ -2,19 +2,38 @@ extends GutTest
 
 ## v5 MISSION BOARD art direction checks.
 
+const TEST_CFG := "user://test_art_direction_v5_palette_tmp.cfg"
+var _previous_cfg := ""
+
+
+func before_each() -> void:
+	_previous_cfg = GameSettings.path_override
+	GameSettings.path_override = TEST_CFG
+	if FileAccess.file_exists(TEST_CFG):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(TEST_CFG))
+	ThemePalette.reload()
+
+
+func after_each() -> void:
+	IFUITheme.clear_palette_override()
+	if FileAccess.file_exists(TEST_CFG):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(TEST_CFG))
+	GameSettings.path_override = _previous_cfg
+	ThemePalette.reload()
+
 
 func test_theme_palette_matches_mission_board_v5() -> void:
-	assert_eq(IFUITheme.PAPER, Color("#f2efe6"))
+	assert_eq(IFUITheme.PAPER, Color("#ffffff"))
 	assert_eq(IFUITheme.SURFACE, Color("#fcffff"))
-	assert_eq(IFUITheme.INK, Color("#2e2e2e"))
-	assert_eq(IFUITheme.CRIMSON, Color("#d33a3d"))
-	assert_eq(IFUITheme.TERMINAL_GREEN, Color("#1ca84c"))
-	assert_eq(IFUITheme.GOLD, Color("#ccb356"))
-	assert_eq(IFUITheme.PALE_STAR, Color("#f1ebb1"))
-	assert_eq(IFUITheme.style("carrier")["colors"][0], Color("#2e2e2e"))
+	assert_eq(IFUITheme.INK, Color("#000000"))
+	assert_eq(IFUITheme.CRIMSON, Color("#ff1a38"))
+	assert_eq(IFUITheme.TERMINAL_GREEN, Color("#888888"))
+	assert_eq(IFUITheme.GOLD, Color("#ff1a38"))
+	assert_eq(IFUITheme.PALE_STAR, Color("#ffffff"))
+	assert_eq(IFUITheme.style("carrier")["colors"][0], Color("#000000"))
 	assert_eq(IFUITheme.style("modifier")["colors"][0], Color("#fcffff"))
-	assert_eq(IFUITheme.style("burst")["colors"][1], Color("#d33a3d"))
-	assert_eq(IFUITheme.style("pointer")["bracket"], Color("#1ca84c"))
+	assert_eq(IFUITheme.style("burst")["colors"][1], Color("#ff1a38"))
+	assert_eq(IFUITheme.style("pointer")["bracket"], Color("#888888"))
 	assert_eq(IFUITheme.style("host")["border_width"], 1.8)
 	assert_false(IFUITheme.SHADER_CODE.contains("halo("), "chip shader has no soft glow")
 
@@ -221,5 +240,5 @@ func test_runtime_palette_recolors_chips_motion_monsters_bullets_hits_and_gems()
 	assert_eq(EnemyStageVisuals.get_texture("day_tin_beetle").get_image().get_data(), monster_before, "monster restored pixel-identical")
 	assert_eq(EnemyStageVisuals.get_texture("night_imp").get_image().get_data(), demon_before, "demon restored pixel-identical")
 	var dhit: Dictionary = EngineScript._print_hit_colors()
-	assert_true(_same_color(dhit["star"], Color("#d33a3d")), "default hit star stays crimson")
-	assert_true(_same_color(gem.gem_color, IFUITheme.TERMINAL_GREEN), "gem restored to xp_gem default")
+	assert_true(_same_color(dhit["star"], Color("#ff1a38")), "default hit star stays crimson")
+	assert_true(_same_color(gem.gem_color, Color("#a5ff75")), "gem restored to xp_gem default")

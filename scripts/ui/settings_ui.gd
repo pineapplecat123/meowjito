@@ -452,7 +452,7 @@ func _build_action_bar() -> void:
 	presets.name = "PresetRow"
 	presets.add_theme_constant_override("separation", 8)
 	bar.add_child(presets)
-	var short_names := {"default": "默认纸墨", "mono": "复古纯黑白", "terminal": "深夜终端"}
+	var short_names := {"default": "默认", "warm_paper": "暖纸复古", "mono": "复古纯黑白", "terminal": "深夜终端"}
 	for pid in ThemePalette.PRESET_IDS:
 		var b := _make_button(str(short_names[pid]), 21)
 		b.name = "Preset_%s" % pid

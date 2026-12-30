@@ -2045,10 +2045,13 @@ static func _print_hit_colors() -> Dictionary:
 	var ink := IFUITheme.palette_color("ink", IFUITheme.INK)
 	var surf := IFUITheme.palette_color("surface", IFUITheme.SURFACE)
 	var hit := IFUITheme.palette_color("hit_ring", IFUITheme.CRIMSON)
-	var ink_default := ink.to_html(false) == IFUITheme.INK.to_html(false)
+	var warm: Dictionary = ThemePalette.PRESETS["warm_paper"]
+	var ink_legacy := ink.to_html(false) == str(warm["ink"]).trim_prefix("#").to_lower()
 	var surf_default := surf.to_html(false) == IFUITheme.SURFACE.to_html(false)
-	var ring_ink := Color(0.180, 0.180, 0.180) if ink_default else ink
+	var ring_ink := Color(0.180, 0.180, 0.180) if ink_legacy else ink
 	var label_text := Color(0.988, 1.0, 1.0) if surf_default else surf
-	if hit.to_html(false) == IFUITheme.CRIMSON.to_html(false):
+	if hit.to_html(false) == str(warm["hit_ring"]).trim_prefix("#").to_lower():
 		return {"ring": ring_ink, "star": Color(0.827, 0.227, 0.239), "label_box": ring_ink, "label": label_text}
+	if hit.to_html(false) == IFUITheme.CRIMSON.to_html(false):
+		return {"ring": ring_ink, "star": hit, "label_box": ring_ink, "label": label_text}
 	return {"ring": hit, "star": hit, "label_box": hit, "label": label_text}

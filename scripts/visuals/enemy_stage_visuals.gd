@@ -88,7 +88,7 @@ const ELITE_OUTLINE_PX := 3
 const SLEEP_DIM := 0.72
 const CUSTOM_TINT_STRENGTH := 0.30
 ## enemy_tint values that mean "show the art's own colours".
-const NEUTRAL_ENEMY_TINTS := ["2e2e2e", "ffffff"]
+const NEUTRAL_ENEMY_TINTS := ["888888", "2e2e2e", "ffffff"]
 
 static var _cutout_sources: Dictionary = {} ## enemy_id -> Image (or false when missing)
 
@@ -462,9 +462,9 @@ static func _bake_enemy_texture(enemy_id: String, is_elite: bool, asleep: bool) 
 	return ImageTexture.create_from_image(img)
 
 
-const PRINT_INK := Color("#2e2e2e")
+const PRINT_INK := Color("#888888")
 const PRINT_WHITE := Color("#fcffff")
-const PRINT_CRIMSON := Color("#d33a3d")
+const PRINT_CRIMSON := Color("#ff1a38")
 const BAYER4 := [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
 const INK_RADIUS := 4 ## texture px; ~4-4.5 screen px at stage scale
 const DITHER_CELL := 3 ## 3x3 px Bayer grains

@@ -11,12 +11,12 @@ uniform sampler2D tile2 : source_color, filter_linear, repeat_enable;
 uniform sampler2D tile3 : source_color, filter_linear, repeat_enable;
 uniform float tile_world_size = 16.0; // 3D units per tile
 uniform vec3 tint = vec3(1.0); // Legacy day/night tint; v5 paper stays consistent.
-uniform float cloud_opacity : hint_range(0.0, 1.0, 0.01) = 0.10;
+uniform float cloud_opacity : hint_range(0.0, 1.0, 0.01) = 0.50;
 uniform float coordinate_cross_spacing = 280.0; // 2D world pixels
 uniform float coordinate_cross_opacity : hint_range(0.0, 1.0, 0.01) = 0.25;
 // 运行时色板（ThemePalette）：纸底主色与坐标十字色，默认 v5 值。
-uniform vec3 paper_color = vec3(0.949020, 0.937255, 0.901961); // #F2EFE6
-uniform vec3 cross_color = vec3(0.749020, 0.725490, 0.643137); // #BFB9A4
+uniform vec3 paper_color = vec3(1.0, 1.0, 1.0); // #FFFFFF
+uniform vec3 cross_color = vec3(0.533333, 0.533333, 0.533333); // #888888
 
 varying vec3 world_pos;
 

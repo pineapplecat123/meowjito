@@ -366,4 +366,4 @@ func test_shared_theme_updates_existing_chips_and_resets() -> void:
 	assert_eq(border, Color.RED)
 	assert_eq(float(width), 3.0)
 	assert_eq(accent, Color.RED)
-	assert_eq(c._mat.get_shader_parameter("skin_border"), Color("#2e2e2e"))
+	assert_eq(c._mat.get_shader_parameter("skin_border"), ThemePalette.get_color("ink"))

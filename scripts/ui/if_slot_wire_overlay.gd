@@ -446,20 +446,20 @@ func _assign_tracks() -> void:
 # ---------------------------------------------------------------- colors
 
 func _paper() -> Color:
-	return IFUITheme.palette_color("paper", Color("#F2EFE6"))
+	return IFUITheme.palette_color("paper", Color("#FFFFFF"))
 
 
 func _ensure_contrast(c: Color) -> Color:
 	var paper := _paper()
-	var ink := IFUITheme.palette_color("ink", Color("#2E2E2E"))
+	var ink := IFUITheme.palette_color("ink", Color("#000000"))
 	if absf(c.get_luminance() - paper.get_luminance()) < 0.22:
 		return c.lerp(ink, 0.6)
 	return c
 
 
 func _main_static_color() -> Color:
-	var ink := IFUITheme.palette_color("ink", Color("#2E2E2E"))
-	var muted := IFUITheme.palette_color("muted", Color("#756C41"))
+	var ink := IFUITheme.palette_color("ink", Color("#000000"))
+	var muted := IFUITheme.palette_color("muted", Color("#888888"))
 	var c := ink.lerp(muted, 0.45)
 	c.a = 0.85
 	return c
@@ -467,9 +467,9 @@ func _main_static_color() -> Color:
 
 func _trigger_color(index: int) -> Color:
 	var palette: Array[Color] = [
-		IFUITheme.palette_color("accent_primary", Color("#D33A3D")),
-		IFUITheme.palette_color("accent_secondary_1", Color("#1CA84C")),
-		IFUITheme.palette_color("accent_secondary_2", Color("#CCB356")),
+		IFUITheme.palette_color("accent_primary", Color("#FF1A38")),
+		IFUITheme.palette_color("accent_secondary_1", Color("#888888")),
+		IFUITheme.palette_color("accent_secondary_2", Color("#FF1A38")),
 	]
 	return _ensure_contrast(palette[index % palette.size()])
 
@@ -552,8 +552,8 @@ func _draw() -> void:
 
 func _draw_main(anchors: PackedFloat32Array, h: float) -> void:
 	var y := _main_y()
-	var ink := IFUITheme.palette_color("ink", Color("#2E2E2E"))
-	var accent := _ensure_contrast(IFUITheme.palette_color("accent_primary", Color("#D33A3D")))
+	var ink := IFUITheme.palette_color("ink", Color("#000000"))
+	var accent := _ensure_contrast(IFUITheme.palette_color("accent_primary", Color("#FF1A38")))
 	var fire := get_main_fire_pulse()
 	var ep := _main_energize_progress()
 	var bottom := h
@@ -594,7 +594,7 @@ func _draw_main(anchors: PackedFloat32Array, h: float) -> void:
 				_vline(x, y, bottom, accent)
 				_square(Vector2(x, y), 4.0, accent)
 		if ep < 1.0:
-			var spark := IFUITheme.palette_color("accent_secondary_2_light", Color("#F2E6A8"))
+			var spark := IFUITheme.palette_color("accent_secondary_2_light", Color("#FFFFFF"))
 			spark = _ensure_contrast(spark)
 			_square(Vector2(head, y), 4.0, spark)
 			_square(Vector2(head, y), 2.0, Color.WHITE if spark.get_luminance() < 0.8 else ink)
@@ -613,7 +613,7 @@ func _draw_trigger(i: int, anchors: PackedFloat32Array, h: float) -> void:
 	var ty := _track_y(int(e["track"]))
 	var shift := float(e["x_shift"])
 	var base := _trigger_color(int(e["color_index"]))
-	var ink := IFUITheme.palette_color("ink", Color("#2E2E2E"))
+	var ink := IFUITheme.palette_color("ink", Color("#000000"))
 	var pulse := maxf(get_trigger_pulse(from), _trigger_energize(i))
 	var col := base
 	var w := LINE_W
