@@ -200,3 +200,32 @@ func test_timed_bomb_detonates_and_clears_when_fuse_burns_out() -> void:
 	assert_true(bool(ent["bomb_exploded"]), "bomb detonated after fuse")
 	assert_false(bool(ent["alive"]), "bomb bullet cleared on detonation")
 	assert_gte(bomb_hits.size(), 1, "FX_BOMB detonation event emitted")
+
+
+func test_volt_chain_jump_emits_electric_yellow_lightning_fx() -> void:
+	var run := CombatRun.new()
+	add_child_autofree(run)
+	run.enter_infinite_firepower(54)
+	var e1 := Enemy.new()
+	e1.setup(run.balance, run._player, run._player.global_position + Vector2(80, 0))
+	e1.max_hp = 500.0
+	e1.hp = 500.0
+	run._entities.add_child(e1)
+	var e2 := Enemy.new()
+	e2.setup(run.balance, run._player, run._player.global_position + Vector2(160, 20))
+	e2.max_hp = 500.0
+	e2.hp = 500.0
+	run._entities.add_child(e2)
+	run.if_engine._fx_list.clear()
+	run.if_engine._rebuild_enemy_grid([e1, e2])
+	run.if_engine._trigger_chain_jump(e1.global_position, 2, 180.0, 14.0, {}, [e1, e2])
+	var found_bolt := false
+	for fx in run.if_engine.get_active_fx():
+		if str(fx.get("kind", "")) == "lightning":
+			found_bolt = true
+			var col: Color = fx["color"]
+			assert_gt(col.r, 0.9, "lightning arc is electric yellow, not blue")
+			assert_gt(col.g, 0.8, "lightning arc has high yellow-green channel")
+			assert_lt(col.b, 0.4, "lightning arc has low blue channel")
+			assert_true(fx.has("seed"), "lightning arc carries deterministic flicker seed")
+	assert_true(found_bolt, "chain jump emits lightning FX kind")

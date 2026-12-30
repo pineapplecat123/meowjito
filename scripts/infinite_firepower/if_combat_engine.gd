@@ -1753,7 +1753,10 @@ func _trigger_chain_jump(origin: Vector2, jumps: int, max_range: float, damage: 
 		if best == null:
 			break
 		visited[best.get_instance_id()] = true
-		_add_fx("beam", cur, best.global_position, 4.0, Color.html("#73D7FF"), 0.2, 3.0)
+		var bolt_fx := _add_fx("lightning", cur, best.global_position, 4.0, Color.html("#FFE43B"), 0.24, 3.2)
+		if not bolt_fx.is_empty():
+			bolt_fx["seed"] = _rng.randi()
+			bolt_fx["core_color"] = Color.html("#FFFDE0")
 		_deal_damage_to_enemy(best, damage, source, enemies)
 		# #4: 链式跳跃触发 hook_relay (on_chain_relay)
 		_fire_entity_hooks(source, "on_chain_relay", best, null, enemies)
@@ -2033,6 +2036,48 @@ func _draw() -> void:
 			draw_arc(to_local(fx["pos"]), r, 0.0, TAU, 32, c, float(fx["width"]), true)
 		elif str(fx["kind"]) == "beam":
 			draw_line(to_local(fx["pos"]), to_local(fx["pos2"]), c, float(fx["width"]) * (1.0 - 0.5 * t), true)
+		elif str(fx["kind"]) == "lightning":
+			_draw_lightning_arc(to_local(fx["pos"]), to_local(fx["pos2"]), c, float(fx["width"]), t, int(fx.get("seed", 1)))
+
+
+func _draw_lightning_arc(a: Vector2, b: Vector2, col: Color, width: float, t: float, seed_val: int) -> void:
+	var ab := b - a
+	var dist := ab.length()
+	if dist < 2.0:
+		return
+	var perp := Vector2(-ab.y, ab.x) / dist
+	var alpha := clampf((1.0 - t) * 1.15, 0.0, 1.0)
+	var segs := clampi(int(round(dist / 26.0)), 4, 7)
+	var flicker := int(floor(t * 6.0))
+	var pts := PackedVector2Array()
+	pts.append(a)
+	var amp := clampf(dist * 0.14, 7.0, 22.0)
+	for i in range(1, segs):
+		var u := float(i) / float(segs)
+		var h := sin(float(seed_val * 17 + i * 31 + flicker * 13) * 1.37)
+		var side := 1.0 if ((i + flicker) % 2 == 0) else -1.0
+		var jitter := (side * 0.55 + h * 0.45) * amp * sin(u * PI)
+		pts.append(a.lerp(b, u) + perp * jitter)
+	pts.append(b)
+	var w := maxf(1.2, width * (1.0 - 0.4 * t))
+	var glow := Color(1.0, 0.72, 0.05, alpha * 0.42)
+	var main_c := Color(col.r, col.g, col.b, alpha * 0.96)
+	var core_c := Color(1.0, 0.99, 0.88, alpha)
+	draw_polyline(pts, glow, w * 2.4, true)
+	draw_polyline(pts, main_c, w, true)
+	draw_polyline(pts, core_c, maxf(1.0, w * 0.45), true)
+	# 1-2 forked thin branches crawling off middle vertices
+	var branch_count := 2 if segs >= 5 else 1
+	for bi in range(branch_count):
+		var vi := clampi(1 + bi * 2, 1, pts.size() - 2)
+		var start_p := pts[vi]
+		var b_dir := (ab / dist).rotated((0.55 if bi % 2 == 0 else -0.62) + sin(float(seed_val + bi * 19 + flicker)) * 0.22)
+		var b_len := dist * (0.24 + 0.08 * float(bi % 2))
+		var mid_p := start_p + b_dir * (b_len * 0.52) + perp * (6.0 if bi % 2 == 0 else -6.0)
+		var end_p := start_p + b_dir * b_len
+		var bpts := PackedVector2Array([start_p, mid_p, end_p])
+		draw_polyline(bpts, Color(col.r, col.g, col.b, alpha * 0.82), maxf(1.0, w * 0.58), true)
+		draw_polyline(bpts, Color(1.0, 0.99, 0.88, alpha * 0.78), maxf(0.8, w * 0.28), true)
 
 
 const PRINT_BAYER := [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
