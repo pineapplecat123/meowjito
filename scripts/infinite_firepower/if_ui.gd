@@ -1047,10 +1047,25 @@ func _create_level_up_slot() -> Dictionary:
 	rar_l.add_theme_color_override("font_color", V.INK)
 	top_row.add_child(rar_l)
 
+	var icon_box := CenterContainer.new()
+	icon_box.custom_minimum_size = Vector2(0, 74)
+	icon_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(icon_box)
+
+	var icon_rect := TextureRect.new()
+	icon_rect.name = "IconRect"
+	icon_rect.custom_minimum_size = Vector2(66, 66)
+	icon_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	icon_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	icon_box.add_child(icon_rect)
+
 	var name_l := Label.new()
 	name_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	name_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	UiFont.apply_to_control(name_l, 24)
+	UiFont.apply_to_control(name_l, 22)
 	name_l.add_theme_color_override("font_color", V.INK)
 	col.add_child(name_l)
 
@@ -1073,6 +1088,7 @@ func _create_level_up_slot() -> Dictionary:
 		"btn": btn,
 		"sb": sb,
 		"sb_h": sb_h,
+		"icon_rect": icon_rect,
 		"tag_l": tag_l,
 		"rar_l": rar_l,
 		"name_l": name_l,
@@ -1123,6 +1139,10 @@ func _bind_level_up_slot(slot: Dictionary, cid: String) -> void:
 	var rar_l: Label = slot["rar_l"]
 	rar_l.text = catalog.rarity_name_zh(rar)
 	rar_l.modulate = V.GOLD if rar in ["rare", "epic", "legendary"] else V.OLIVE
+	var icon_rect: TextureRect = slot.get("icon_rect", null)
+	if icon_rect != null:
+		icon_rect.texture = ItemIconLibrary.get_icon_for_bg(cid, ThemePalette.get_color("surface", V.SURFACE))
+		icon_rect.visible = icon_rect.texture != null
 	var name_l: Label = slot["name_l"]
 	name_l.text = catalog.item_name(cid)
 	var short_l: Label = slot["short_l"]
@@ -1157,6 +1177,12 @@ func _on_palette_changed() -> void:
 	V.sync_palette()
 	if _root != null:
 		V.refresh_palette_tree(_root)
+	var surf := ThemePalette.get_color("surface", V.SURFACE)
+	for slot in _level_up_slots:
+		var cid := str(slot.get("cid", ""))
+		var ir: TextureRect = slot.get("icon_rect", null)
+		if ir != null and not cid.is_empty():
+			ir.texture = ItemIconLibrary.get_icon_for_bg(cid, surf)
 
 
 func settings_button() -> Button:

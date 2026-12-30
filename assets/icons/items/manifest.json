@@ -1,0 +1,575 @@
+{
+  "count": 95,
+  "items": [
+    {
+      "order": 1,
+      "id": "car_linear",
+      "name": "直线弹",
+      "sheet": "s1"
+    },
+    {
+      "order": 2,
+      "id": "car_lob",
+      "name": "抛物弹",
+      "sheet": "s1"
+    },
+    {
+      "order": 3,
+      "id": "car_ray",
+      "name": "瞬发射线",
+      "sheet": "s1"
+    },
+    {
+      "order": 4,
+      "id": "car_ground",
+      "name": "地面法阵",
+      "sheet": "s1"
+    },
+    {
+      "order": 5,
+      "id": "car_static",
+      "name": "悬停球",
+      "sheet": "s1"
+    },
+    {
+      "order": 6,
+      "id": "car_satellite",
+      "name": "环身卫星",
+      "sheet": "s1"
+    },
+    {
+      "order": 7,
+      "id": "car_sky_drop",
+      "name": "天降砸击",
+      "sheet": "s1"
+    },
+    {
+      "order": 8,
+      "id": "car_clone",
+      "name": "复制分身",
+      "sheet": "s1"
+    },
+    {
+      "order": 9,
+      "id": "host_self_proj",
+      "name": "附着当前弹",
+      "sheet": "s1"
+    },
+    {
+      "order": 10,
+      "id": "host_hit_enemy",
+      "name": "附着命中敌",
+      "sheet": "s1"
+    },
+    {
+      "order": 11,
+      "id": "host_ground",
+      "name": "附着落点地",
+      "sheet": "s1"
+    },
+    {
+      "order": 12,
+      "id": "host_cat",
+      "name": "附着自己",
+      "sheet": "s1"
+    },
+    {
+      "order": 13,
+      "id": "host_all_projs",
+      "name": "广播全友弹",
+      "sheet": "s1"
+    },
+    {
+      "order": 14,
+      "id": "host_nearby_enemies",
+      "name": "附着附近3敌",
+      "sheet": "s1"
+    },
+    {
+      "order": 15,
+      "id": "host_corpse",
+      "name": "附着尸体",
+      "sheet": "s1"
+    },
+    {
+      "order": 16,
+      "id": "host_bounce_target",
+      "name": "转移给弹点",
+      "sheet": "s1"
+    },
+    {
+      "order": 17,
+      "id": "hook_spawn",
+      "name": "发射时",
+      "sheet": "s2"
+    },
+    {
+      "order": 18,
+      "id": "hook_timer",
+      "name": "延迟 0.4s",
+      "sheet": "s2"
+    },
+    {
+      "order": 19,
+      "id": "hook_pulse",
+      "name": "每 0.28s 脉冲",
+      "sheet": "s2"
+    },
+    {
+      "order": 20,
+      "id": "hook_distance",
+      "name": "每飞 100px",
+      "sheet": "s2"
+    },
+    {
+      "order": 21,
+      "id": "hook_hit",
+      "name": "命中时",
+      "sheet": "s2"
+    },
+    {
+      "order": 22,
+      "id": "hook_land",
+      "name": "落地/抵达终点时",
+      "sheet": "s2"
+    },
+    {
+      "order": 23,
+      "id": "hook_bounce",
+      "name": "弹跳时",
+      "sheet": "s2"
+    },
+    {
+      "order": 24,
+      "id": "hook_midpoint",
+      "name": "中点/变向时",
+      "sheet": "s2"
+    },
+    {
+      "order": 25,
+      "id": "hook_kill",
+      "name": "击杀时",
+      "sheet": "s2"
+    },
+    {
+      "order": 26,
+      "id": "hook_expire",
+      "name": "消失时",
+      "sheet": "s2"
+    },
+    {
+      "order": 27,
+      "id": "hook_reaction",
+      "name": "元素反应时",
+      "sheet": "s2"
+    },
+    {
+      "order": 28,
+      "id": "hook_echo",
+      "name": "0.65s 后重演",
+      "sheet": "s2"
+    },
+    {
+      "order": 29,
+      "id": "hook_proximity",
+      "name": "近敌感应",
+      "sheet": "s2"
+    },
+    {
+      "order": 30,
+      "id": "hook_relay",
+      "name": "钩子中继",
+      "sheet": "s2"
+    },
+    {
+      "order": 31,
+      "id": "force_attract",
+      "name": "向心引力",
+      "sheet": "s3"
+    },
+    {
+      "order": 32,
+      "id": "force_repel",
+      "name": "向外斥力",
+      "sheet": "s3"
+    },
+    {
+      "order": 33,
+      "id": "force_vortex",
+      "name": "漩涡旋转",
+      "sheet": "s3"
+    },
+    {
+      "order": 34,
+      "id": "kin_pinball",
+      "name": "6 次加速弹跳",
+      "sheet": "s3"
+    },
+    {
+      "order": 35,
+      "id": "kin_pierce",
+      "name": "无限穿刺",
+      "sheet": "s3"
+    },
+    {
+      "order": 36,
+      "id": "kin_homing",
+      "name": "强力追踪",
+      "sheet": "s3"
+    },
+    {
+      "order": 37,
+      "id": "kin_boomerang",
+      "name": "回旋折返",
+      "sheet": "s3"
+    },
+    {
+      "order": 38,
+      "id": "kin_wave",
+      "name": "正弦波浪",
+      "sheet": "s3"
+    },
+    {
+      "order": 39,
+      "id": "kin_orbit",
+      "name": "绕目标公转",
+      "sheet": "s3"
+    },
+    {
+      "order": 40,
+      "id": "kin_blink",
+      "name": "定时闪现",
+      "sheet": "s3"
+    },
+    {
+      "order": 41,
+      "id": "kin_time_freeze",
+      "name": "悬停蓄力暴射",
+      "sheet": "s3"
+    },
+    {
+      "order": 42,
+      "id": "kin_devour",
+      "name": "吞友弹融合",
+      "sheet": "s3"
+    },
+    {
+      "order": 43,
+      "id": "life_nolla",
+      "name": "1 帧瞬爆",
+      "sheet": "s3"
+    },
+    {
+      "order": 44,
+      "id": "life_larpa",
+      "name": "本体复制尾迹",
+      "sheet": "s3"
+    },
+    {
+      "order": 45,
+      "id": "geo_grow",
+      "name": "持续膨胀",
+      "sheet": "s4"
+    },
+    {
+      "order": 46,
+      "id": "geo_compress",
+      "name": "压缩增伤",
+      "sheet": "s4"
+    },
+    {
+      "order": 47,
+      "id": "geo_fan",
+      "name": "5 发扇形",
+      "sheet": "s4"
+    },
+    {
+      "order": 48,
+      "id": "geo_ring",
+      "name": "12 发环形",
+      "sheet": "s4"
+    },
+    {
+      "order": 49,
+      "id": "geo_cross8",
+      "name": "8 方向米字",
+      "sheet": "s4"
+    },
+    {
+      "order": 50,
+      "id": "geo_spiral",
+      "name": "持续螺旋喷",
+      "sheet": "s4"
+    },
+    {
+      "order": 51,
+      "id": "geo_split",
+      "name": "7 向分裂",
+      "sheet": "s4"
+    },
+    {
+      "order": 52,
+      "id": "geo_overload",
+      "name": "下一项翻倍",
+      "sheet": "s4"
+    },
+    {
+      "order": 53,
+      "id": "elem_fire",
+      "name": "火（灼烧）",
+      "sheet": "s4"
+    },
+    {
+      "order": 54,
+      "id": "elem_ice",
+      "name": "冰（霜冻）",
+      "sheet": "s4"
+    },
+    {
+      "order": 55,
+      "id": "elem_poison",
+      "name": "毒（叠层）",
+      "sheet": "s4"
+    },
+    {
+      "order": 56,
+      "id": "elem_volt",
+      "name": "雷（感电）",
+      "sheet": "s4"
+    },
+    {
+      "order": 57,
+      "id": "elem_oil",
+      "name": "油（浸湿）",
+      "sheet": "s4"
+    },
+    {
+      "order": 58,
+      "id": "elem_acid",
+      "name": "酸（破甲）",
+      "sheet": "s4"
+    },
+    {
+      "order": 59,
+      "id": "elem_heavy",
+      "name": "超重",
+      "sheet": "s4"
+    },
+    {
+      "order": 60,
+      "id": "elem_charm",
+      "name": "魅惑（敌友反转）",
+      "sheet": "s4"
+    },
+    {
+      "order": 61,
+      "id": "elem_fragile",
+      "name": "脆弱标记",
+      "sheet": "s4"
+    },
+    {
+      "order": 62,
+      "id": "elem_catalyze",
+      "name": "状态引爆",
+      "sheet": "s4"
+    },
+    {
+      "order": 63,
+      "id": "dmg_shockwave",
+      "name": "范围冲击波",
+      "sheet": "s5"
+    },
+    {
+      "order": 64,
+      "id": "dmg_grind_field",
+      "name": "高频绞杀区",
+      "sheet": "s5"
+    },
+    {
+      "order": 65,
+      "id": "dmg_trail_paint",
+      "name": "留元素地面",
+      "sheet": "s5"
+    },
+    {
+      "order": 66,
+      "id": "dmg_chain_jump",
+      "name": "5 目标跳链",
+      "sheet": "s5"
+    },
+    {
+      "order": 67,
+      "id": "dmg_tether_cut",
+      "name": "同类激光连线",
+      "sheet": "s5"
+    },
+    {
+      "order": 68,
+      "id": "dmg_spawner",
+      "name": "定时吐弹巢",
+      "sheet": "s5"
+    },
+    {
+      "order": 69,
+      "id": "dmg_drill",
+      "name": "5 段钻击",
+      "sheet": "s5"
+    },
+    {
+      "order": 70,
+      "id": "dmg_corpse_spread",
+      "name": "死亡扩散传染",
+      "sheet": "s5"
+    },
+    {
+      "order": 71,
+      "id": "dmg_reflect_shield",
+      "name": "反弹护盾",
+      "sheet": "s5"
+    },
+    {
+      "order": 72,
+      "id": "dmg_stun_quake",
+      "name": "范围眩晕",
+      "sheet": "s5"
+    },
+    {
+      "order": 73,
+      "id": "dmg_pull_slam",
+      "name": "抛起砸地",
+      "sheet": "s5"
+    },
+    {
+      "order": 74,
+      "id": "dmg_delayed_detonate",
+      "name": "0.8s 定时炸弹",
+      "sheet": "s5"
+    },
+    {
+      "order": 75,
+      "id": "fin_meteor_storm",
+      "name": "全屏陨石雨",
+      "sheet": "s5"
+    },
+    {
+      "order": 76,
+      "id": "fin_omega_beam",
+      "name": "终极死光",
+      "sheet": "s5"
+    },
+    {
+      "order": 77,
+      "id": "fin_super_nuke",
+      "name": "超级核弹",
+      "sheet": "s5"
+    },
+    {
+      "order": 78,
+      "id": "meta_chaos_dice",
+      "name": "随机加 1–2 卡",
+      "sheet": "s6"
+    },
+    {
+      "order": 79,
+      "id": "meta_mutate",
+      "name": "中途随机变异",
+      "sheet": "s6"
+    },
+    {
+      "order": 80,
+      "id": "meta_copy_prev",
+      "name": "复制上一段",
+      "sheet": "s6"
+    },
+    {
+      "order": 81,
+      "id": "meta_reverse",
+      "name": "倒序镜像",
+      "sheet": "s6"
+    },
+    {
+      "order": 82,
+      "id": "meta_if_hit_or_kill",
+      "name": "命中/击杀连发",
+      "sheet": "s6"
+    },
+    {
+      "order": 83,
+      "id": "meta_loop_2x",
+      "name": "循环跑 2 次",
+      "sheet": "s6"
+    },
+    {
+      "order": 84,
+      "id": "meta_random_host",
+      "name": "随机选宿主",
+      "sheet": "s6"
+    },
+    {
+      "order": 85,
+      "id": "meta_contagion",
+      "name": "触碰传染组件",
+      "sheet": "s6"
+    },
+    {
+      "order": 86,
+      "id": "res_fast_shake",
+      "name": "快摇增容",
+      "sheet": "s6"
+    },
+    {
+      "order": 87,
+      "id": "ptr_alpha",
+      "name": "复制首张",
+      "sheet": "s6"
+    },
+    {
+      "order": 88,
+      "id": "ptr_gamma",
+      "name": "复制尾张",
+      "sheet": "s6"
+    },
+    {
+      "order": 89,
+      "id": "ptr_mu",
+      "name": "复制全部修饰",
+      "sheet": "s6"
+    },
+    {
+      "order": 90,
+      "id": "ptr_phi",
+      "name": "复制全部载体",
+      "sheet": "s6"
+    },
+    {
+      "order": 91,
+      "id": "ptr_omega",
+      "name": "复制整杯全部",
+      "sheet": "s6"
+    },
+    {
+      "order": 92,
+      "id": "ptr_divide_3",
+      "name": "连复制 3 份",
+      "sheet": "s6"
+    },
+    {
+      "order": 93,
+      "id": "ptr_refresh",
+      "name": "截断浓缩",
+      "sheet": "s6"
+    },
+    {
+      "order": 94,
+      "id": "cond_near_enemy",
+      "name": "近敌才放下一张",
+      "sheet": "s6"
+    },
+    {
+      "order": 95,
+      "id": "cond_low_hp_boost",
+      "name": "半血以下翻倍",
+      "sheet": "s6"
+    }
+  ]
+}
