@@ -1,8 +1,9 @@
 class_name BulletFxBatchLayer
 extends Node2D
 
-## Single-node batched _draw() renderer for multi-effect bullet overlays +
-## cocktail color mixer. Zero per-bullet child nodes, zero runtime instantiate().
+## Single-node batched _draw() renderer for multi-effect bullet overlays,
+## cocktail color mixer, flying oil drips, and pooled enemy-hit elemental FX.
+## Zero per-bullet child nodes, zero runtime instantiate().
 ##
 ## Orthogonal 4-channel bitmasks (aligned with LiquidFxProfile):
 ##   fx_body_mask  : BODY_FIRE (1), BODY_TOXIC (2), BODY_OIL (4), BODY_HEAVY (8)
@@ -46,6 +47,33 @@ const FX_HOMING := 1 << 12
 const FX_PRESSURE := 1 << 13
 const FX_BOMB := 1 << 14
 
+## High-bit packing flags for INSTANCE_CUSTOM.a in bullet_liquid_sprite.gdshader.
+const SHADER_BIT_HEAVY_OUTLINE := 32
+const SHADER_BIT_PIERCE_SPEAR := 64
+const SHADER_BIT_HOMING_GLOW := 128
+const SHADER_BIT_BOMB_BLACK := 256
+const SHADER_BIT_OIL_DARK := 512
+
+const HIT_FX_SUPPORTED_MASK := FX_FIRE | FX_POISON | FX_ICE | FX_FRAGILE | FX_BOMB
+const MAX_OIL_DRIPS := 48
+const MAX_HIT_FX := 40
+const LOD2_MAX_HIT_FX := 18
+
+
+static func pack_shader_variant(base_variant: int, fx_flags: int) -> int:
+	var v := base_variant & 31
+	if (fx_flags & FX_HEAVY) != 0:
+		v |= SHADER_BIT_HEAVY_OUTLINE
+	if (fx_flags & FX_PIERCE) != 0:
+		v |= SHADER_BIT_PIERCE_SPEAR
+	if (fx_flags & FX_HOMING) != 0:
+		v |= SHADER_BIT_HOMING_GLOW
+	if (fx_flags & FX_BOMB) != 0:
+		v |= SHADER_BIT_BOMB_BLACK
+	if (fx_flags & FX_OIL) != 0:
+		v |= SHADER_BIT_OIL_DARK
+	return v
+
 
 static func unpack_fx_masks(fx: Dictionary) -> Dictionary:
 	var flags := int(fx.get("fx_flags", 0))
@@ -66,28 +94,48 @@ static func unpack_fx_masks(fx: Dictionary) -> Dictionary:
 		"fx_flags": flags | (bm & 0xF) | ((dm & 0xF) << 4) | ((fm & 0x7) << 8) | ((sm & 0xF) << 11),
 	}
 
+
 const INK := Color(0.086, 0.086, 0.086, 1.0)
 const PAPER := Color(0.980, 0.965, 0.929, 1.0)
-const FIRE_OUTER := Color("#FF5A1F")
-const FIRE_CORE := Color("#FFD24A")
-const TOXIC_EDGE := Color("#47D147")
-const TOXIC_BUBBLE := Color("#B6F23A")
-const OIL_BASE := Color("#1A1B22")
-const OIL_SHEEN := Color("#7F90AA")
+const FIRE_GLOW := Color("#FF4A14")
+const FIRE_OUTER := Color("#FF3B14")
+const FIRE_MID := Color("#FF8C1A")
+const FIRE_CORE := Color("#FFF07A")
+const TOXIC_EDGE := Color("#2CE63B")
+const TOXIC_BUBBLE := Color("#8CFF2E")
+const TOXIC_CYAN := Color("#00E896")
+const OIL_BASE := Color("#121016")
+const OIL_DEEP := Color("#1D1A22")
+const OIL_SHEEN := Color("#788AA6")
 const ICE_BLUE := Color("#7AA7FF")
 const ICE_CORE := Color("#EAF3FF")
 const VOLT_GOLD := Color("#FFE84A")
 const VOLT_CORE := Color("#FFFFFF")
-const CHARM_PINK := Color("#E84A98")
-const FRAGILE_RED := Color("#FF4B5C")
+const CHARM_PINK := Color("#FF3B9A")
+const CHARM_LIGHT := Color("#FF85C2")
+const BLOOD_RED := Color("#E01428")
+const BLOOD_DARK := Color("#8A0B18")
 const GRAVITY_VIOLET := Color("#7A4DFF")
-const REPEL_CYAN := Color("#29C7E8")
-const VORTEX_PLUM := Color("#9A6BFF")
-const BOMB_RED := Color("#E02828")
+const REPEL_CYAN := Color("#29E0FF")
+const VORTEX_PLUM := Color("#A96BFF")
+const VORTEX_LIGHT := Color("#D9B8FF")
+const HOMING_PURPLE := Color("#C84BFF")
+const HOMING_GLOW := Color("#DF6BFF")
+const BOMB_RED := Color("#FF3622")
+const BOMB_SPARK := Color("#FFCC33")
+const BOMB_SMOKE := Color("#24222B")
+const FUSE_CORD := Color("#C8A878")
 
 var _entries: Array = []
 var _lod_level: int = 0
 var _anim_time: float = 0.0
+var _oil_drips: Array = []
+var _oil_emit_timers: Dictionary = {}
+var _hit_fx: Array = []
+var _hit_fx_spawned_total: int = 0
+var _oil_drips_spawned_total: int = 0
+var _rng := RandomNumberGenerator.new()
+
 var last_draw_stats: Dictionary = {
 	"entry_count": 0,
 	"lod_level": 0,
@@ -97,7 +145,15 @@ var last_draw_stats: Dictionary = {
 	"shape_drawn": 0,
 	"micro_details_drawn": 0,
 	"accent_glints_drawn": 0,
+	"oil_drips_active": 0,
+	"oil_drips_spawned_total": 0,
+	"hit_fx_active": 0,
+	"hit_fx_spawned_total": 0,
 }
+
+
+func _init() -> void:
+	_rng.seed = 20261230
 
 
 ## Keep effect colors vivid and readable on both light paper (#F2EFE6) and dark themes.
@@ -110,7 +166,6 @@ static func _vivid_cocktail_ink(c: Color) -> Color:
 		v = clampf(v, 0.44, 0.96)
 		out = Color.from_hsv(out.h, s, v, 1.0)
 	else:
-		# Neutral/achromatic ink: keep readable without collapsing into invisible white or pure black.
 		v = clampf(v, 0.24, 0.88)
 		out = Color(v, v, v, 1.0)
 	return out
@@ -132,9 +187,7 @@ static func _is_valid_color(v: Variant) -> bool:
 ## Pure cocktail color resolver:
 ## - 0 colors -> ThemePalette bullet_primary (or default_color)
 ## - 1 color  -> vivid primary + subtle same-hue secondary for water-bead depth
-## - 2..4 colors -> NEVER averages RGB (which turns red+green into muddy brown/gray);
-##   selects the highest-contrast pair as primary/secondary and preserves a 3rd distinct
-##   accent color for stratified cocktail rendering.
+## - 2..4 colors -> NEVER averages RGB; selects the highest-contrast pair.
 static func resolve_cocktail_colors(
 	fx_colors: Variant,
 	primary_hint: Variant = null,
@@ -211,7 +264,6 @@ static func resolve_cocktail_colors(
 			"color_count": 2 if distinct_single else 1,
 		}
 
-	# 2..4 colors: pick the highest-contrast pair (never RGB-averaged).
 	var p_col: Color
 	var s_col: Color
 	var best_i := 0
@@ -257,6 +309,109 @@ static func _has_near_color(list: Array[Color], target: Color) -> bool:
 	return false
 
 
+## Advance pooled oil drips & enemy-hit elemental FX (zero child nodes).
+func step_pools(dt: float) -> void:
+	var step_dt := clampf(dt, 0.0, 0.05)
+	if step_dt <= 0.0:
+		return
+	var changed := false
+	if not _oil_drips.is_empty():
+		var kept_drips: Array = []
+		for d_var in _oil_drips:
+			var d: Dictionary = d_var
+			var age := float(d["age"]) + step_dt
+			if age >= float(d["life"]):
+				continue
+			var vel: Vector2 = d["vel"]
+			vel.y += 340.0 * step_dt
+			d["vel"] = vel
+			d["pos"] = (d["pos"] as Vector2) + vel * step_dt
+			d["age"] = age
+			kept_drips.append(d)
+		_oil_drips = kept_drips
+		changed = true
+
+	if not _hit_fx.is_empty():
+		var kept_hits: Array = []
+		for h_var in _hit_fx:
+			var h: Dictionary = h_var
+			var age := float(h["age"]) + step_dt
+			if age >= float(h["life"]):
+				continue
+			h["age"] = age
+			kept_hits.append(h)
+		_hit_fx = kept_hits
+		changed = true
+
+	if changed:
+		last_draw_stats["oil_drips_active"] = _oil_drips.size()
+		last_draw_stats["hit_fx_active"] = _hit_fx.size()
+		visible = (not _entries.is_empty()) or (not _oil_drips.is_empty()) or (not _hit_fx.is_empty())
+		if visible:
+			queue_redraw()
+
+
+## Spawn pooled enemy-hit elemental FX in this layer's local coordinate space.
+func spawn_hit_fx(pos: Vector2, fx_flags: int, bullet_dir: Vector2 = Vector2.RIGHT, scale_mul: float = 1.0) -> void:
+	var masked := fx_flags & HIT_FX_SUPPORTED_MASK
+	if masked == 0:
+		return
+	# Deduplicate near-identical spawns within 0.04s so engine + splash fallback never double-spawn.
+	for h_var in _hit_fx:
+		var h: Dictionary = h_var
+		if float(h["age"]) < 0.04 and (int(h["flags"]) & masked) == masked:
+			if (h["pos"] as Vector2).distance_squared_to(pos) < 400.0:
+				return
+	var dir := bullet_dir.normalized() if bullet_dir.length_squared() > 0.0001 else Vector2.RIGHT
+	var cap := LOD2_MAX_HIT_FX if _lod_level >= 2 else MAX_HIT_FX
+	while _hit_fx.size() >= cap:
+		_hit_fx.pop_front()
+	var life := 0.56
+	if (masked & FX_FIRE) != 0 or (masked & FX_FRAGILE) != 0:
+		life = 0.66
+	elif (masked & FX_POISON) != 0:
+		life = 0.62
+	elif (masked & FX_BOMB) != 0:
+		life = 0.55
+	elif (masked & FX_ICE) != 0:
+		life = 0.48
+	_hit_fx.append({
+		"pos": pos,
+		"dir": dir,
+		"flags": masked,
+		"age": 0.0,
+		"life": life,
+		"scale": clampf(scale_mul, 0.55, 2.0),
+		"seed": _rng.randi(),
+	})
+	_hit_fx_spawned_total += 1
+	last_draw_stats["hit_fx_active"] = _hit_fx.size()
+	last_draw_stats["hit_fx_spawned_total"] = _hit_fx_spawned_total
+	visible = true
+	queue_redraw()
+
+
+func _maybe_emit_oil_drip(seed_i: int, pos: Vector2, r: float, dir: Vector2) -> void:
+	var interval := 0.11 if _lod_level == 0 else (0.18 if _lod_level == 1 else 0.30)
+	var last_t := float(_oil_emit_timers.get(seed_i, -10.0))
+	if _anim_time - last_t < interval:
+		return
+	_oil_emit_timers[seed_i] = _anim_time
+	while _oil_drips.size() >= MAX_OIL_DRIPS:
+		_oil_drips.pop_front()
+	var jx := sin(float(seed_i % 53) + _anim_time * 17.0) * (r * 0.32)
+	var start_p := pos + Vector2(jx, r * 0.72)
+	var drop_r := clampf(r * (0.20 + 0.08 * fposmod(float(seed_i) * 0.31 + _anim_time, 1.0)), 1.8, 4.2)
+	_oil_drips.append({
+		"pos": start_p,
+		"vel": Vector2(dir.x * 18.0 + jx * 2.5, 42.0 + r * 3.0),
+		"radius": drop_r,
+		"age": 0.0,
+		"life": 0.38 if _lod_level < 2 else 0.26,
+	})
+	_oil_drips_spawned_total += 1
+
+
 func set_entries(entries: Array, lod_level: int, anim_time: float) -> void:
 	_entries = entries
 	_lod_level = clampi(lod_level, 0, 2)
@@ -267,6 +422,7 @@ func set_entries(entries: Array, lod_level: int, anim_time: float) -> void:
 	var shape_drawn := 0
 	var micro_drawn := 0
 	var accent_drawn := 0
+	var active_oil_seeds := {}
 	for e_var in _entries:
 		var e: Dictionary = e_var
 		var bm := int(e.get("body_mask", 0))
@@ -275,11 +431,15 @@ func set_entries(entries: Array, lod_level: int, anim_time: float) -> void:
 		var sm := int(e.get("shape_mask", 0))
 		if bm != 0:
 			body_drawn += 1
-			if _lod_level == 0 and (bm & (BODY_FIRE | BODY_TOXIC)) != 0:
+			if _lod_level == 0 and (bm & (BODY_FIRE | BODY_TOXIC | BODY_OIL)) != 0:
 				micro_drawn += 1
+			if (bm & BODY_OIL) != 0:
+				var sid := int(e.get("seed", 0))
+				active_oil_seeds[sid] = true
+				_maybe_emit_oil_drip(sid, e["pos"], maxf(float(e.get("radius", 10.0)), 3.0), e["dir"])
 		if dm != 0:
 			deco_drawn += 1
-			if _lod_level == 0 and (dm & (DECO_ICE | DECO_LIGHTNING)) != 0:
+			if _lod_level == 0 and (dm & (DECO_ICE | DECO_LIGHTNING | DECO_CHARM)) != 0:
 				micro_drawn += 1
 		if fm != 0:
 			field_drawn += 1
@@ -287,6 +447,10 @@ func set_entries(entries: Array, lod_level: int, anim_time: float) -> void:
 			shape_drawn += 1
 		if int(e.get("color_count", 0)) >= 3 and _lod_level < 2:
 			accent_drawn += 1
+	if _oil_emit_timers.size() > active_oil_seeds.size() + 16:
+		for k in _oil_emit_timers.keys():
+			if not active_oil_seeds.has(k):
+				_oil_emit_timers.erase(k)
 	last_draw_stats = {
 		"entry_count": _entries.size(),
 		"lod_level": _lod_level,
@@ -296,14 +460,19 @@ func set_entries(entries: Array, lod_level: int, anim_time: float) -> void:
 		"shape_drawn": shape_drawn,
 		"micro_details_drawn": micro_drawn,
 		"accent_glints_drawn": accent_drawn,
+		"oil_drips_active": _oil_drips.size(),
+		"oil_drips_spawned_total": _oil_drips_spawned_total,
+		"hit_fx_active": _hit_fx.size(),
+		"hit_fx_spawned_total": _hit_fx_spawned_total,
 	}
-	visible = not _entries.is_empty()
+	visible = (not _entries.is_empty()) or (not _oil_drips.is_empty()) or (not _hit_fx.is_empty())
 	if visible:
 		queue_redraw()
 
 
 func clear_entries() -> void:
-	if _entries.is_empty() and not visible:
+	var has_pools := (not _oil_drips.is_empty()) or (not _hit_fx.is_empty())
+	if _entries.is_empty() and not has_pools and not visible:
 		return
 	_entries = []
 	last_draw_stats = {
@@ -315,14 +484,26 @@ func clear_entries() -> void:
 		"shape_drawn": 0,
 		"micro_details_drawn": 0,
 		"accent_glints_drawn": 0,
+		"oil_drips_active": _oil_drips.size(),
+		"oil_drips_spawned_total": _oil_drips_spawned_total,
+		"hit_fx_active": _hit_fx.size(),
+		"hit_fx_spawned_total": _hit_fx_spawned_total,
 	}
-	visible = false
+	visible = has_pools
+	if visible:
+		queue_redraw()
 
 
 func _draw() -> void:
-	if _entries.is_empty():
+	if _entries.is_empty() and _oil_drips.is_empty() and _hit_fx.is_empty():
 		return
 	var ink_col := IFUITheme.palette_color("ink", INK)
+
+	# 1. Falling oil drips (drawn beneath bullets for clean layering)
+	if not _oil_drips.is_empty():
+		_draw_oil_drips(ink_col)
+
+	# 2. Per-bullet batched overlays
 	for e_var in _entries:
 		var e: Dictionary = e_var
 		var pos: Vector2 = e["pos"]
@@ -331,7 +512,7 @@ func _draw() -> void:
 			dir = Vector2.RIGHT
 		else:
 			dir = dir.normalized()
-		var r := maxf(float(e.get("radius", 10.0)), 3.0)
+		var r := maxf(float(e.get("radius", 10.0)), 2.8)
 		var alpha := clampf(float(e.get("alpha", 1.0)), 0.12, 1.0)
 		var seed_i := int(e.get("seed", 0))
 		var phase := float(seed_i % 97) * 0.41
@@ -362,62 +543,107 @@ func _draw() -> void:
 		# Channel 4: Geometric Shape modifiers
 		if sm != 0:
 			var urgency := clampf(float(e.get("bomb_urgency", 0.0)), 0.0, 1.0)
-			_draw_shape_channel(pos, dir, r, sm, alpha, phase, primary, urgency, ink_col)
+			var fuse_ratio := clampf(float(e.get("fuse_ratio", 1.0 - urgency)), 0.0, 1.0)
+			_draw_shape_channel(pos, dir, r, sm, alpha, phase, primary, urgency, fuse_ratio, ink_col)
 
 		# Channel 2: Close Micro-Decorations
 		if dm != 0:
 			_draw_deco_channel(pos, dir, r, dm, alpha, phase, ink_col)
 
+	# 3. Pooled enemy-hit elemental FX (fire burn, poison splash/bubbles, ice burst, fragile bleed, bomb explosion)
+	if not _hit_fx.is_empty():
+		_draw_hit_fx_pool(ink_col)
+
+
+func _draw_oil_drips(ink: Color) -> void:
+	for d_var in _oil_drips:
+		var d: Dictionary = d_var
+		var p: Vector2 = d["pos"]
+		var vel: Vector2 = d["vel"]
+		var t := clampf(float(d["age"]) / maxf(float(d["life"]), 0.01), 0.0, 1.0)
+		var dr := float(d["radius"]) * (1.0 - t * 0.45)
+		var a := (1.0 - smoothstep(0.60, 1.0, t)) * 0.95
+		if dr < 0.7 or a < 0.05:
+			continue
+		var stretch := clampf(1.0 + vel.y / 220.0, 1.0, 2.2)
+		var tip := p + Vector2(0.0, -dr * stretch * 1.35)
+		var left := p + Vector2(-dr * 0.85, dr * 0.25)
+		var bot := p + Vector2(0.0, dr * 1.05)
+		var right := p + Vector2(dr * 0.85, dr * 0.25)
+		var poly := PackedVector2Array([tip, right, bot, left])
+		draw_colored_polygon(poly, Color(OIL_BASE.r, OIL_BASE.g, OIL_BASE.b, a))
+		draw_circle(p + Vector2(-dr * 0.22, dr * 0.12), maxf(0.8, dr * 0.26), Color(OIL_SHEEN.r, OIL_SHEEN.g, OIL_SHEEN.b, a * 0.65))
+
 
 func _draw_body_channel(pos: Vector2, dir: Vector2, r: float, mask: int, alpha: float, phase: float, ink: Color) -> void:
 	var ink_a := Color(ink.r, ink.g, ink.b, 0.90 * alpha)
-	# BODY_HEAVY: thickened bold ink outline for visual weight
-	if (mask & BODY_HEAVY) != 0:
-		draw_arc(pos, r * 1.04, 0.0, TAU, 16 if _lod_level < 2 else 12, ink_a, maxf(2.2, r * 0.20), false)
 
-	# BODY_OIL: glossy black oil-film arc + slate sheen highlight
+	# BODY_HEAVY: thickened black outline is rendered 100% synchronously inside
+	# bullet_liquid_sprite.gdshader (SHADER_BIT_HEAVY_OUTLINE) so it deforms with squash/stretch.
+
+	# BODY_OIL: glossy pitch-black oil-film rim + dark slate sheen (body darkened in shader, drips pooled)
 	if (mask & BODY_OIL) != 0:
-		var base_ang := dir.angle() - 0.55
-		draw_arc(pos, r * 0.92, base_ang, base_ang + 1.45, 10, Color(OIL_BASE.r, OIL_BASE.g, OIL_BASE.b, 0.88 * alpha), maxf(2.0, r * 0.22), false)
-		draw_arc(pos, r * 0.78, base_ang + 0.18, base_ang + 1.10, 8, Color(OIL_SHEEN.r, OIL_SHEEN.g, OIL_SHEEN.b, 0.82 * alpha), maxf(1.2, r * 0.11), false)
+		var base_ang := dir.angle() - 0.65
+		draw_arc(pos, r * 0.95, base_ang, base_ang + 1.65, 10, Color(OIL_BASE.r, OIL_BASE.g, OIL_BASE.b, 0.94 * alpha), maxf(2.2, r * 0.24), false)
+		draw_arc(pos, r * 0.78, base_ang + 0.16, base_ang + 1.15, 8, Color(OIL_SHEEN.r, OIL_SHEEN.g, OIL_SHEEN.b, 0.78 * alpha), maxf(1.3, r * 0.12), false)
 
-	# BODY_FIRE: flickering pixel flame tongues along the leeward/top rim
+	# BODY_FIRE: warm glowing fire halo + dynamic layered tongues hugging & fusing with the water bead
 	if (mask & BODY_FIRE) != 0:
 		var back := -dir
 		var perp := Vector2(-dir.y, dir.x)
-		var tuft_count := 3 if _lod_level == 0 else 2
+		var glow_pulse := 0.88 + 0.14 * sin(_anim_time * 16.0 + phase)
+		# Soft warm orange-red fire glow hugging the bead
+		draw_circle(pos + back * (r * 0.15), r * 1.48 * glow_pulse, Color(FIRE_GLOW.r, FIRE_GLOW.g, FIRE_GLOW.b, 0.22 * alpha))
+		draw_circle(pos + back * (r * 0.10), r * 1.18 * glow_pulse, Color(FIRE_MID.r, FIRE_MID.g, FIRE_MID.b, 0.28 * alpha))
+		# Dynamic flickering flame tongues tightly fused to the bead rim
+		var tuft_count := 5 if _lod_level == 0 else (3 if _lod_level == 1 else 2)
 		for i in tuft_count:
-			var lat := (float(i) - float(tuft_count - 1) * 0.5) * 0.72
-			var flick := 0.82 + 0.32 * sin(_anim_time * 18.0 + phase + float(i) * 2.1)
-			var base_p := pos + (back * 0.72 + perp * lat * 0.78).normalized() * (r * 0.92)
-			var tip_p := base_p + (back * 0.85 + perp * lat * 0.35).normalized() * (r * 0.58 * flick)
-			var side := perp * (r * 0.26)
+			var frac := (float(i) / maxf(float(tuft_count - 1), 1.0)) * 2.0 - 1.0
+			var sway := sin(_anim_time * 22.0 + phase + float(i) * 1.9)
+			var flick := 0.80 + 0.38 * sin(_anim_time * 19.0 + phase * 1.3 + float(i) * 2.3)
+			var rim_dir := (back * (0.85 - absf(frac) * 0.35) + perp * frac * 0.92).normalized()
+			var base_p := pos + rim_dir * (r * 0.76)
+			var flame_dir := (back * 0.82 + perp * (frac * 0.42 + sway * 0.24) + Vector2(0.0, -0.26)).normalized()
+			var flame_len := r * (0.82 - absf(frac) * 0.22) * flick
+			var tip_p := base_p + flame_dir * flame_len
+			var side := Vector2(-flame_dir.y, flame_dir.x) * (r * (0.34 - absf(frac) * 0.06))
 			var poly := PackedVector2Array([base_p - side, tip_p, base_p + side])
 			draw_colored_polygon(poly, Color(FIRE_OUTER.r, FIRE_OUTER.g, FIRE_OUTER.b, 0.92 * alpha))
-			draw_polyline(PackedVector2Array([base_p - side, tip_p, base_p + side]), ink_a, 1.3, false)
-			if _lod_level == 0:
-				var inner_tip := base_p.lerp(tip_p, 0.58)
-				draw_circle(inner_tip, maxf(1.3, r * 0.13), Color(FIRE_CORE.r, FIRE_CORE.g, FIRE_CORE.b, 0.95 * alpha))
+			var mid_tip := base_p.lerp(tip_p, 0.70)
+			var mid_poly := PackedVector2Array([base_p - side * 0.64, mid_tip, base_p + side * 0.64])
+			draw_colored_polygon(mid_poly, Color(FIRE_MID.r, FIRE_MID.g, FIRE_MID.b, 0.95 * alpha))
+			if _lod_level < 2:
+				var core_tip := base_p.lerp(tip_p, 0.44)
+				draw_circle(core_tip, maxf(1.5, r * 0.16), Color(FIRE_CORE.r, FIRE_CORE.g, FIRE_CORE.b, 0.96 * alpha))
 
-	# BODY_TOXIC: corroded acid rim arcs + micro-bubbles (bubbles off at LOD 1/2)
+	# BODY_TOXIC: vivid acid-green corroded rim + continuous stream of rising toxic bubbles
 	if (mask & BODY_TOXIC) != 0:
-		var tox_c := Color(TOXIC_EDGE.r, TOXIC_EDGE.g, TOXIC_EDGE.b, 0.92 * alpha)
-		var segs := 4 if _lod_level < 2 else 3
+		var tox_c := Color(TOXIC_EDGE.r, TOXIC_EDGE.g, TOXIC_EDGE.b, 0.96 * alpha)
+		var cyan_c := Color(TOXIC_CYAN.r, TOXIC_CYAN.g, TOXIC_CYAN.b, 0.88 * alpha)
+		draw_circle(pos, r * 1.18, Color(TOXIC_EDGE.r, TOXIC_EDGE.g, TOXIC_EDGE.b, 0.16 * alpha))
+		var segs := 5 if _lod_level < 2 else 3
 		for i in segs:
-			var a0 := _anim_time * 2.4 + phase + float(i) * (TAU / float(segs))
-			draw_arc(pos, r * 1.03, a0, a0 + 0.52, 5, tox_c, maxf(1.6, r * 0.15), false)
-		if _lod_level == 0:
-			for b_idx in 2:
-				var bt := fposmod(_anim_time * 1.9 + phase * 0.37 + float(b_idx) * 0.5, 1.0)
-				var bang := phase + float(b_idx) * 2.6 + bt * 0.7
-				var bp := pos + Vector2.from_angle(bang) * (r * (0.98 + bt * 0.42))
-				var br := maxf(1.4, r * (0.16 - bt * 0.06))
-				draw_circle(bp, br + 0.7, ink_a)
-				draw_circle(bp, br, Color(TOXIC_BUBBLE.r, TOXIC_BUBBLE.g, TOXIC_BUBBLE.b, (1.0 - bt * 0.6) * alpha))
+			var a0 := _anim_time * 2.8 + phase + float(i) * (TAU / float(segs))
+			draw_arc(pos, r * 1.03, a0, a0 + 0.62, 5, tox_c if i % 2 == 0 else cyan_c, maxf(2.0, r * 0.19), false)
+		var bubble_count := 5 if _lod_level == 0 else (3 if _lod_level == 1 else 2)
+		for b_idx in bubble_count:
+			var bt := fposmod(_anim_time * (1.7 + float(b_idx % 3) * 0.28) + phase * 0.43 + float(b_idx) / float(bubble_count), 1.0)
+			var spread_x := sin(phase + float(b_idx) * 2.15 + bt * 2.6) * (r * 0.72)
+			var rise_y := -r * (0.45 + bt * 1.45)
+			var bp := pos + Vector2(spread_x, rise_y)
+			var size_mul := 0.22 + 0.08 * float(b_idx % 3)
+			var br := maxf(1.8, r * size_mul * sin(bt * PI * 0.88 + 0.15))
+			var ba := (1.0 - smoothstep(0.74, 1.0, bt)) * alpha
+			if ba < 0.06:
+				continue
+			draw_circle(bp, br + 0.9, Color(ink.r, ink.g, ink.b, 0.92 * ba))
+			draw_circle(bp, br, Color(TOXIC_BUBBLE.r, TOXIC_BUBBLE.g, TOXIC_BUBBLE.b, 0.96 * ba))
+			draw_circle(bp + Vector2(-br * 0.30, -br * 0.30), maxf(0.7, br * 0.32), Color(PAPER.r, PAPER.g, PAPER.b, 0.95 * ba))
 
 
 func _draw_deco_channel(pos: Vector2, dir: Vector2, r: float, mask: int, alpha: float, phase: float, ink: Color) -> void:
 	var ink_a := Color(ink.r, ink.g, ink.b, 0.88 * alpha)
+
 	# DECO_ICE: frost-blue #7AA7FF rim glint + orbiting small pixel ice crystals
 	if (mask & DECO_ICE) != 0:
 		var ice_c := Color(ICE_BLUE.r, ICE_BLUE.g, ICE_BLUE.b, 0.94 * alpha)
@@ -439,58 +665,73 @@ func _draw_deco_channel(pos: Vector2, dir: Vector2, r: float, mask: int, alpha: 
 			if _lod_level == 0:
 				draw_circle(cp, cs * 0.32, core_c)
 
-	# DECO_LIGHTNING: 2 jagged pixel lightning arcs hugging opposite flanks
+	# DECO_LIGHTNING: prominent multi-segment jagged zigzag arcs + branching forks (never a straight line)
 	if (mask & DECO_LIGHTNING) != 0:
-		var bolt_c := Color(VOLT_GOLD.r, VOLT_GOLD.g, VOLT_GOLD.b, 0.96 * alpha)
-		var core_c := Color(VOLT_CORE.r, VOLT_CORE.g, VOLT_CORE.b, 0.92 * alpha)
+		var bolt_c := Color(VOLT_GOLD.r, VOLT_GOLD.g, VOLT_GOLD.b, 0.98 * alpha)
+		var core_c := Color(VOLT_CORE.r, VOLT_CORE.g, VOLT_CORE.b, 0.96 * alpha)
 		var arcs := 2 if _lod_level < 2 else 1
-		var tick := floorf(_anim_time * 22.0 + phase * 3.0)
+		var tick := floorf(_anim_time * 26.0 + phase * 3.7)
 		for i in arcs:
-			var a_mid := dir.angle() + (PI * 0.5 if i == 0 else -PI * 0.5) + sin(tick * 1.7 + float(i) * 3.1) * 0.28
+			var a_mid := dir.angle() + (PI * 0.5 if i == 0 else -PI * 0.5) + sin(tick * 1.9 + float(i) * 3.3) * 0.42
+			var steps := 5 if _lod_level == 0 else 4
 			var pts := PackedVector2Array()
-			var steps := 4 if _lod_level == 0 else 3
 			for s_i in steps + 1:
 				var u := float(s_i) / float(steps)
-				var ang := a_mid + (u - 0.5) * 1.35
-				var jag := (1.0 if (s_i % 2 == 0) else -1.0) * (0.14 if s_i > 0 and s_i < steps else 0.0)
-				pts.append(pos + Vector2.from_angle(ang) * (r * (1.16 + jag)))
-			draw_polyline(pts, ink_a, 3.0, false)
-			draw_polyline(pts, bolt_c, 1.8, false)
-			if _lod_level == 0:
-				draw_polyline(pts, core_c, 0.9, false)
+				var ang := a_mid + (u - 0.5) * 1.85
+				var zigzag := 0.0
+				if s_i > 0 and s_i < steps:
+					var sign_f := 1.0 if ((s_i + int(tick) + i) % 2 == 0) else -1.0
+					zigzag = sign_f * (0.34 + 0.14 * absf(sin(tick * 2.7 + float(s_i) * 1.7)))
+				var rad_m := 1.26 + zigzag
+				pts.append(pos + Vector2.from_angle(ang) * (r * rad_m))
+			draw_polyline(pts, ink_a, 4.0, false)
+			draw_polyline(pts, bolt_c, 2.5, false)
+			draw_polyline(pts, core_c, 1.2, false)
+			# Branching fork off a middle kink
+			if _lod_level < 2 and pts.size() >= 4:
+				var branch_idx := 2 if (int(tick) + i) % 2 == 0 else 3
+				var b_origin := pts[branch_idx]
+				var out_d := (b_origin - pos).normalized()
+				var b_mid := b_origin + out_d.rotated(0.45 if i == 0 else -0.45) * (r * 0.42)
+				var b_tip := b_mid + out_d.rotated(-0.35 if i == 0 else 0.35) * (r * 0.34)
+				var fork := PackedVector2Array([b_origin, b_mid, b_tip])
+				draw_polyline(fork, ink_a, 2.8, false)
+				draw_polyline(fork, bolt_c, 1.7, false)
+				draw_polyline(fork, core_c, 0.85, false)
 
-	# DECO_CHARM: compact magenta pixel heart hovering near upper rim
+	# DECO_CHARM: multiple varied-size magenta/pink pixel hearts continuously floating up & fading
 	if (mask & DECO_CHARM) != 0:
-		var bob := sin(_anim_time * 5.2 + phase) * (r * 0.12)
-		var hp := pos + Vector2(0.0, -r * 1.28 + bob)
-		var hs := maxf(2.6, r * 0.30)
-		var heart := PackedVector2Array([
-			hp + Vector2(0.0, hs * 0.95),
-			hp + Vector2(-hs * 0.95, -hs * 0.15),
-			hp + Vector2(-hs * 0.50, -hs * 0.78),
-			hp + Vector2(0.0, -hs * 0.25),
-			hp + Vector2(hs * 0.50, -hs * 0.78),
-			hp + Vector2(hs * 0.95, -hs * 0.15),
-		])
-		draw_colored_polygon(heart, Color(CHARM_PINK.r, CHARM_PINK.g, CHARM_PINK.b, 0.96 * alpha))
-		var outline := heart.duplicate()
-		outline.append(heart[0])
-		draw_polyline(outline, ink_a, 1.3, false)
+		var heart_count := 4 if _lod_level == 0 else (3 if _lod_level == 1 else 2)
+		for h_idx in heart_count:
+			var ht := fposmod(_anim_time * (1.15 + float(h_idx % 2) * 0.25) + phase * 0.31 + float(h_idx) / float(heart_count), 1.0)
+			var lat := sin(phase + float(h_idx) * 2.35 + ht * 2.2) * (r * 0.95)
+			var rise := -r * (0.72 + ht * 1.65)
+			var hp := pos + Vector2(lat, rise)
+			var hs := maxf(2.2, r * (0.20 + 0.08 * float(h_idx % 3)) * (1.0 - ht * 0.22))
+			var ha := (1.0 - smoothstep(0.68, 1.0, ht)) * alpha
+			if ha < 0.06:
+				continue
+			var heart := PackedVector2Array([
+				hp + Vector2(0.0, hs * 0.95),
+				hp + Vector2(-hs * 0.95, -hs * 0.15),
+				hp + Vector2(-hs * 0.50, -hs * 0.78),
+				hp + Vector2(0.0, -hs * 0.25),
+				hp + Vector2(hs * 0.50, -hs * 0.78),
+				hp + Vector2(hs * 0.95, -hs * 0.15),
+			])
+			var fill_c := CHARM_PINK if h_idx % 2 == 0 else CHARM_LIGHT
+			draw_colored_polygon(heart, Color(fill_c.r, fill_c.g, fill_c.b, 0.96 * ha))
+			var outline := heart.duplicate()
+			outline.append(heart[0])
+			draw_polyline(outline, Color(ink.r, ink.g, ink.b, 0.90 * ha), 1.3, false)
+			if _lod_level == 0:
+				draw_circle(hp + Vector2(-hs * 0.34, -hs * 0.32), maxf(0.7, hs * 0.20), Color(PAPER.r, PAPER.g, PAPER.b, 0.92 * ha))
 
-	# DECO_FRAGILE: pulsing cross-hair highlight glint
-	if (mask & DECO_FRAGILE) != 0:
-		var pulse := 0.65 + 0.35 * sin(_anim_time * 11.0 + phase)
-		var arm := r * (0.68 + 0.28 * pulse)
-		var fc := Color(FRAGILE_RED.r, FRAGILE_RED.g, FRAGILE_RED.b, 0.92 * alpha)
-		var pc := Color(PAPER.r, PAPER.g, PAPER.b, 0.95 * alpha)
-		draw_line(pos + Vector2(-arm, 0.0), pos + Vector2(arm, 0.0), fc, 2.2, false)
-		draw_line(pos + Vector2(0.0, -arm), pos + Vector2(0.0, arm), fc, 2.2, false)
-		draw_line(pos + Vector2(-arm * 0.65, 0.0), pos + Vector2(arm * 0.65, 0.0), pc, 1.1, false)
-		draw_line(pos + Vector2(0.0, -arm * 0.65), pos + Vector2(0.0, arm * 0.65), pc, 1.1, false)
+	# DECO_FRAGILE: cross-hair highlight removed per user feedback; bleeding triggers on enemy hit.
 
 
 func _draw_field_channel(pos: Vector2, r: float, mask: int, alpha: float, phase: float, ink: Color) -> void:
-	# FIELD_GRAVITY: inward-contracting dashed pixel ring
+	# FIELD_GRAVITY (09 force_attract): approved — keep inward-contracting dashed pixel ring intact
 	if (mask & FIELD_GRAVITY) != 0:
 		var t := fposmod(_anim_time * 1.45 + phase * 0.21, 1.0)
 		var rr := r * lerpf(1.92, 1.18, t)
@@ -502,67 +743,221 @@ func _draw_field_channel(pos: Vector2, r: float, mask: int, alpha: float, phase:
 			var a0 := float(i) * step + _anim_time * 0.8
 			draw_arc(pos, rr, a0, a0 + step * 0.48, 3, gc, 1.8, false)
 
-	# FIELD_REPEL: outward-expanding crisp pulse ring
+	# FIELD_REPEL (10 force_repel): larger, thicker, chunky pixel-block stepped outer ring
 	if (mask & FIELD_REPEL) != 0:
-		var t2 := fposmod(_anim_time * 1.65 + phase * 0.33, 1.0)
-		var rr2 := r * lerpf(1.14, 2.02, t2)
-		var fa2 := (1.0 - t2) * 0.88 * alpha
+		var t2 := fposmod(_anim_time * 1.55 + phase * 0.33, 1.0)
+		var rr2 := r * lerpf(1.38, 2.55, t2)
+		var fa2 := (1.0 - t2 * 0.82) * 0.95 * alpha
+		var px_sz := maxf(3.2, r * 0.32)
 		var rc := Color(REPEL_CYAN.r, REPEL_CYAN.g, REPEL_CYAN.b, fa2)
-		draw_arc(pos, rr2, 0.0, TAU, 16 if _lod_level < 2 else 10, rc, 1.8, false)
+		var ink_r := Color(ink.r, ink.g, ink.b, fa2 * 0.82)
+		var blocks := 20 if _lod_level == 0 else (14 if _lod_level == 1 else 10)
+		for i in blocks:
+			var ang := float(i) * (TAU / float(blocks)) + _anim_time * 0.6
+			var bp := pos + Vector2.from_angle(ang) * rr2
+			# Snap to chunky pixel grid for crisp jagged retro-pixel ring feel
+			var snapped := Vector2(roundf(bp.x / 2.0) * 2.0, roundf(bp.y / 2.0) * 2.0)
+			draw_rect(Rect2(snapped - Vector2(px_sz * 0.65, px_sz * 0.65), Vector2(px_sz * 1.3, px_sz * 1.3)), ink_r, true)
+			draw_rect(Rect2(snapped - Vector2(px_sz * 0.48, px_sz * 0.48), Vector2(px_sz * 0.96, px_sz * 0.96)), rc, true)
 
-	# FIELD_VORTEX: 2 tight rotating pixel spiral arcs
+	# FIELD_VORTEX (11 force_vortex): larger, thicker, strongly pixelated chunky spiral arms
 	if (mask & FIELD_VORTEX) != 0:
-		var vc := Color(VORTEX_PLUM.r, VORTEX_PLUM.g, VORTEX_PLUM.b, 0.86 * alpha)
-		var ink_v := Color(ink.r, ink.g, ink.b, 0.65 * alpha)
+		var vc := Color(VORTEX_PLUM.r, VORTEX_PLUM.g, VORTEX_PLUM.b, 0.94 * alpha)
+		var v_hi := Color(VORTEX_LIGHT.r, VORTEX_LIGHT.g, VORTEX_LIGHT.b, 0.90 * alpha)
+		var ink_v := Color(ink.r, ink.g, ink.b, 0.80 * alpha)
 		var base_a := _anim_time * 4.8 + phase
-		var pts_per_arc := 6 if _lod_level < 2 else 4
+		var steps_per_arm := 9 if _lod_level == 0 else (7 if _lod_level == 1 else 5)
+		var block_sz := maxf(3.2, r * 0.30)
 		for arm in 2:
-			var pts := PackedVector2Array()
-			for k in pts_per_arc:
-				var u := float(k) / float(pts_per_arc - 1)
-				var ang := base_a + float(arm) * PI + u * 1.75
-				var sr := r * lerpf(1.18, 1.78, u)
-				pts.append(pos + Vector2.from_angle(ang) * sr)
-			draw_polyline(pts, ink_v, 2.6, false)
-			draw_polyline(pts, vc, 1.5, false)
+			var prev_pt := Vector2.ZERO
+			for k in steps_per_arm:
+				var u := float(k) / float(steps_per_arm - 1)
+				var ang := base_a + float(arm) * PI + u * 2.15
+				var sr := r * lerpf(1.32, 2.46, u)
+				var raw_pt := pos + Vector2.from_angle(ang) * sr
+				var pt := Vector2(roundf(raw_pt.x / 2.0) * 2.0, roundf(raw_pt.y / 2.0) * 2.0)
+				var bsz := block_sz * lerpf(0.85, 1.18, u)
+				if k > 0:
+					# Manhattan-stepped pixel connector between spiral blocks
+					var elbow := Vector2(pt.x, prev_pt.y)
+					draw_polyline(PackedVector2Array([prev_pt, elbow, pt]), ink_v, bsz * 1.15, false)
+					draw_polyline(PackedVector2Array([prev_pt, elbow, pt]), vc, bsz * 0.78, false)
+				draw_rect(Rect2(pt - Vector2(bsz * 0.58, bsz * 0.58), Vector2(bsz * 1.16, bsz * 1.16)), ink_v, true)
+				draw_rect(Rect2(pt - Vector2(bsz * 0.42, bsz * 0.42), Vector2(bsz * 0.84, bsz * 0.84)), v_hi if k == steps_per_arm - 1 else vc, true)
+				prev_pt = pt
 
 
-func _draw_shape_channel(pos: Vector2, dir: Vector2, r: float, mask: int, alpha: float, phase: float, primary: Color, urgency: float, ink: Color) -> void:
+func _draw_shape_channel(pos: Vector2, dir: Vector2, r: float, mask: int, alpha: float, phase: float, primary: Color, urgency: float, fuse_ratio: float, ink: Color) -> void:
 	var ink_a := Color(ink.r, ink.g, ink.b, 0.92 * alpha)
 	var perp := Vector2(-dir.y, dir.x)
 
-	# SHAPE_PIERCE: sharp pixel spearhead / drill tip extending along velocity
-	if (mask & SHAPE_PIERCE) != 0:
-		var tip := pos + dir * (r * 1.76)
-		var base_l := pos + dir * (r * 0.52) - perp * (r * 0.52)
-		var base_r := pos + dir * (r * 0.52) + perp * (r * 0.52)
-		var spear := PackedVector2Array([base_l, tip, base_r])
-		var fill := primary.lightened(0.28)
-		draw_colored_polygon(spear, Color(fill.r, fill.g, fill.b, 0.94 * alpha))
-		draw_polyline(PackedVector2Array([base_l, tip, base_r]), ink_a, 1.8, false)
+	# SHAPE_PIERCE (12 kin_pierce): bullet body itself is warped into a razor spearhead
+	# directly in bullet_liquid_sprite.gdshader (SHADER_BIT_PIERCE_SPEAR) — no pasted triangle!
 
-	# SHAPE_HOMING: compact directional aiming chevron ahead of the nose
+	# SHAPE_HOMING (13 kin_homing): bright fluorescent purple aura + glowing directional chevron
 	if (mask & SHAPE_HOMING) != 0:
-		var nose := pos + dir * (r * 1.42)
-		var wing_l := pos + dir * (r * 0.95) - perp * (r * 0.44)
-		var wing_r := pos + dir * (r * 0.95) + perp * (r * 0.44)
+		var pulse := 0.86 + 0.16 * sin(_anim_time * 12.0 + phase)
+		draw_circle(pos, r * 1.52 * pulse, Color(HOMING_GLOW.r, HOMING_GLOW.g, HOMING_GLOW.b, 0.24 * alpha))
+		var nose := pos + dir * (r * 1.44)
+		var wing_l := pos + dir * (r * 0.96) - perp * (r * 0.44)
+		var wing_r := pos + dir * (r * 0.96) + perp * (r * 0.44)
 		var chev := PackedVector2Array([wing_l, nose, wing_r])
-		draw_polyline(chev, ink_a, 3.0, false)
-		draw_polyline(chev, Color(PAPER.r, PAPER.g, PAPER.b, 0.96 * alpha), 1.5, false)
+		draw_polyline(chev, Color(HOMING_PURPLE.r, HOMING_PURPLE.g, HOMING_PURPLE.b, 0.88 * alpha), 3.4, false)
+		draw_polyline(chev, Color(HOMING_GLOW.r, HOMING_GLOW.g, HOMING_GLOW.b, 0.96 * alpha), 1.8, false)
+		draw_polyline(chev, Color(PAPER.r, PAPER.g, PAPER.b, 0.92 * alpha), 0.9, false)
 
-	# SHAPE_PRESSURE: high-pressure white core with rapid micro-jitter
+	# SHAPE_PRESSURE (14 geo_compress / grow): compact high-pressure white core with rapid micro-jitter
 	if (mask & SHAPE_PRESSURE) != 0:
-		var jx := sin(_anim_time * 42.0 + phase) * maxf(0.8, r * 0.10)
-		var jy := cos(_anim_time * 37.0 + phase * 1.3) * maxf(0.8, r * 0.10)
+		var jx := sin(_anim_time * 42.0 + phase) * maxf(0.6, r * 0.09)
+		var jy := cos(_anim_time * 37.0 + phase * 1.3) * maxf(0.6, r * 0.09)
 		var cp := pos + Vector2(jx, jy)
-		var cr := maxf(2.2, r * 0.34)
-		draw_circle(cp, cr + 1.0, ink_a)
+		var cr := maxf(1.8, r * 0.30)
+		draw_circle(cp, cr + 0.9, ink_a)
 		draw_circle(cp, cr, Color(1.0, 1.0, 1.0, 0.96 * alpha))
 
-	# SHAPE_TIMED_BOMB: blinking warning ring accelerating with bomb_urgency
+	# SHAPE_TIMED_BOMB (15 dmg_delayed_detonate): black bomb body (in shader) + burning top fuse
+	# that shortens with fuse_ratio + flickering orange-white sparks at the burning tip!
 	if (mask & SHAPE_TIMED_BOMB) != 0:
-		var freq := lerpf(3.5, 14.0, urgency)
-		var blink_on := sin(_anim_time * TAU * freq + phase) >= 0.0
-		var ring_col := Color(BOMB_RED.r, BOMB_RED.g, BOMB_RED.b, 0.95 * alpha) if blink_on else ink_a
-		var rr := r * (1.28 + 0.12 * urgency)
-		draw_arc(pos, rr, 0.0, TAU, 16 if _lod_level < 2 else 10, ring_col, 2.2 if blink_on else 1.6, false)
+		var cap_p := pos + Vector2(0.0, -r * 0.90)
+		var cap_w := maxf(3.0, r * 0.46)
+		var cap_h := maxf(2.0, r * 0.24)
+		draw_rect(Rect2(cap_p - Vector2(cap_w * 0.5, cap_h * 0.8), Vector2(cap_w, cap_h)), ink_a, true)
+		var fr := clampf(fuse_ratio, 0.0, 1.0)
+		var max_len := maxf(7.0, r * 1.25)
+		var cur_len := max_len * maxf(fr, 0.08)
+		var fuse_pts := PackedVector2Array()
+		var segs := 5
+		for k in segs + 1:
+			var u := float(k) / float(segs)
+			var dist := cur_len * u
+			var bend_x := sin(u * 1.65) * (r * 0.42 * fr + 1.5)
+			var pt := cap_p + Vector2(bend_x, -dist)
+			fuse_pts.append(pt)
+		draw_polyline(fuse_pts, ink_a, maxf(2.8, r * 0.24), false)
+		draw_polyline(fuse_pts, Color(FUSE_CORD.r, FUSE_CORD.g, FUSE_CORD.b, 0.96 * alpha), maxf(1.6, r * 0.14), false)
+		# Burning spark burst at the fuse tip
+		var tip := fuse_pts[fuse_pts.size() - 1]
+		var spark_freq := lerpf(16.0, 34.0, 1.0 - fr)
+		var spark_pulse := 0.78 + 0.36 * sin(_anim_time * spark_freq + phase)
+		var sr := maxf(2.6, r * (0.28 + 0.14 * (1.0 - fr))) * spark_pulse
+		draw_circle(tip, sr * 1.45, Color(BOMB_RED.r, BOMB_RED.g, BOMB_RED.b, 0.55 * alpha))
+		draw_circle(tip, sr * 0.92, Color(BOMB_SPARK.r, BOMB_SPARK.g, BOMB_SPARK.b, 0.96 * alpha))
+		draw_circle(tip, sr * 0.45, Color(1.0, 1.0, 1.0, 0.98 * alpha))
+		var ray_n := 4 if _lod_level < 2 else 2
+		var ray_a0 := _anim_time * 18.0 + phase
+		for ri in ray_n:
+			var ra := ray_a0 + float(ri) * (TAU / float(ray_n))
+			var rp := tip + Vector2.from_angle(ra) * (sr * 1.65)
+			draw_line(tip, rp, Color(BOMB_SPARK.r, BOMB_SPARK.g, BOMB_SPARK.b, 0.92 * alpha), 1.4, false)
+
+
+func _draw_hit_fx_pool(ink: Color) -> void:
+	for h_var in _hit_fx:
+		var h: Dictionary = h_var
+		var pos: Vector2 = h["pos"]
+		var dir: Vector2 = h["dir"]
+		var flags := int(h["flags"])
+		var age := float(h["age"])
+		var life := maxf(float(h["life"]), 0.01)
+		var t := clampf(age / life, 0.0, 1.0)
+		var sc := float(h.get("scale", 1.0))
+		var seed_i := int(h.get("seed", 0))
+		var phase := float(seed_i % 113) * 0.37
+		var fade := 1.0 - smoothstep(0.58, 1.0, t)
+
+		# 1. FX_FIRE: persistent burning flames + rising glowing embers
+		if (flags & FX_FIRE) != 0:
+			var r_f := 16.0 * sc
+			draw_circle(pos + Vector2(0.0, -4.0 * sc), r_f * (1.15 - 0.35 * t), Color(FIRE_GLOW.r, FIRE_GLOW.g, FIRE_GLOW.b, 0.28 * fade))
+			var flames := 5 if _lod_level < 2 else 3
+			for i in flames:
+				var fx_off := (float(i) - float(flames - 1) * 0.5) * 5.2 * sc
+				var flick := 0.78 + 0.35 * sin(_anim_time * 24.0 + phase + float(i) * 1.7)
+				var base_p := pos + Vector2(fx_off, 2.0 * sc)
+				var h_len := (13.0 + float(i % 2) * 5.0) * sc * flick * (1.0 - t * 0.45)
+				var sway := sin(_anim_time * 20.0 + phase + float(i) * 2.1) * 3.5 * sc
+				var tip_p := base_p + Vector2(sway, -h_len)
+				var sw := 3.8 * sc * (1.0 - t * 0.35)
+				draw_colored_polygon(PackedVector2Array([base_p + Vector2(-sw, 0), tip_p, base_p + Vector2(sw, 0)]), Color(FIRE_OUTER.r, FIRE_OUTER.g, FIRE_OUTER.b, 0.92 * fade))
+				draw_colored_polygon(PackedVector2Array([base_p + Vector2(-sw * 0.55, 0), base_p.lerp(tip_p, 0.62), base_p + Vector2(sw * 0.55, 0)]), Color(FIRE_CORE.r, FIRE_CORE.g, FIRE_CORE.b, 0.95 * fade))
+			# Rising embers
+			var embers := 5 if _lod_level == 0 else 3
+			for ei in embers:
+				var ex := sin(phase + float(ei) * 2.4) * (10.0 + 14.0 * t) * sc
+				var ey := -(6.0 + 28.0 * t + float(ei % 3) * 6.0 * t) * sc
+				draw_circle(pos + Vector2(ex, ey), maxf(1.2, 2.2 * sc * (1.0 - t * 0.6)), Color(FIRE_CORE.r, FIRE_CORE.g, FIRE_CORE.b, 0.95 * fade))
+
+		# 2. FX_POISON: toxic splash droplets + rising popping poison bubbles
+		if (flags & FX_POISON) != 0:
+			var r_p := 18.0 * sc
+			draw_arc(pos, r_p * (0.45 + 0.95 * t), 0.0, TAU, 14, Color(TOXIC_EDGE.r, TOXIC_EDGE.g, TOXIC_EDGE.b, 0.85 * fade), 2.4 * sc, false)
+			var bubbles := 6 if _lod_level < 2 else 3
+			for bi in bubbles:
+				var ba := phase + float(bi) * (TAU / float(bubbles))
+				var bx := cos(ba) * (7.0 + 15.0 * t) * sc
+				var by := (sin(ba) * 6.0 - 22.0 * t - float(bi % 3) * 5.0 * t) * sc
+				var bp := pos + Vector2(bx, by)
+				var br := maxf(1.8, (3.4 + float(bi % 2) * 1.4) * sc * (1.0 - t * 0.35))
+				draw_circle(bp, br + 0.9, Color(ink.r, ink.g, ink.b, 0.90 * fade))
+				draw_circle(bp, br, Color(TOXIC_BUBBLE.r, TOXIC_BUBBLE.g, TOXIC_BUBBLE.b, 0.96 * fade))
+				draw_circle(bp + Vector2(-br * 0.28, -br * 0.28), maxf(0.7, br * 0.30), Color(PAPER.r, PAPER.g, PAPER.b, 0.95 * fade))
+
+		# 3. FX_ICE: frost burst — flying sharp ice crystal shards + shatter ring + cold-white flash
+		if (flags & FX_ICE) != 0:
+			var r_i := 24.0 * sc
+			if t < 0.35:
+				var flash_a := (1.0 - t / 0.35) * 0.90
+				draw_circle(pos, r_i * (0.45 + t * 0.9), Color(ICE_CORE.r, ICE_CORE.g, ICE_CORE.b, flash_a))
+			draw_arc(pos, r_i * (0.35 + 1.05 * t), 0.0, TAU, 16, Color(ICE_BLUE.r, ICE_BLUE.g, ICE_BLUE.b, 0.92 * fade), 2.8 * sc * (1.0 - t * 0.4), false)
+			var shards := 7 if _lod_level < 2 else 4
+			for si in shards:
+				var sa := phase + float(si) * (TAU / float(shards)) + 0.2
+				var sd := Vector2.from_angle(sa)
+				var sp := Vector2(-sd.y, sd.x)
+				var dist := (6.0 + 28.0 * pow(t, 0.72)) * sc
+				var sc_p := pos + sd * dist
+				var sl := (6.5 + float(si % 2) * 2.5) * sc * (1.0 - t * 0.35)
+				var sw := sl * 0.42
+				var shard := PackedVector2Array([sc_p + sd * sl, sc_p + sp * sw, sc_p - sd * (sl * 0.6), sc_p - sp * sw])
+				draw_colored_polygon(shard, Color(ICE_BLUE.r, ICE_BLUE.g, ICE_BLUE.b, 0.95 * fade))
+				draw_polyline(PackedVector2Array([shard[0], shard[1], shard[2], shard[3], shard[0]]), Color(ink.r, ink.g, ink.b, 0.88 * fade), 1.2, false)
+				draw_circle(sc_p, maxf(1.0, sw * 0.55), Color(ICE_CORE.r, ICE_CORE.g, ICE_CORE.b, 0.96 * fade))
+
+		# 4. FX_FRAGILE: bleeding effect — crimson blood spray + heavy downward dripping blood drops
+		if (flags & FX_FRAGILE) != 0:
+			var drops := 8 if _lod_level < 2 else 4
+			for di in drops:
+				var spread := (float(di) / maxf(float(drops - 1), 1.0) - 0.5) * 2.2
+				var base_v := dir.rotated(spread) * (36.0 + float(di % 3) * 18.0) * sc
+				var grav := Vector2(0.0, 145.0 * sc)
+				var dp := pos + base_v * t + 0.5 * grav * t * t
+				var dr := maxf(1.6, (2.6 + float(di % 3) * 0.9) * sc * (1.0 - t * 0.35))
+				var bc := BLOOD_RED if di % 2 == 0 else BLOOD_DARK
+				draw_circle(dp, dr + 0.7, Color(ink.r, ink.g, ink.b, 0.82 * fade))
+				draw_circle(dp, dr, Color(bc.r, bc.g, bc.b, 0.96 * fade))
+				# Trailing bleed streak on downward drops
+				if di % 2 == 0 and t > 0.12:
+					var tail := dp - (base_v + grav * t).normalized() * (dr * 2.0)
+					draw_line(dp, tail, Color(BLOOD_RED.r, BLOOD_RED.g, BLOOD_RED.b, 0.75 * fade), maxf(1.2, dr * 0.8), false)
+
+		# 5. FX_BOMB: timed-bomb explosion — red-orange-white shockwave + black smoke + flying sparks
+		if (flags & FX_BOMB) != 0:
+			var r_b := 36.0 * sc
+			if t < 0.32:
+				var core_a := (1.0 - t / 0.32) * 0.96
+				draw_circle(pos, r_b * (0.28 + t * 1.45), Color(1.0, 0.97, 0.86, core_a))
+			draw_arc(pos, r_b * (0.25 + 1.15 * pow(t, 0.7)), 0.0, TAU, 20, Color(BOMB_RED.r, BOMB_RED.g, BOMB_RED.b, 0.95 * fade), maxf(2.4, 5.2 * sc * (1.0 - t * 0.65)), false)
+			draw_arc(pos, r_b * (0.18 + 0.92 * pow(t, 0.75)), 0.0, TAU, 16, Color(BOMB_SPARK.r, BOMB_SPARK.g, BOMB_SPARK.b, 0.92 * fade), maxf(1.8, 3.2 * sc * (1.0 - t * 0.5)), false)
+			var smokes := 5 if _lod_level < 2 else 3
+			for sm_i in smokes:
+				var sa := phase + float(sm_i) * (TAU / float(smokes))
+				var sp := pos + Vector2.from_angle(sa) * (r_b * 0.58 * t) + Vector2(0.0, -8.0 * t * sc)
+				var sr := (5.5 + 4.5 * t) * sc
+				draw_circle(sp, sr, Color(BOMB_SMOKE.r, BOMB_SMOKE.g, BOMB_SMOKE.b, 0.70 * fade))
+			var sparks := 8 if _lod_level == 0 else 4
+			for sp_i in sparks:
+				var spa := phase * 1.3 + float(sp_i) * (TAU / float(sparks))
+				var sd := Vector2.from_angle(spa)
+				var p0 := pos + sd * (r_b * (0.25 + 0.85 * t))
+				var p1 := p0 + sd * (6.5 * sc * (1.0 - t * 0.5))
+				draw_line(p0, p1, Color(BOMB_SPARK.r, BOMB_SPARK.g, BOMB_SPARK.b, 0.96 * fade), 2.0 * sc, false)

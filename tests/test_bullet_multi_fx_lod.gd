@@ -223,3 +223,115 @@ func test_backward_compatibility_without_new_fx_fields() -> void:
 		assert_false(bool(it.get("has_multi_fx", false)), "legacy bullets keep single-color water-bead path")
 	var batch := field.get_fx_batch_layer_2d()
 	assert_true(batch == null or not batch.visible, "no batch overlay drawn for plain legacy bullets")
+
+
+func test_shader_high_bit_packing_for_heavy_pierce_homing_bomb_oil() -> void:
+	# Low 5 bits stay atlas variant (0..16), high bits pack 5 orthogonal shader flags
+	assert_eq(FxBatch.pack_shader_variant(0, 0), 0)
+	assert_eq(FxBatch.pack_shader_variant(5, FxBatch.FX_HEAVY), 5 | FxBatch.SHADER_BIT_HEAVY_OUTLINE)
+	assert_eq(FxBatch.pack_shader_variant(0, FxBatch.FX_PIERCE), FxBatch.SHADER_BIT_PIERCE_SPEAR)
+	assert_eq(FxBatch.pack_shader_variant(0, FxBatch.FX_HOMING), FxBatch.SHADER_BIT_HOMING_GLOW)
+	assert_eq(FxBatch.pack_shader_variant(0, FxBatch.FX_BOMB), FxBatch.SHADER_BIT_BOMB_BLACK)
+	assert_eq(FxBatch.pack_shader_variant(0, FxBatch.FX_OIL), FxBatch.SHADER_BIT_OIL_DARK)
+	var combo := FxBatch.FX_HEAVY | FxBatch.FX_PIERCE | FxBatch.FX_HOMING | FxBatch.FX_BOMB | FxBatch.FX_OIL
+	var packed := FxBatch.pack_shader_variant(3, combo)
+	assert_eq(packed & 31, 3, "low 5 bits preserve atlas variant")
+	assert_eq(packed >> 5, 31, "all 5 high bits packed cleanly")
+
+	# Verify MultiMesh upload carries packed shader bits and spear screen_axes=false
+	var w := _make_world()
+	var root: Node2D = w["root"]
+	var field: BulletLiquidField = w["field"]
+
+	var b_heavy := _spawn_bullet(root, Vector2(120, 200), Vector2(400, 0))
+	b_heavy.set_meta("fx_flags", FxBatch.FX_HEAVY)
+
+	var b_pierce := _spawn_bullet(root, Vector2(200, 200), Vector2(400, 0))
+	b_pierce.set_meta("fx_flags", FxBatch.FX_PIERCE)
+
+	var b_homing := _spawn_bullet(root, Vector2(280, 200), Vector2(400, 0))
+	b_homing.set_meta("fx_flags", FxBatch.FX_HOMING)
+
+	var b_bomb := _spawn_bullet(root, Vector2(360, 200), Vector2(400, 0))
+	b_bomb.set_meta("fx_flags", FxBatch.FX_BOMB)
+	b_bomb.set_meta("fuse_ratio", 0.65)
+
+	var b_oil := _spawn_bullet(root, Vector2(440, 200), Vector2(400, 0))
+	b_oil.set_meta("fx_flags", FxBatch.FX_OIL)
+
+	field._sync_field(DT)
+	var items: Array = field._lc.last_items_2d
+	assert_eq(items.size(), 5)
+	assert_eq(int(items[0]["variant"]) & FxBatch.SHADER_BIT_HEAVY_OUTLINE, FxBatch.SHADER_BIT_HEAVY_OUTLINE, "heavy packs HEAVY_OUTLINE")
+	assert_eq(int(items[1]["variant"]) & FxBatch.SHADER_BIT_PIERCE_SPEAR, FxBatch.SHADER_BIT_PIERCE_SPEAR, "pierce packs PIERCE_SPEAR")
+	assert_false(bool(items[1]["screen_axes"]), "pierce spear disables screen_axes so tip follows velocity")
+	assert_eq(int(items[2]["variant"]) & FxBatch.SHADER_BIT_HOMING_GLOW, FxBatch.SHADER_BIT_HOMING_GLOW, "homing packs HOMING_GLOW")
+	assert_eq((items[2]["tint"] as Color).to_html(false), FxBatch.HOMING_PURPLE.to_html(false), "homing bullet uses bright fluorescent purple")
+	assert_eq(int(items[3]["variant"]) & FxBatch.SHADER_BIT_BOMB_BLACK, FxBatch.SHADER_BIT_BOMB_BLACK, "bomb packs BOMB_BLACK")
+	assert_lt((items[3]["tint"] as Color).v, 0.16, "bomb bullet body is dark/black")
+	assert_eq(int(items[4]["variant"]) & FxBatch.SHADER_BIT_OIL_DARK, FxBatch.SHADER_BIT_OIL_DARK, "oil packs OIL_DARK")
+	assert_lt((items[4]["tint"] as Color).v, 0.16, "oil bullet body is deep tar black")
+
+
+func test_oil_drips_and_compress_radius_reduction() -> void:
+	var w := _make_world()
+	var root: Node2D = w["root"]
+	var field: BulletLiquidField = w["field"]
+
+	# Oil bullet emits pooled falling drips while flying (zero child nodes)
+	var b_oil := _spawn_bullet(root, Vector2(180, 240), Vector2(360, 0))
+	b_oil.set_meta("fx_flags", FxBatch.FX_OIL)
+	for _f in 12:
+		field._fx_time += DT
+		field._sync_field(DT)
+	var batch := field.get_fx_batch_layer_2d()
+	assert_not_null(batch)
+	assert_gt(int(batch.last_draw_stats.get("oil_drips_spawned_total", 0)), 0, "flying oil bullet drips oil droplets")
+	assert_lte(int(batch.last_draw_stats.get("oil_drips_active", 0)), FxBatch.MAX_OIL_DRIPS, "oil drip pool stays capped")
+
+	# geo_compress visibly shrinks bullet visual radius (~0.62x) compared to plain bullet
+	var b_normal := _spawn_bullet(root, Vector2(260, 240), Vector2(360, 0))
+	var b_comp := _spawn_bullet(root, Vector2(340, 240), Vector2(360, 0))
+	b_comp.set_meta("liquid_fx_cards", ["geo_compress"])
+	b_comp.set_meta("fx_flags", FxBatch.FX_PRESSURE)
+	field._sync_field(DT)
+	var r_norm := float(field._lc.last_items_2d[1]["sx"])
+	var r_comp := float(field._lc.last_items_2d[2]["sx"])
+	assert_lt(r_comp, r_norm * 0.72, "geo_compress bullet renders clearly smaller than normal bullet")
+
+
+func test_enemy_hit_fx_pool_for_fire_poison_ice_fragile_bomb_and_auto_bomb_detonation() -> void:
+	var w := _make_world()
+	var root: Node2D = w["root"]
+	var field: BulletLiquidField = w["field"]
+
+	# Direct public API spawn_enemy_hit_fx for all 5 elemental hit FX
+	field.spawn_enemy_hit_fx(Vector2(100, 100), FxBatch.FX_FIRE, Vector2.RIGHT)
+	field.spawn_enemy_hit_fx(Vector2(180, 100), FxBatch.FX_POISON, Vector2.RIGHT)
+	field.spawn_enemy_hit_fx(Vector2(260, 100), FxBatch.FX_ICE, Vector2.RIGHT)
+	field.spawn_enemy_hit_fx(Vector2(340, 100), FxBatch.FX_FRAGILE, Vector2.RIGHT)
+	field.spawn_enemy_hit_fx(Vector2(420, 100), FxBatch.FX_BOMB, Vector2.RIGHT)
+
+	var batch := field.get_fx_batch_layer_2d()
+	assert_not_null(batch)
+	assert_eq(int(batch.last_draw_stats.get("hit_fx_active", 0)), 5, "all 5 hit FX spawned into pool")
+	assert_true(batch.visible, "batch layer stays visible while hit FX animate")
+
+	# Fallback via spawn_fx_splash automatically triggers hit FX
+	field.spawn_fx_splash(Vector2(500, 100), Vector2.RIGHT, 500.0, 10.0, {"fx_flags": FxBatch.FX_ICE, "tint": Color("#7AA7FF")}, Vector2(520, 100), 18.0)
+	assert_eq(int(batch.last_draw_stats.get("hit_fx_active", 0)), 6, "spawn_fx_splash triggers hit FX fallback")
+
+	# Timed bomb auto-explodes when fuse_ratio hits 0
+	var b_bomb := _spawn_bullet(root, Vector2(600, 200), Vector2(200, 0))
+	b_bomb.set_meta("fx_flags", FxBatch.FX_BOMB)
+	b_bomb.set_meta("fuse_ratio", 0.5)
+	field._sync_field(DT)
+	var before_det := int(batch.last_draw_stats.get("hit_fx_spawned_total", 0))
+	b_bomb.set_meta("fuse_ratio", 0.0)
+	field._sync_field(DT)
+	assert_eq(int(batch.last_draw_stats.get("hit_fx_spawned_total", 0)), before_det + 1, "burning fuse to 0 triggers bomb explosion")
+
+	# Step pool past max lifetime -> all hit FX cleanly expire
+	for _i in 60:
+		field._sync_field(DT)
+	assert_eq(int(batch.last_draw_stats.get("hit_fx_active", 0)), 0, "pooled hit FX expire cleanly")

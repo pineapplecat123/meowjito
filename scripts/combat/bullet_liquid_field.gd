@@ -1339,11 +1339,15 @@ func _detect_bursts(bullets: Array[Bullet], live_ids: Dictionary) -> void:
 			_tracked[bid] = {"burst": true}
 		if bool(_tracked.get(bid, {}).get("burst", false)):
 			continue
+		var prev_det := bool(_tracked.get(bid, {}).get("bomb_detonated", false))
+		var b_fx := _fx_cached(b)
 		_tracked[bid] = {
 			"pos": b.global_position,
 			"radius": b.radius,
 			"color": b.color,
 			"dir": dir.normalized(),
+			"fx_flags": int(b_fx.get("fx_flags", 0)),
+			"bomb_detonated": prev_det,
 		}
 
 	# Bullets that vanished without absorb → burst at last known spot.
@@ -1357,6 +1361,10 @@ func _detect_bursts(bullets: Array[Bullet], live_ids: Dictionary) -> void:
 			continue
 		if not bool(info.get("burst", false)):
 			_spawn_burst(info, int(bid2))
+			var gone_flags := int(info.get("fx_flags", 0))
+			if (gone_flags & FxBatchLayer.FX_BOMB) != 0 and not bool(info.get("bomb_detonated", false)):
+				spawn_enemy_hit_fx(info["pos"], FxBatchLayer.FX_BOMB, info.get("dir", Vector2.RIGHT))
+				info["bomb_detonated"] = true
 			info["burst"] = true
 			_tracked[bid2] = info
 		gone.append(bid2)
@@ -1884,6 +1892,9 @@ func spawn_fx_splash(
 	elif not bool(resolved_fx.get("is_cup_profile", false)) and bool(cup_fx.get("has_fx", false)):
 		resolved_fx = LiquidFxProfile.merge_with_cup(resolved_fx, cup_fx)
 	fx = resolved_fx
+	var hit_fx_flags := int(fx.get("fx_flags", 0))
+	if hit_fx_flags != 0:
+		spawn_enemy_hit_fx(hit_pos, hit_fx_flags, dir)
 	var col: Color = fx.get("tint", Color(0.50, 0.85, 1.0, 1.0))
 	var style := str(fx.get("splash_style", "droplet_splash"))
 	var lod_mul := float(_last_density_lod.get("splash_mul", 1.0))
@@ -3397,6 +3408,24 @@ func get_fx_batch_layer_overlay() -> BulletFxBatchLayer:
 	return _fx_batch_ov
 
 
+## Spawn pooled enemy-hit elemental FX (fire burn, poison splash+bubbles, ice burst,
+## fragile bleed, bomb explosion). Zero child nodes, works in both 2D & perspective modes.
+func spawn_enemy_hit_fx(world_pos: Vector2, fx_flags: int, bullet_dir: Vector2 = Vector2.RIGHT) -> void:
+	var masked := fx_flags & FxBatchLayer.HIT_FX_SUPPORTED_MASK
+	if masked == 0:
+		return
+	var d := bullet_dir.normalized() if bullet_dir.length_squared() > 0.0001 else Vector2.RIGHT
+	if perspective_overlay_active() and _ov_root != null and is_instance_valid(_ov_root):
+		var pr := project_world_to_overlay(world_pos)
+		if bool(pr["ok"]):
+			var j := overlay_jacobian(world_pos)
+			var scr_scale := sqrt(absf(j.x.x * j.y.y - j.y.x * j.x.y))
+			var sdir := _screen_dir(j, d)
+			_ensure_fx_batch_overlay().spawn_hit_fx(pr["screen"], masked, sdir, scr_scale)
+		return
+	_ensure_fx_batch_2d().spawn_hit_fx(to_local(world_pos), masked, d, 1.0)
+
+
 ## Cached LiquidFxProfile for a bullet. Also folds in the unified cup profile when
 ## the cup-liquid feature (set_cup_liquid_fx / merge_with_cup) is present.
 func _fx_cached(b: Bullet) -> Dictionary:
@@ -3416,6 +3445,12 @@ func _fx_cached(b: Bullet) -> Dictionary:
 		key += "|bu" + str(b.get_meta("bomb_urgency"))
 	if b.has_meta("fx_scale"):
 		key += "|fs" + str(b.get_meta("fx_scale"))
+	if b.has_meta("fuse_ratio"):
+		key += "|fr" + str(b.get_meta("fuse_ratio"))
+	if b.has_meta("fuse_time_left"):
+		key += "|ft" + str(b.get_meta("fuse_time_left"))
+	if b.has_meta("is_compress"):
+		key += "|ic" + str(b.get_meta("is_compress"))
 	var cup: Dictionary = {}
 	if has_method("_resolve_active_cup_fx"):
 		var cv: Variant = call("_resolve_active_cup_fx")
@@ -3447,10 +3482,42 @@ static func _merge_multi_fx_fields(b: Bullet, base_fx: Dictionary, cup: Dictiona
 		var mv: Variant = b.get_meta("liquid_fx")
 		if mv is Dictionary:
 			raw_meta = mv as Dictionary
+	var is_compress := false
+	if b != null and b.has_meta("is_compress") and bool(b.get_meta("is_compress")):
+		is_compress = true
+	var cards_has_compress := false
+	var cards_has_grow := false
+	var card_sources: Array = []
+	if b != null and b.has_meta("liquid_fx_cards"):
+		card_sources.append(b.get_meta("liquid_fx_cards"))
+	for src_c in [raw_meta, base_fx, cup]:
+		if src_c.is_empty():
+			continue
+		if bool(src_c.get("is_compress", false)) or bool(src_c.get("compress", false)):
+			is_compress = true
+		if src_c.has("size_scale") and float(src_c.get("size_scale", 1.0)) < 0.9:
+			is_compress = true
+		if src_c.has("scale") and float(src_c.get("scale", 1.0)) < 0.9:
+			is_compress = true
+		if src_c.has("active_cards"):
+			card_sources.append(src_c.get("active_cards"))
+	for cs in card_sources:
+		if cs is Array:
+			for cid in (cs as Array):
+				var s_cid := str(cid)
+				if s_cid == "geo_compress":
+					cards_has_compress = true
+				elif s_cid == "geo_grow":
+					cards_has_grow = true
+	if cards_has_compress and not cards_has_grow:
+		is_compress = true
+
 	var has_direct_meta := b != null and (
-		b.has_meta("fx_flags") or b.has_meta("fx_colors") or b.has_meta("bomb_urgency") or b.has_meta("fx_scale")
+		b.has_meta("fx_flags") or b.has_meta("fx_colors") or b.has_meta("bomb_urgency")
+		or b.has_meta("fx_scale") or b.has_meta("fuse_ratio") or b.has_meta("fuse_time_left")
+		or b.has_meta("is_compress")
 	)
-	var has_any_new := has_direct_meta
+	var has_any_new := has_direct_meta or is_compress
 	if not has_any_new:
 		for src in [base_fx, raw_meta, cup]:
 			if src.is_empty():
@@ -3458,7 +3525,8 @@ static func _merge_multi_fx_fields(b: Bullet, base_fx: Dictionary, cup: Dictiona
 			if src.has("fx_flags") or src.has("fx_body_mask") or src.has("fx_deco_mask") \
 				or src.has("fx_field_mask") or src.has("fx_shape_mask") \
 				or src.has("fx_colors") or src.has("fx_color_primary") \
-				or src.has("fx_color_secondary") or src.has("fx_scale") or src.has("bomb_urgency"):
+				or src.has("fx_color_secondary") or src.has("fx_scale") or src.has("bomb_urgency") \
+				or src.has("fuse_ratio") or src.has("fuse_time_left"):
 				has_any_new = true
 				break
 	if not has_any_new:
@@ -3517,15 +3585,36 @@ static func _merge_multi_fx_fields(b: Bullet, base_fx: Dictionary, cup: Dictiona
 	out["fx_scale"] = clampf(fx_scale, 0.45, 2.2)
 
 	var urgency := 0.0
+	var has_explicit_urgency := false
 	if b != null and b.has_meta("bomb_urgency"):
 		urgency = float(b.get_meta("bomb_urgency"))
+		has_explicit_urgency = true
 	elif raw_meta.has("bomb_urgency"):
 		urgency = float(raw_meta.get("bomb_urgency", 0.0))
+		has_explicit_urgency = true
 	elif base_fx.has("bomb_urgency"):
 		urgency = float(base_fx.get("bomb_urgency", 0.0))
+		has_explicit_urgency = true
 	elif cup.has("bomb_urgency"):
 		urgency = float(cup.get("bomb_urgency", 0.0))
+		has_explicit_urgency = true
 	out["bomb_urgency"] = clampf(urgency, 0.0, 1.0)
+
+	var fuse_ratio := -1.0
+	if b != null and b.has_meta("fuse_ratio"):
+		fuse_ratio = clampf(float(b.get_meta("fuse_ratio")), 0.0, 1.0)
+	elif raw_meta.has("fuse_ratio"):
+		fuse_ratio = clampf(float(raw_meta.get("fuse_ratio", 1.0)), 0.0, 1.0)
+	elif base_fx.has("fuse_ratio"):
+		fuse_ratio = clampf(float(base_fx.get("fuse_ratio", 1.0)), 0.0, 1.0)
+	elif b != null and b.has_meta("fuse_time_left") and b.has_meta("fuse_duration") and float(b.get_meta("fuse_duration")) > 0.001:
+		fuse_ratio = clampf(float(b.get_meta("fuse_time_left")) / float(b.get_meta("fuse_duration")), 0.0, 1.0)
+	elif raw_meta.has("fuse_time_left") and float(raw_meta.get("fuse_duration", 0.0)) > 0.001:
+		fuse_ratio = clampf(float(raw_meta.get("fuse_time_left", 0.0)) / float(raw_meta.get("fuse_duration", 1.0)), 0.0, 1.0)
+	elif has_explicit_urgency:
+		fuse_ratio = clampf(1.0 - urgency, 0.0, 1.0)
+	out["fuse_ratio"] = fuse_ratio
+	out["is_compress"] = is_compress
 	return out
 
 
@@ -3711,6 +3800,10 @@ func _sync_field_low_cost(delta: float) -> void:
 	_detect_bursts(bullets, live_ids)
 	_detect_wall_impacts_low_cost(bullets)
 	_step_splashes(dt)
+	if _fx_batch_2d != null and is_instance_valid(_fx_batch_2d):
+		_fx_batch_2d.step_pools(dt)
+	if _fx_batch_ov != null and is_instance_valid(_fx_batch_ov):
+		_fx_batch_ov.step_pools(dt)
 
 	if perspective_overlay_active():
 		if _rect != null:
@@ -3761,11 +3854,13 @@ func _detect_wall_impacts_low_cost(bullets: Array[Bullet]) -> void:
 
 
 func _resolve_bullet_cocktail(b: Bullet, fx: Dictionary) -> Dictionary:
+	var fx_flags := int(fx.get("fx_flags", 0))
 	var has_cocktail_data := fx.has("fx_colors") or fx.has("fx_color_primary") or fx.has("fx_color_secondary")
+	var cocktail: Dictionary
 	if not has_cocktail_data:
 		var base_meta := _bullet_fx_meta(b, fx)
 		var base_tint := _palette_bullet_tint(fx.get("tint", b.color), base_meta)
-		return {
+		cocktail = {
 			"primary": base_tint,
 			"secondary": base_tint,
 			"accent": base_tint,
@@ -3773,14 +3868,42 @@ func _resolve_bullet_cocktail(b: Bullet, fx: Dictionary) -> Dictionary:
 			"color_count": 0,
 			"raw_tint": _is_default_water_tint(fx.get("tint", b.color), base_meta),
 		}
-	var cocktail := FxBatchLayer.resolve_cocktail_colors(
-		fx.get("fx_colors", []),
-		fx.get("fx_color_primary", null),
-		fx.get("fx_color_secondary", null),
-		IFUITheme.palette_color("bullet_primary", IFUITheme.CRIMSON)
-	)
-	cocktail["raw_tint"] = true
+	else:
+		cocktail = FxBatchLayer.resolve_cocktail_colors(
+			fx.get("fx_colors", []),
+			fx.get("fx_color_primary", null),
+			fx.get("fx_color_secondary", null),
+			IFUITheme.palette_color("bullet_primary", IFUITheme.CRIMSON)
+		)
+		cocktail["raw_tint"] = true
+
+	# Single-effect vibrant color upgrades (never clobber multi-color cocktail combos)
+	if not bool(cocktail.get("has_multi", false)):
+		if (fx_flags & FxBatchLayer.FX_BOMB) != 0:
+			cocktail["primary"] = Color("#14151A")
+			cocktail["secondary"] = Color("#1E2028")
+			cocktail["raw_tint"] = true
+		elif (fx_flags & FxBatchLayer.FX_OIL) != 0:
+			cocktail["primary"] = Color("#121016")
+			cocktail["secondary"] = Color("#1D1A22")
+			cocktail["raw_tint"] = true
+		elif (fx_flags & FxBatchLayer.FX_HOMING) != 0:
+			cocktail["primary"] = FxBatchLayer.HOMING_PURPLE
+			cocktail["secondary"] = FxBatchLayer.HOMING_GLOW
+			cocktail["raw_tint"] = true
+		elif (fx_flags & FxBatchLayer.FX_POISON) != 0:
+			cocktail["primary"] = FxBatchLayer.TOXIC_EDGE
+			cocktail["secondary"] = FxBatchLayer.TOXIC_BUBBLE
+			cocktail["raw_tint"] = true
 	return cocktail
+
+
+func _effective_bullet_visual_radius(b: Bullet, fx: Dictionary, lod_r: float) -> float:
+	var fx_scl := clampf(float(fx.get("fx_scale", 1.0)), 0.45, 2.2)
+	var vis_r := b.liquid_visual_radius() * float(fx.get("metaball_scale", 1.0)) * fx_scl * lod_r
+	if bool(fx.get("is_compress", false)):
+		vis_r *= 0.62
+	return clampf(vis_r, 2.8, MAX_VISUAL_RADIUS)
 
 
 func _build_fx_batch_entry(b: Bullet, pos: Vector2, dir: Vector2, radius: float, alpha: float, fx: Dictionary, cocktail: Dictionary) -> Dictionary:
@@ -3791,6 +3914,19 @@ func _build_fx_batch_entry(b: Bullet, pos: Vector2, dir: Vector2, radius: float,
 	var color_count := int(cocktail.get("color_count", 0))
 	if (bm | dm | fm | sm) == 0 and color_count < 3:
 		return {}
+	var bid := b.get_instance_id()
+	var urgency := clampf(float(fx.get("bomb_urgency", 0.0)), 0.0, 1.0)
+	var fuse_ratio := float(fx.get("fuse_ratio", -1.0))
+	if fuse_ratio < 0.0:
+		var st: Dictionary = _vis.get(bid, {})
+		var age := float(st.get("age", 0.0))
+		fuse_ratio = clampf(1.0 - age / 0.85, 0.0, 1.0)
+	if (sm & FxBatchLayer.SHAPE_TIMED_BOMB) != 0 and fuse_ratio <= 0.02:
+		var tr: Dictionary = _tracked.get(bid, {})
+		if not bool(tr.get("bomb_detonated", false)):
+			tr["bomb_detonated"] = true
+			_tracked[bid] = tr
+			spawn_enemy_hit_fx(b.global_position, FxBatchLayer.FX_BOMB, dir)
 	return {
 		"pos": pos,
 		"dir": dir,
@@ -3805,8 +3941,9 @@ func _build_fx_batch_entry(b: Bullet, pos: Vector2, dir: Vector2, radius: float,
 		"has_multi": bool(cocktail.get("has_multi", false)),
 		"color_count": color_count,
 		"fx_scale": clampf(float(fx.get("fx_scale", 1.0)), 0.45, 2.2),
-		"bomb_urgency": clampf(float(fx.get("bomb_urgency", 0.0)), 0.0, 1.0),
-		"seed": b.get_instance_id(),
+		"bomb_urgency": urgency,
+		"fuse_ratio": fuse_ratio,
+		"seed": bid,
 		"alpha": alpha,
 	}
 
@@ -3815,13 +3952,16 @@ func _lc_bullet_item(b: Bullet, pos: Vector2, angle: float, radius: float, alpha
 	var st: Dictionary = _vis.get(b.get_instance_id(), {})
 	var shape: Dictionary = st.get("shape", {"variant": 0, "side": 1.0, "along": 1.0})
 	var cocktail := cocktail_override if not cocktail_override.is_empty() else _resolve_bullet_cocktail(b, fx)
+	var fx_flags := int(fx.get("fx_flags", 0))
+	var is_pierce := (fx_flags & FxBatchLayer.FX_PIERCE) != 0
+	var packed_variant := FxBatchLayer.pack_shader_variant(0, fx_flags)
 	return {
 		"pos": pos,
 		"angle": angle,
 		"sx": radius * float(shape.get("sx", shape["along"])),
 		"sy": radius * float(shape.get("sy", shape["side"])),
-		"screen_axes": true,
-		"variant": 0,
+		"screen_axes": not is_pierce,
+		"variant": packed_variant,
 		"tint": cocktail["primary"],
 		"secondary_tint": cocktail["secondary"],
 		"has_multi_fx": bool(cocktail.get("has_multi", false)),
@@ -3942,8 +4082,7 @@ func _draw_low_cost_2d(bullets: Array[Bullet]) -> void:
 		var fx := _fx_cached(b)
 		var st: Dictionary = _vis.get(b.get_instance_id(), {})
 		var dir: Vector2 = st.get("dir", Vector2.RIGHT)
-		var fx_scl := clampf(float(fx.get("fx_scale", 1.0)), 0.45, 2.2)
-		var vis_r := clampf(b.liquid_visual_radius() * float(fx.get("metaball_scale", 1.0)) * fx_scl * lod_r, 3.0, MAX_VISUAL_RADIUS)
+		var vis_r := _effective_bullet_visual_radius(b, fx, lod_r)
 		var op := clampf(b.liquid_opacity() * float(fx.get("opacity_mul", 1.0)) * lod_a, 0.08, 1.0)
 		var local_pos := to_local(b.global_position)
 		var cocktail := _resolve_bullet_cocktail(b, fx)
@@ -4062,8 +4201,7 @@ func _update_overlay_low_cost() -> void:
 		if dir.length_squared() < 0.0001:
 			dir = Vector2.from_angle(b.rotation)
 		dir = dir.normalized()
-		var fx_scl := clampf(float(fx.get("fx_scale", 1.0)), 0.45, 2.2)
-		var vis_r := clampf(b.liquid_visual_radius() * float(fx.get("metaball_scale", 1.0)) * fx_scl * lod_r, 3.0, MAX_VISUAL_RADIUS)
+		var vis_r := _effective_bullet_visual_radius(b, fx, lod_r)
 		var j := overlay_jacobian(wp)
 		var scr_scale := sqrt(absf(j.x.x * j.y.y - j.y.x * j.x.y))
 		var sdir := _screen_dir(j, dir)
