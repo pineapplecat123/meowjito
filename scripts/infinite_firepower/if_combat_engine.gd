@@ -73,7 +73,15 @@ const MAX_CHAIN_CALLS_PER_FRAME := 12
 const MAX_SPAWNS_PER_FRAME := 24
 
 ## 轻量 2D 视觉特效（射线、冲击波、链雷、地面法阵等）：{kind, pos, pos2, radius, color, life, age, width}
+const VFX_DEDUP_WINDOW: float = 0.06
+const VFX_DEDUP_MIN_DIST: float = 44.0
+const VFX_LOD_MED_BULLETS: int = 40
+const VFX_LOD_HIGH_BULLETS: int = 80
+
 var _fx_list: Array[Dictionary] = []
+var _vfx_lod_level: int = 0
+var _vfx_high_lod_sample_counter: int = 0
+var vfx_dedup_merged_count: int = 0
 
 
 func setup(
@@ -689,9 +697,16 @@ func _spawn_carrier(
 		for ic in immediate_cards:
 			if not fx_cards.has(ic):
 				fx_cards.append(ic)
+		var multi_vfx := LiquidFxProfile.resolve_multi_vfx(fx_cards)
+		fx["fx_flags"] = int(multi_vfx["fx_flags"])
+		fx["fx_colors"] = multi_vfx["fx_colors"]
+		fx["bomb_urgency"] = float(multi_vfx["bomb_urgency"])
 		b_node.set_meta("liquid_fx", fx)
 		b_node.set_meta("cup_liquid_fx", _active_cup_liquid_fx)
 		b_node.set_meta("liquid_fx_cards", fx_cards)
+		b_node.set_meta("fx_flags", int(multi_vfx["fx_flags"]))
+		b_node.set_meta("fx_colors", multi_vfx["fx_colors"])
+		b_node.set_meta("bomb_urgency", float(multi_vfx["bomb_urgency"]))
 		b_node.set_meta("card_id", car_id)
 		bullet_container.add_child(b_node)
 
@@ -805,6 +820,14 @@ func _compute_merged_liquid_fx(car_id: String, immediate_cards: Array[String]) -
 		var primary := IFUITheme.palette_color("bullet_primary", IFUITheme.CRIMSON)
 		fx["tint_hex"] = "#" + primary.to_html(false)
 		fx["is_default_tint"] = true
+	var all_cards: Array[String] = [car_id]
+	for ic in immediate_cards:
+		if not all_cards.has(ic):
+			all_cards.append(ic)
+	var mv := LiquidFxProfile.resolve_multi_vfx(all_cards)
+	fx["fx_flags"] = int(mv["fx_flags"])
+	fx["fx_colors"] = mv["fx_colors"]
+	fx["bomb_urgency"] = float(mv["bomb_urgency"])
 	return fx
 
 
@@ -1329,6 +1352,11 @@ func _step_entity_components(ent: Dictionary, delta: float, enemies: Array) -> v
 			"dmg_delayed_detonate":
 				if not bool(ent["bomb_exploded"]):
 					ent["bomb_timer"] = float(ent["bomb_timer"]) - delta
+					var urgency := clampf(1.0 - float(ent["bomb_timer"]) / 0.8, 0.0, 1.0)
+					(ent["liquid_fx"] as Dictionary)["bomb_urgency"] = urgency
+					var bn: Variant = ent.get("node", null)
+					if bn != null and is_instance_valid(bn):
+						(bn as Node).set_meta("bomb_urgency", urgency)
 					if float(ent["bomb_timer"]) <= 0.0:
 						ent["bomb_exploded"] = true
 						_trigger_aoe_damage(pos, float(p.get("radius", 150.0)), float(p.get("damage", 58.0)) * pm, 280.0, Color.html("#FFB199"), ent, enemies)
@@ -1625,9 +1653,7 @@ func _trigger_aoe_damage(center: Vector2, radius: float, damage: float, knockbac
 	if _aoe_calls_this_frame >= MAX_AOE_CALLS_PER_FRAME:
 		return
 	_aoe_calls_this_frame += 1
-	_add_fx("ring", center, center, radius, color, 0.28, 4.0)
-	var hit_fx: Dictionary = _fx_list[_fx_list.size() - 1]
-	hit_fx["print_hit"] = true
+	var hit_fx: Dictionary = _add_fx("ring", center, center, radius, color, 0.28, 4.0, true)
 	var near_r := 24.0
 	var best_d := INF
 	for e in _query_enemies_in_radius(center, radius, enemies):
@@ -1864,10 +1890,58 @@ func _free_entity_node(ent: Dictionary) -> void:
 	ent["node"] = null
 
 
-func _add_fx(kind: String, pos: Vector2, pos2: Vector2, radius: float, color: Color, life: float, width: float) -> void:
-	if _fx_list.size() >= 48:
+func get_active_bullet_count() -> int:
+	var count := 0
+	for ent in _entities:
+		if bool(ent.get("alive", false)) and ent.get("node", null) != null:
+			count += 1
+	return count
+
+
+func get_vfx_lod_level() -> int:
+	return _vfx_lod_level
+
+
+func _sync_vfx_lod() -> void:
+	var n := get_active_bullet_count()
+	var lod := 0
+	if n > VFX_LOD_HIGH_BULLETS:
+		lod = 2
+	elif n > VFX_LOD_MED_BULLETS:
+		lod = 1
+	if lod != _vfx_lod_level:
+		_vfx_lod_level = lod
+		if liquid_field != null and is_instance_valid(liquid_field) and liquid_field.has_method("set_vfx_lod_level"):
+			liquid_field.call("set_vfx_lod_level", lod)
+
+
+func _add_fx(kind: String, pos: Vector2, pos2: Vector2, radius: float, color: Color, life: float, width: float, is_print_hit: bool = false) -> Dictionary:
+	# 重叠特效去重合并：同一 0.06s 时间窗 + 半径阈值内的环形冲击波/爆炸圈/法阵合并，avoid overdraw bursts.
+	if kind == "ring":
+		for existing in _fx_list:
+			if str(existing.get("kind", "")) != "ring":
+				continue
+			if bool(existing.get("print_hit", false)) != is_print_hit:
+				continue
+			if float(existing.get("age", 1.0)) > VFX_DEDUP_WINDOW:
+				continue
+			var merge_dist := maxf(VFX_DEDUP_MIN_DIST, minf(float(existing.get("radius", 0.0)), radius) * 0.45)
+			if (existing["pos"] as Vector2).distance_squared_to(pos) <= merge_dist * merge_dist:
+				existing["radius"] = maxf(float(existing["radius"]), radius)
+				existing["width"] = minf(8.0, maxf(float(existing["width"]), width) + 0.35)
+				existing["life"] = maxf(float(existing["life"]), life)
+				existing["merge_count"] = int(existing.get("merge_count", 1)) + 1
+				vfx_dedup_merged_count += 1
+				return existing
+		# 高密度同屏（>80 弹）对非首帧命中圈做固定抽样节流。
+		if _vfx_lod_level >= 2:
+			_vfx_high_lod_sample_counter += 1
+			if (_vfx_high_lod_sample_counter & 1) == 1 and not _fx_list.is_empty():
+				return _fx_list[_fx_list.size() - 1]
+	var max_fx := 48 if _vfx_lod_level == 0 else (32 if _vfx_lod_level == 1 else 20)
+	while _fx_list.size() >= max_fx:
 		_fx_list.pop_front()
-	_fx_list.append({
+	var entry := {
 		"kind": kind,
 		"pos": pos,
 		"pos2": pos2,
@@ -1876,10 +1950,15 @@ func _add_fx(kind: String, pos: Vector2, pos2: Vector2, radius: float, color: Co
 		"life": life,
 		"age": 0.0,
 		"width": width,
-	})
+		"print_hit": is_print_hit,
+		"merge_count": 1,
+	}
+	_fx_list.append(entry)
+	return entry
 
 
 func _step_fx(delta: float) -> void:
+	_sync_vfx_lod()
 	if _fx_list.is_empty():
 		return
 	var kept: Array[Dictionary] = []

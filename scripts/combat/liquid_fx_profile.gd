@@ -13,6 +13,98 @@ const DEFAULT_JSON_PATH := "res://data/infinite_firepower/items_95_with_rarity.j
 
 const DEFAULT_TINT := Color(0.50, 0.85, 1.0, 1.0)
 
+## 15-bit orthogonal multi-effect bitmask shared with Cylinder's BulletLiquidField & IFSlotWire/VFX renderer.
+const FX_FIRE: int = 1 << 0       # Body/rim: fire flame rim
+const FX_POISON: int = 1 << 1     # Body/rim: poison/acid bubble rim
+const FX_OIL: int = 1 << 2        # Body/rim: dark oil sheen
+const FX_HEAVY: int = 1 << 3      # Body/rim: heavy thick outline
+const FX_ICE: int = 1 << 4        # Close deco: frost #7AA7FF + mini ice crystals
+const FX_LIGHTNING: int = 1 << 5  # Close deco: 2-segment pixel lightning arcs
+const FX_CHARM: int = 1 << 6      # Close deco: magenta mini hearts
+const FX_FRAGILE: int = 1 << 7    # Close deco: cross pulse highlight
+const FX_ATTRACT: int = 1 << 8    # Outer field: inward dashed gravity ring
+const FX_REPEL: int = 1 << 9      # Outer field: outward pulse ring
+const FX_VORTEX: int = 1 << 10    # Outer field: close spiral vortex arc
+const FX_PIERCE: int = 1 << 11    # Geometry: pointed spear/drill tip
+const FX_HOMING: int = 1 << 12    # Geometry: directional homing tip
+const FX_PRESSURE: int = 1 << 13  # Geometry: grow/compress scale + bright core
+const FX_BOMB: int = 1 << 14      # Geometry: timed bomb / nuke warning ring
+
+const CARD_FX_FLAGS := {
+	"elem_fire": FX_FIRE,
+	"fin_meteor_storm": FX_FIRE,
+	"elem_poison": FX_POISON,
+	"elem_acid": FX_POISON,
+	"dmg_corpse_spread": FX_POISON,
+	"elem_oil": FX_OIL,
+	"elem_heavy": FX_HEAVY,
+	"dmg_stun_quake": FX_HEAVY,
+	"elem_ice": FX_ICE,
+	"elem_volt": FX_LIGHTNING,
+	"dmg_chain_jump": FX_LIGHTNING,
+	"elem_charm": FX_CHARM,
+	"elem_fragile": FX_FRAGILE,
+	"elem_catalyze": FX_FRAGILE,
+	"force_attract": FX_ATTRACT,
+	"dmg_pull_slam": FX_ATTRACT,
+	"kin_devour": FX_ATTRACT,
+	"force_repel": FX_REPEL,
+	"force_vortex": FX_VORTEX,
+	"dmg_grind_field": FX_VORTEX,
+	"kin_pierce": FX_PIERCE,
+	"dmg_drill": FX_PIERCE,
+	"kin_homing": FX_HOMING,
+	"geo_grow": FX_PRESSURE,
+	"geo_compress": FX_PRESSURE,
+	"geo_overload": FX_PRESSURE,
+	"dmg_delayed_detonate": FX_BOMB,
+	"fin_super_nuke": FX_BOMB,
+	"car_static": FX_BOMB,
+}
+
+## Vivid, high-contrast cocktail colors (readable on both warm paper #F2EFE6 and dark #141917).
+const CARD_FX_COLORS := {
+	"elem_fire": "#FF5A26",
+	"fin_meteor_storm": "#FF6A2A",
+	"elem_ice": "#7AA7FF",
+	"elem_poison": "#36C85A",
+	"elem_acid": "#8EE026",
+	"elem_volt": "#F5C818",
+	"dmg_chain_jump": "#F5C818",
+	"elem_oil": "#3B3530",
+	"elem_heavy": "#7A4FD8",
+	"elem_charm": "#E84CA8",
+	"elem_fragile": "#F29938",
+	"elem_catalyze": "#FF8F33",
+	"force_attract": "#6E3BC2",
+	"force_repel": "#489CE8",
+	"force_vortex": "#844AD4",
+	"dmg_grind_field": "#C0356B",
+	"fin_omega_beam": "#FF5CE0",
+	"fin_super_nuke": "#FFBF26",
+}
+
+
+static func resolve_multi_vfx(card_ids: Array) -> Dictionary:
+	var flags: int = 0
+	var colors: Array[Color] = []
+	var seen_hex: Dictionary = {}
+	for raw_cid in card_ids:
+		var cid := str(raw_cid)
+		if CARD_FX_FLAGS.has(cid):
+			flags |= int(CARD_FX_FLAGS[cid])
+		if CARD_FX_COLORS.has(cid) and colors.size() < 4:
+			var hex := str(CARD_FX_COLORS[cid])
+			if not seen_hex.has(hex):
+				seen_hex[hex] = true
+				colors.append(Color.html(hex))
+	return {
+		"fx_flags": flags,
+		"fx_colors": colors,
+		"bomb_urgency": 0.0,
+	}
+
+
 const RARITY_ORDER := {
 	"common": 0,
 	"uncommon": 1,
