@@ -67,11 +67,11 @@ const CARD_FX_COLORS := {
 	"elem_fire": "#FF5A26",
 	"fin_meteor_storm": "#FF6A2A",
 	"elem_ice": "#7AA7FF",
-	"elem_poison": "#36C85A",
+	"elem_poison": "#24E04E",
 	"elem_acid": "#8EE026",
 	"elem_volt": "#F5C818",
 	"dmg_chain_jump": "#F5C818",
-	"elem_oil": "#3B3530",
+	"elem_oil": "#14151B",
 	"elem_heavy": "#7A4FD8",
 	"elem_charm": "#E84CA8",
 	"elem_fragile": "#F29938",
@@ -82,6 +82,8 @@ const CARD_FX_COLORS := {
 	"dmg_grind_field": "#C0356B",
 	"fin_omega_beam": "#FF5CE0",
 	"fin_super_nuke": "#FFBF26",
+	"kin_homing": "#C84BFF",
+	"dmg_delayed_detonate": "#16161C",
 }
 
 

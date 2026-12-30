@@ -12,6 +12,7 @@ signal ingredient_tossed(slot_idx: int, item_id: String)
 signal cup_shaken(compiled_product: Dictionary, cocktail_name: String, cup_index: int)
 signal shot_fired(slot_indices: Array)
 signal hook_triggered(hook_kind: String, payload_slots: Array)
+signal bullet_effect_hit(world_pos: Vector2, fx_flags: int, enemy: Node)
 
 var catalog: InfiniteFirepowerCatalog
 var runtime: InfiniteFirepowerShakerRuntime
@@ -776,6 +777,7 @@ func _make_entity_dict(
 		"grind_timer": 0.12,
 		"trail_timer": 0.22,
 		"bomb_timer": 0.8,
+		"bomb_fuse_total": 0.8,
 		"bomb_exploded": false,
 		"proximity_fired": false,
 		"clone_fire_timer": 0.0,
@@ -948,13 +950,37 @@ func _attach_card_to_target(target: Dictionary, cid: String, power_mult: float, 
 		if cid == "kin_pinball":
 			ent["bounces_left"] = maxi(int(ent["bounces_left"]), int(round(float(p.get("bounces", 6)) * power_mult)))
 		elif cid == "kin_pierce":
-			ent["pierce_left"] = maxi(int(ent["pierce_left"]), int(p.get("pierce_count", 99)))
+			var p_cnt := maxi(int(ent["pierce_left"]), int(p.get("pierce_count", 99)))
+			ent["pierce_left"] = p_cnt
+			var p_bn: Variant = ent.get("node", null)
+			if p_bn != null and is_instance_valid(p_bn):
+				(p_bn as Bullet).pierce_left = p_cnt
+				(p_bn as Node).set_meta("pierce_left", p_cnt)
 		elif cid == "kin_time_freeze":
 			ent["frozen_timer"] = float(p.get("freeze_duration", 0.45))
 		elif cid == "geo_compress":
-			ent["scale"] = clampf(float(p.get("target_scale", 0.55)), 0.35, 3.0)
-			ent["radius"] = maxf(6.0, float(ent["base_radius"]) * float(ent["scale"]))
+			var c_scale := clampf(float(p.get("target_scale", 0.42)), 0.35, 0.55)
+			ent["scale"] = c_scale
+			ent["radius"] = maxf(5.0, float(ent["base_radius"]) * c_scale)
 			ent["damage_mult"] = minf(max_damage_mult, float(ent["damage_mult"]) * float(p.get("damage_mult", 2.4)) * (1.0 + 0.5 * (power_mult - 1.0)))
+			var c_fx: Dictionary = ent.get("liquid_fx", {})
+			c_fx["fx_scale"] = c_scale
+			c_fx["metaball_scale"] = c_scale
+			c_fx["is_compress"] = true
+			var c_bn: Variant = ent.get("node", null)
+			if c_bn != null and is_instance_valid(c_bn):
+				(c_bn as Bullet).radius = float(ent["radius"])
+				(c_bn as Node).set_meta("fx_scale", c_scale)
+				(c_bn as Node).set_meta("is_compress", true)
+				(c_bn as Node).set_meta("liquid_fx", c_fx)
+		elif cid == "dmg_delayed_detonate":
+			var fuse := maxf(0.15, float(p.get("fuse_time", 0.8)))
+			ent["bomb_timer"] = fuse
+			ent["bomb_fuse_total"] = fuse
+			(ent["liquid_fx"] as Dictionary)["fuse_ratio"] = 1.0
+			var b_bn: Variant = ent.get("node", null)
+			if b_bn != null and is_instance_valid(b_bn):
+				(b_bn as Node).set_meta("fuse_ratio", 1.0)
 		elif cid == "life_nolla":
 			ent["lifetime"] = minf(float(ent["lifetime"]), float(ent["age"]) + float(p.get("target_lifetime", 0.05)))
 			if _entity_has_comp(ent, "dmg_delayed_detonate") and not bool(ent["bomb_exploded"]):
@@ -1352,14 +1378,20 @@ func _step_entity_components(ent: Dictionary, delta: float, enemies: Array) -> v
 			"dmg_delayed_detonate":
 				if not bool(ent["bomb_exploded"]):
 					ent["bomb_timer"] = float(ent["bomb_timer"]) - delta
-					var urgency := clampf(1.0 - float(ent["bomb_timer"]) / 0.8, 0.0, 1.0)
+					var fuse_total := maxf(0.15, float(ent.get("bomb_fuse_total", 0.8)))
+					var fuse_ratio := clampf(float(ent["bomb_timer"]) / fuse_total, 0.0, 1.0)
+					var urgency := 1.0 - fuse_ratio
 					(ent["liquid_fx"] as Dictionary)["bomb_urgency"] = urgency
+					(ent["liquid_fx"] as Dictionary)["fuse_ratio"] = fuse_ratio
 					var bn: Variant = ent.get("node", null)
 					if bn != null and is_instance_valid(bn):
 						(bn as Node).set_meta("bomb_urgency", urgency)
+						(bn as Node).set_meta("fuse_ratio", fuse_ratio)
 					if float(ent["bomb_timer"]) <= 0.0:
 						ent["bomb_exploded"] = true
-						_trigger_aoe_damage(pos, float(p.get("radius", 150.0)), float(p.get("damage", 58.0)) * pm, 280.0, Color.html("#FFB199"), ent, enemies)
+						_emit_effect_hit(pos, LiquidFxProfile.FX_BOMB, null)
+						_trigger_aoe_damage(pos, float(p.get("radius", 150.0)), float(p.get("damage", 58.0)) * pm, 280.0, Color.html("#FF5A26"), ent, enemies)
+						ent["alive"] = false
 			"geo_spiral":
 				ent["spiral_timer"] = float(ent["spiral_timer"]) - delta
 				if float(ent["spiral_timer"]) <= 0.0 and int(ent["depth"]) < max_recursion_depth:
@@ -1398,6 +1430,9 @@ func _resolve_ray_entity(ent: Dictionary, enemies: Array) -> void:
 				_apply_element_to_enemy(e, str(elem), ent, enemies)
 			_fire_entity_hooks(ent, "on_hit", e, null, enemies)
 			_emit_liquid_splash((e as Enemy).global_position, (end_pos - origin).normalized(), 650.0, r, ent, e)
+			var ray_fx_flags := int((ent.get("liquid_fx", {}) as Dictionary).get("fx_flags", 0))
+			if ray_fx_flags != 0:
+				_emit_effect_hit((e as Enemy).global_position, ray_fx_flags, e, (end_pos - origin))
 	if hit_any:
 		_fire_entity_hooks(ent, "on_land", null, null, enemies)
 
@@ -1412,6 +1447,7 @@ func _emit_liquid_splash(hit_pos: Vector2, dir: Vector2, speed: float, radius: f
 	var col: Color = source.get("color", Color(0.5, 0.85, 1.0, 1.0)) if not source.is_empty() else Color(0.5, 0.85, 1.0, 1.0)
 	var fx_call := {
 		"tint": col,
+		"fx_flags": int(fx_src.get("fx_flags", 0)),
 		"splash_style": str(fx_src.get("splash_style", "droplet_splash")),
 		"splash_droplet_mul": float(fx_src.get("metaball_scale", 1.0)),
 		"crown_scale": float(fx_src.get("metaball_scale", 1.0)),
@@ -1420,6 +1456,18 @@ func _emit_liquid_splash(hit_pos: Vector2, dir: Vector2, speed: float, radius: f
 	var epos := enemy.global_position if enemy != null and is_instance_valid(enemy) else Vector2.ZERO
 	var er := enemy.radius if enemy != null and is_instance_valid(enemy) else 0.0
 	liquid_field.spawn_fx_splash(hit_pos, dir if dir.length_squared() > 0.01 else Vector2.RIGHT, speed, radius, fx_call, epos, er)
+
+
+func _emit_effect_hit(hit_pos: Vector2, fx_flags: int, enemy: Node, bullet_dir: Vector2 = Vector2.RIGHT) -> void:
+	if fx_flags == 0:
+		return
+	var dir := bullet_dir.normalized() if bullet_dir.length_squared() > 0.001 else Vector2.RIGHT
+	bullet_effect_hit.emit(hit_pos, fx_flags, enemy)
+	if liquid_field != null and is_instance_valid(liquid_field):
+		if liquid_field.has_method("spawn_enemy_hit_fx"):
+			liquid_field.call("spawn_enemy_hit_fx", hit_pos, fx_flags, dir)
+		elif liquid_field.has_method("notify_effect_hit"):
+			liquid_field.call("notify_effect_hit", hit_pos, fx_flags, enemy)
 
 
 func _check_entity_hits(ent: Dictionary, enemies: Array) -> void:
@@ -1464,6 +1512,9 @@ func _check_entity_hits(ent: Dictionary, enemies: Array) -> void:
 		if _entity_has_comp(ent, "meta_contagion"):
 			_spread_contagion(e, ent, enemies)
 		_emit_liquid_splash(pos, (ent["vel"] as Vector2).normalized(), (ent["vel"] as Vector2).length(), r, ent, e)
+		var hit_fx_flags := int((ent.get("liquid_fx", {}) as Dictionary).get("fx_flags", 0))
+		if hit_fx_flags != 0:
+			_emit_effect_hit(e.global_position, hit_fx_flags, e, (ent["vel"] as Vector2))
 
 		_fire_entity_hooks(ent, "on_hit", e, null, enemies)
 

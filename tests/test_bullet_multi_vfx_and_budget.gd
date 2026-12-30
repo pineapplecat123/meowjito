@@ -122,3 +122,81 @@ func test_vfx_lod_level_scales_with_active_bullet_count() -> void:
 	eng._sync_vfx_lod()
 	assert_eq(eng.get_vfx_lod_level(), 2, ">80 bullets enters LOD 2")
 	eng._entities.clear()
+
+
+func test_kin_pierce_passes_through_multiple_enemies_and_emits_effect_hit() -> void:
+	var run := CombatRun.new()
+	add_child_autofree(run)
+	run.enter_infinite_firepower(51)
+	run.if_runtime.animated_transitions = false
+	var hit_events: Array = []
+	run.if_engine.bullet_effect_hit.connect(func(wp: Vector2, flags: int, en: Node) -> void:
+		hit_events.append({"pos": wp, "flags": flags, "enemy": en})
+	)
+	var e1 := Enemy.new()
+	e1.setup(run.balance, run._player, run._player.global_position + Vector2(90, 0))
+	e1.max_hp = 500.0
+	e1.hp = 500.0
+	run._entities.add_child(e1)
+	var e2 := Enemy.new()
+	e2.setup(run.balance, run._player, run._player.global_position + Vector2(180, 0))
+	e2.max_hp = 500.0
+	e2.hp = 500.0
+	run._entities.add_child(e2)
+	run.if_engine.enemies_provider = func() -> Array: return [e1, e2]
+
+	var cards: Array[String] = ["car_linear", "kin_pierce", "elem_fire", "elem_fragile"]
+	run.if_runtime.set_cup_cards(cards)
+	run.if_engine.cast_now()
+	assert_false(run.if_engine._entities.is_empty())
+	var ent: Dictionary = run.if_engine._entities[0]
+	assert_gte(int(ent["pierce_left"]), 99, "kin_pierce sets pierce_left >= 99")
+	ent["vel"] = Vector2(560.0, 0.0)
+	ent["pos"] = run._player.global_position + Vector2(20, 0)
+
+	for _i in range(25):
+		run.if_engine._physics_process(1.0 / 60.0)
+	assert_true(bool(ent["alive"]), "piercing bullet survives hitting two enemies")
+	assert_lt(e1.hp, 500.0, "first enemy damaged")
+	assert_lt(e2.hp, 500.0, "second enemy behind first also damaged by pierce")
+	assert_gte(hit_events.size(), 2, "bullet_effect_hit emitted for each struck enemy")
+	var expected_flags := LiquidFxProfile.FX_PIERCE | LiquidFxProfile.FX_FIRE | LiquidFxProfile.FX_FRAGILE
+	assert_eq(int(hit_events[0]["flags"]), expected_flags)
+
+
+func test_geo_compress_shrinks_bullet_node_and_fx_scale() -> void:
+	var run := CombatRun.new()
+	add_child_autofree(run)
+	run.enter_infinite_firepower(52)
+	run.if_runtime.animated_transitions = false
+	var cards: Array[String] = ["car_linear", "geo_compress"]
+	run.if_runtime.set_cup_cards(cards)
+	run.if_engine.cast_now()
+	var ent: Dictionary = run.if_engine._entities[0]
+	var b_node: Bullet = ent["node"]
+	assert_lte(float(ent["scale"]), 0.55)
+	assert_lte(float(b_node.get_meta("fx_scale", 1.0)), 0.55, "Bullet fx_scale shrunk for geo_compress")
+	assert_true(bool(b_node.get_meta("is_compress", false)), "Bullet meta marks is_compress=true")
+	assert_lt(b_node.radius, float(ent["base_radius"]) * 0.65, "Bullet radius visibly smaller")
+
+
+func test_timed_bomb_detonates_and_clears_when_fuse_burns_out() -> void:
+	var run := CombatRun.new()
+	add_child_autofree(run)
+	run.enter_infinite_firepower(53)
+	run.if_runtime.animated_transitions = false
+	var bomb_hits: Array = []
+	run.if_engine.bullet_effect_hit.connect(func(_wp: Vector2, flags: int, _en: Node) -> void:
+		if (flags & LiquidFxProfile.FX_BOMB) != 0:
+			bomb_hits.append(flags)
+	)
+	var cards: Array[String] = ["car_linear", "dmg_delayed_detonate"]
+	run.if_runtime.set_cup_cards(cards)
+	run.if_engine.cast_now()
+	var ent: Dictionary = run.if_engine._entities[0]
+	ent["vel"] = Vector2.ZERO
+	for _i in range(60):
+		run.if_engine._physics_process(1.0 / 60.0)
+	assert_true(bool(ent["bomb_exploded"]), "bomb detonated after fuse")
+	assert_false(bool(ent["alive"]), "bomb bullet cleared on detonation")
+	assert_gte(bomb_hits.size(), 1, "FX_BOMB detonation event emitted")
