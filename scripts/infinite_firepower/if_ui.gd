@@ -183,9 +183,15 @@ func _rebind_external_motion() -> void:
 	if not _external_motion_active():
 		return
 	var cat: Node = _motion_cat if _motion_cat != null and is_instance_valid(_motion_cat) else null
-	(_hud_motion as IFHudMotion).bind_controls(get_slot_chips(),
+	var motion := _hud_motion as IFHudMotion
+	motion.bind_controls(get_slot_chips(),
 		[get_logic_row_chips(0), get_logic_row_chips(1)],
 		_shaker_icon, _cocktail_label, _ammo_bar, cat)
+	if _wiring_lane != null and is_instance_valid(_wiring_lane):
+		var holders: Array = []
+		for slot in _cup_chips:
+			holders.append(slot["holder"])
+		motion.set_slot_logic_graph(get_slot_logic_graph(), _wiring_lane, holders)
 
 
 func _external_motion_active() -> bool:
@@ -760,8 +766,6 @@ func _on_cup_load_started(_cup_index: int) -> void:
 		_energy.queue_redraw()
 	if _wire_overlay != null and is_instance_valid(_wire_overlay):
 		_sync_wire_geometry()
-		if _wire_overlay.has_method("play_shake_energize"):
-			_wire_overlay.call("play_shake_energize")
 	_bound_key = ""
 	_shake_time = 0.0
 	if _title_tween != null and _title_tween.is_valid():
@@ -823,6 +827,8 @@ func _on_cup_shaken(_product: Dictionary, cocktail_name: String, cup_index: int)
 	_title_tween.tween_callback(func() -> void: _title_transitioning = false)
 
 	if not _external_motion_active():
+		if _wire_overlay != null and is_instance_valid(_wire_overlay) and _wire_overlay.has_method("play_shake_energize"):
+			_wire_overlay.call("play_shake_energize")
 		_ding.position = _shaker_icon.global_position - _root.global_position + Vector2(8, -30)
 		_ding.visible = true
 		_ding.modulate.a = 1.0

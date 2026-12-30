@@ -1060,7 +1060,7 @@ func _draw_ding(r: Rect2, t: float, p: float) -> void:
 	var pop := _ease(t / 0.17)
 	var size_now := maxi(1, int(round(float(fs) * lerpf(0.5, 1.0, pop))))
 	var tw := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, size_now).x
-	var pos := Vector2(r.end.x + 4.0 * u, r.position.y + 4.0 * u)
+	var pos := Vector2(maxf(4.0 * u, r.position.x + minf(r.size.x * 0.45, maxf(0.0, r.size.x - tw - 12.0 * u))), r.position.y - 2.0 * u)
 	if pos.x + tw > size.x:
 		pos.x = maxf(0.0, size.x - tw - 2.0 * u)
 	if pos.y - float(size_now) < 0.0:
