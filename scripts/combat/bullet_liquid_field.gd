@@ -1762,6 +1762,58 @@ func density_lod(bullet_count: int) -> Dictionary:
 	}
 
 
+const VFX_LOD1_THRESHOLD := 40
+const VFX_LOD2_THRESHOLD := 80
+const LOD2_HIT_SAMPLE_STRIDE := 3
+const LOD2_MAX_HIT_SPAWNS_PER_FRAME := 4
+const LOD2_MAX_SPLASH_DROPS := 36
+const LOD2_MAX_SPLASH_CORES := 8
+const LOD2_MAX_SPLASH_RINGS := 10
+
+var _external_vfx_lod_level: int = -1
+var _lod2_hit_counter: int = 0
+var _lod2_frame_id: int = -1
+var _lod2_frame_spawns: int = 0
+var lod2_sampled_skips: int = 0
+
+
+static func compute_auto_vfx_lod(bullet_count: int) -> int:
+	if bullet_count > VFX_LOD2_THRESHOLD:
+		return 2
+	if bullet_count > VFX_LOD1_THRESHOLD:
+		return 1
+	return 0
+
+
+func set_vfx_lod_level(level: int) -> void:
+	if level < 0:
+		_external_vfx_lod_level = -1
+	else:
+		_external_vfx_lod_level = clampi(level, 0, 2)
+
+
+func get_vfx_lod_level() -> int:
+	var auto_level := compute_auto_vfx_lod(_last_active_bullets)
+	if _external_vfx_lod_level >= 0:
+		return maxi(_external_vfx_lod_level, auto_level)
+	return auto_level
+
+
+func _should_sample_hit_splash() -> bool:
+	if get_vfx_lod_level() < 2:
+		return true
+	var frame_id := Engine.get_process_frames()
+	if frame_id != _lod2_frame_id:
+		_lod2_frame_id = frame_id
+		_lod2_frame_spawns = 0
+	_lod2_hit_counter += 1
+	if ((_lod2_hit_counter - 1) % LOD2_HIT_SAMPLE_STRIDE != 0) or _lod2_frame_spawns >= LOD2_MAX_HIT_SPAWNS_PER_FRAME:
+		lod2_sampled_skips += 1
+		return false
+	_lod2_frame_spawns += 1
+	return true
+
+
 func get_fx_stats() -> Dictionary:
 	return {
 		"active_bullets": _last_active_bullets,
@@ -1773,6 +1825,10 @@ func get_fx_stats() -> Dictionary:
 		"aura_count": _overlay_fx_auras.size(),
 		"engine_fx_count": overlay_engine_fx_count,
 		"density_lod": _last_density_lod.duplicate(),
+		"vfx_lod_level": get_vfx_lod_level(),
+		"lod2_sampled_skips": lod2_sampled_skips,
+		"fx_batch_2d_stats": _fx_batch_2d.last_draw_stats.duplicate() if _fx_batch_2d != null and is_instance_valid(_fx_batch_2d) else {},
+		"fx_batch_ov_stats": _fx_batch_ov.last_draw_stats.duplicate() if _fx_batch_ov != null and is_instance_valid(_fx_batch_ov) else {},
 	}
 
 
@@ -1802,6 +1858,8 @@ func _apply_fx_skin(skin: PackedFloat32Array, fx: Dictionary, seed_id: int) -> P
 
 func _append_splash_ring(ring: Dictionary) -> void:
 	var cap := maxi(1, max_active_splash_rings)
+	if get_vfx_lod_level() >= 2:
+		cap = mini(cap, LOD2_MAX_SPLASH_RINGS)
 	while _splash_rings.size() >= cap:
 		_splash_rings.remove_at(0)
 	_splash_rings.append(ring)
@@ -1817,6 +1875,8 @@ func spawn_fx_splash(
 	enemy_pos: Vector2 = Vector2.ZERO,
 	enemy_r: float = 0.0
 ) -> void:
+	if not _should_sample_hit_splash():
+		return
 	var resolved_fx := fx
 	var cup_fx := _resolve_active_cup_fx()
 	if resolved_fx.is_empty():
@@ -1840,7 +1900,7 @@ func spawn_fx_splash(
 		nrm = -dir
 	nrm = nrm.normalized()
 	var inward := style == "inward_suction" or style == "spiral_suction"
-	var count := clampi(int(round((6.0 + 4.0 * s) * d_mul)), 2, 16)
+	var count := clampi(int(round((6.0 + 4.0 * s) * d_mul)), 2, 4 if get_vfx_lod_level() >= 2 else 16)
 	if low_cost_mode:
 		_spawn_natural_splash(hit_pos, dir, count, base, 320.0 + 330.0 * s, col, false, nrm, 0.0,
 			inward, style == "spiral_swirl" or style == "spiral_vortex" or style == "spiral_suction")
@@ -1951,6 +2011,8 @@ func _spawn_natural_splash(origin: Vector2, axis: Vector2, count: int, base: flo
 
 func _add_splash_drop(pos: Vector2, vel: Vector2, r0: float, life: float, col: Color, wall: bool, wn: Vector2, wd: float) -> void:
 	var drop_cap := mini(SPLASH_MAX_DROPS, maxi(4, max_active_splashes))
+	if get_vfx_lod_level() >= 2:
+		drop_cap = mini(drop_cap, LOD2_MAX_SPLASH_DROPS)
 	if _splashes.size() >= drop_cap:
 		# Drop the oldest (most faded) droplet to keep the cap.
 		var oi := 0
@@ -1972,6 +2034,8 @@ func _add_splash_drop(pos: Vector2, vel: Vector2, r0: float, life: float, col: C
 
 func _add_splash_core(pos: Vector2, r0: float, life: float, col: Color, wall: bool, wn: Vector2) -> void:
 	var core_cap := maxi(2, max_active_splash_cores)
+	if get_vfx_lod_level() >= 2:
+		core_cap = mini(core_cap, LOD2_MAX_SPLASH_CORES)
 	while _splash_cores.size() >= core_cap:
 		_splash_cores.remove_at(0)
 	var core := {"pos": pos, "r0": r0, "age": 0.0, "life": life, "color": col,
@@ -1989,10 +2053,12 @@ func _add_splash_core(pos: Vector2, r0: float, life: float, col: Color, wall: bo
 func spawn_wall_splash(impact: Vector2, wn: Vector2, wd: float, speed: float, radius: float, col: Color) -> void:
 	if wn.length_squared() < 0.0001:
 		return
+	if not _should_sample_hit_splash():
+		return
 	wn = wn.normalized()
 	var tang := Vector2(-wn.y, wn.x)
 	var s := _splash_scale(speed, radius)
-	var n := clampi(int(round(7.0 + 5.0 * s)), 8, 20)
+	var n := clampi(int(round(7.0 + 5.0 * s)), 3 if get_vfx_lod_level() >= 2 else 8, 4 if get_vfx_lod_level() >= 2 else 20)
 	var base := maxf(radius, 4.0)
 	var origin := wn * (wd + wall_flush_margin) + tang * impact.dot(tang)
 	if low_cost_mode:
@@ -2022,7 +2088,8 @@ func spawn_enemy_splash(hit_pos: Vector2, dir: Vector2, speed: float, radius: fl
 	var cup_fx := _resolve_active_cup_fx()
 	if bool(cup_fx.get("has_fx", false)):
 		spawn_fx_splash(hit_pos, dir, speed, radius, cup_fx, enemy_pos, enemy_r)
-		splash_enemy_events += 1
+		return
+	if not _should_sample_hit_splash():
 		return
 	if dir.length_squared() < 0.0001:
 		dir = Vector2.RIGHT
@@ -2042,7 +2109,7 @@ func spawn_enemy_splash(hit_pos: Vector2, dir: Vector2, speed: float, radius: fl
 	var wn: Vector2 = wp.get("n", Vector2.ZERO)
 	var wd: float = float(wp.get("d", 0.0))
 	if low_cost_mode:
-		var natural_count := clampi(int(round(7.0 + 4.0 * s)), 7, 18)
+		var natural_count := clampi(int(round(7.0 + 4.0 * s)), 3 if get_vfx_lod_level() >= 2 else 7, 4 if get_vfx_lod_level() >= 2 else 18)
 		_spawn_natural_splash(hit_pos, dir, natural_count, base, 320.0 + 330.0 * s, col, has_wall, wn, wd)
 	else:
 		# Forward-deflected spray: momentum glances off the target surface to both sides.
@@ -3239,7 +3306,10 @@ class _OverlaySplashFx extends Node2D:
 const LOW_COST_MAX_BULLETS := 128
 var _lc_phase_serial := 0
 const LCRenderer = preload("res://scripts/combat/liquid_low_cost_renderer.gd")
+const FxBatchLayer = preload("res://scripts/combat/bullet_fx_batch_layer.gd")
 var _lc = null
+var _fx_batch_2d: BulletFxBatchLayer = null
+var _fx_batch_ov: BulletFxBatchLayer = null
 var _fx_cache: Dictionary = {} ## bullet id -> {"key": String, "fx": Dictionary}
 var fx_cache_hits: int = 0
 var fx_cache_misses: int = 0
@@ -3287,6 +3357,11 @@ func _apply_low_cost_visibility() -> void:
 			_ov_splash_rect.visible = false
 	elif _lc != null:
 		_lc.hide_all()
+	if not low_cost_mode:
+		if _fx_batch_2d != null and is_instance_valid(_fx_batch_2d):
+			_fx_batch_2d.clear_entries()
+		if _fx_batch_ov != null and is_instance_valid(_fx_batch_ov):
+			_fx_batch_ov.clear_entries()
 
 
 func _lc_renderer() -> LCRenderer:
@@ -3294,6 +3369,32 @@ func _lc_renderer() -> LCRenderer:
 		_lc = LCRenderer.new()
 		_lc.setup(self)
 	return _lc
+
+
+func _ensure_fx_batch_2d() -> BulletFxBatchLayer:
+	if _fx_batch_2d == null or not is_instance_valid(_fx_batch_2d):
+		_fx_batch_2d = FxBatchLayer.new()
+		_fx_batch_2d.name = "BulletFxBatch2D"
+		_fx_batch_2d.z_index = 2
+		add_child(_fx_batch_2d)
+	return _fx_batch_2d
+
+
+func _ensure_fx_batch_overlay() -> BulletFxBatchLayer:
+	if _fx_batch_ov == null or not is_instance_valid(_fx_batch_ov):
+		_fx_batch_ov = FxBatchLayer.new()
+		_fx_batch_ov.name = "BulletFxBatchOverlay"
+		_fx_batch_ov.z_index = 2
+		_ov_root.add_child(_fx_batch_ov)
+	return _fx_batch_ov
+
+
+func get_fx_batch_layer_2d() -> BulletFxBatchLayer:
+	return _fx_batch_2d
+
+
+func get_fx_batch_layer_overlay() -> BulletFxBatchLayer:
+	return _fx_batch_ov
 
 
 ## Cached LiquidFxProfile for a bullet. Also folds in the unified cup profile when
@@ -3307,6 +3408,14 @@ func _fx_cached(b: Bullet) -> Dictionary:
 		key += "|f" + str(b.get_meta("liquid_fx"))
 	if b.has_meta("cup_liquid_fx"):
 		key += "|m" + str(b.get_meta("cup_liquid_fx"))
+	if b.has_meta("fx_flags"):
+		key += "|ff" + str(b.get_meta("fx_flags"))
+	if b.has_meta("fx_colors"):
+		key += "|fc" + str(b.get_meta("fx_colors"))
+	if b.has_meta("bomb_urgency"):
+		key += "|bu" + str(b.get_meta("bomb_urgency"))
+	if b.has_meta("fx_scale"):
+		key += "|fs" + str(b.get_meta("fx_scale"))
 	var cup: Dictionary = {}
 	if has_method("_resolve_active_cup_fx"):
 		var cv: Variant = call("_resolve_active_cup_fx")
@@ -3324,8 +3433,100 @@ func _fx_cached(b: Bullet) -> Dictionary:
 		var merged: Variant = LiquidFxProfile.shared().call("merge_with_cup", fx, cup)
 		if merged is Dictionary:
 			fx = merged
+	fx = _merge_multi_fx_fields(b, fx, cup)
 	_fx_cache[id] = {"key": key, "fx": fx}
 	return fx
+
+
+## Safely extract and merge multi-effect fields from resolved fx, bullet.liquid_fx meta,
+## direct bullet metas (fx_flags / fx_colors / bomb_urgency / fx_scale), and active cup.
+## Supports both unified 15-bit fx_flags and 4-channel fx_body_mask/fx_deco_mask/fx_field_mask/fx_shape_mask.
+static func _merge_multi_fx_fields(b: Bullet, base_fx: Dictionary, cup: Dictionary) -> Dictionary:
+	var raw_meta: Dictionary = {}
+	if b != null and b.has_meta("liquid_fx"):
+		var mv: Variant = b.get_meta("liquid_fx")
+		if mv is Dictionary:
+			raw_meta = mv as Dictionary
+	var has_direct_meta := b != null and (
+		b.has_meta("fx_flags") or b.has_meta("fx_colors") or b.has_meta("bomb_urgency") or b.has_meta("fx_scale")
+	)
+	var has_any_new := has_direct_meta
+	if not has_any_new:
+		for src in [base_fx, raw_meta, cup]:
+			if src.is_empty():
+				continue
+			if src.has("fx_flags") or src.has("fx_body_mask") or src.has("fx_deco_mask") \
+				or src.has("fx_field_mask") or src.has("fx_shape_mask") \
+				or src.has("fx_colors") or src.has("fx_color_primary") \
+				or src.has("fx_color_secondary") or src.has("fx_scale") or src.has("bomb_urgency"):
+				has_any_new = true
+				break
+	if not has_any_new:
+		return base_fx
+	var out := base_fx.duplicate()
+	var flags := int(base_fx.get("fx_flags", 0)) | int(raw_meta.get("fx_flags", 0)) | int(cup.get("fx_flags", 0))
+	if b != null and b.has_meta("fx_flags"):
+		flags |= int(b.get_meta("fx_flags"))
+	var bm := int(base_fx.get("fx_body_mask", 0)) | int(raw_meta.get("fx_body_mask", 0)) | int(cup.get("fx_body_mask", 0))
+	var dm := int(base_fx.get("fx_deco_mask", 0)) | int(raw_meta.get("fx_deco_mask", 0)) | int(cup.get("fx_deco_mask", 0))
+	var fm := int(base_fx.get("fx_field_mask", 0)) | int(raw_meta.get("fx_field_mask", 0)) | int(cup.get("fx_field_mask", 0))
+	var sm := int(base_fx.get("fx_shape_mask", 0)) | int(raw_meta.get("fx_shape_mask", 0)) | int(cup.get("fx_shape_mask", 0))
+	var unpacked := FxBatchLayer.unpack_fx_masks({
+		"fx_flags": flags,
+		"fx_body_mask": bm,
+		"fx_deco_mask": dm,
+		"fx_field_mask": fm,
+		"fx_shape_mask": sm,
+	})
+	out["fx_flags"] = int(unpacked["fx_flags"])
+	out["fx_body_mask"] = int(unpacked["body_mask"])
+	out["fx_deco_mask"] = int(unpacked["deco_mask"])
+	out["fx_field_mask"] = int(unpacked["field_mask"])
+	out["fx_shape_mask"] = int(unpacked["shape_mask"])
+
+	# Colors: prefer direct bullet meta -> raw liquid_fx meta -> resolved base_fx -> cup
+	var fx_colors: Variant = null
+	if b != null and b.has_meta("fx_colors"):
+		fx_colors = b.get_meta("fx_colors")
+	elif raw_meta.has("fx_colors"):
+		fx_colors = raw_meta.get("fx_colors")
+	elif base_fx.has("fx_colors"):
+		fx_colors = base_fx.get("fx_colors")
+	elif cup.has("fx_colors"):
+		fx_colors = cup.get("fx_colors")
+	if fx_colors != null:
+		out["fx_colors"] = fx_colors
+
+	for ck in ["fx_color_primary", "fx_color_secondary"]:
+		if raw_meta.has(ck):
+			out[ck] = raw_meta[ck]
+		elif base_fx.has(ck):
+			out[ck] = base_fx[ck]
+		elif cup.has(ck):
+			out[ck] = cup[ck]
+
+	var fx_scale := 1.0
+	if b != null and b.has_meta("fx_scale"):
+		fx_scale = float(b.get_meta("fx_scale"))
+	elif raw_meta.has("fx_scale"):
+		fx_scale = float(raw_meta.get("fx_scale", 1.0))
+	elif base_fx.has("fx_scale"):
+		fx_scale = float(base_fx.get("fx_scale", 1.0))
+	elif cup.has("fx_scale"):
+		fx_scale = float(cup.get("fx_scale", 1.0))
+	out["fx_scale"] = clampf(fx_scale, 0.45, 2.2)
+
+	var urgency := 0.0
+	if b != null and b.has_meta("bomb_urgency"):
+		urgency = float(b.get_meta("bomb_urgency"))
+	elif raw_meta.has("bomb_urgency"):
+		urgency = float(raw_meta.get("bomb_urgency", 0.0))
+	elif base_fx.has("bomb_urgency"):
+		urgency = float(base_fx.get("bomb_urgency", 0.0))
+	elif cup.has("bomb_urgency"):
+		urgency = float(cup.get("bomb_urgency", 0.0))
+	out["bomb_urgency"] = clampf(urgency, 0.0, 1.0)
+	return out
 
 
 func _prune_fx_cache(live_ids: Dictionary) -> void:
@@ -3516,6 +3717,8 @@ func _sync_field_low_cost(delta: float) -> void:
 			_rect.visible = false
 		if _lc != null and _lc.mm_2d != null and is_instance_valid(_lc.mm_2d):
 			_lc.mm_2d.visible = false
+		if _fx_batch_2d != null and is_instance_valid(_fx_batch_2d):
+			_fx_batch_2d.clear_entries()
 		return
 	_draw_low_cost_2d(bullets)
 
@@ -3557,9 +3760,61 @@ func _detect_wall_impacts_low_cost(bullets: Array[Bullet]) -> void:
 			_wall_armed.erase(k)
 
 
-func _lc_bullet_item(b: Bullet, pos: Vector2, angle: float, radius: float, alpha: float, fx: Dictionary) -> Dictionary:
+func _resolve_bullet_cocktail(b: Bullet, fx: Dictionary) -> Dictionary:
+	var has_cocktail_data := fx.has("fx_colors") or fx.has("fx_color_primary") or fx.has("fx_color_secondary")
+	if not has_cocktail_data:
+		var base_meta := _bullet_fx_meta(b, fx)
+		var base_tint := _palette_bullet_tint(fx.get("tint", b.color), base_meta)
+		return {
+			"primary": base_tint,
+			"secondary": base_tint,
+			"accent": base_tint,
+			"has_multi": false,
+			"color_count": 0,
+			"raw_tint": _is_default_water_tint(fx.get("tint", b.color), base_meta),
+		}
+	var cocktail := FxBatchLayer.resolve_cocktail_colors(
+		fx.get("fx_colors", []),
+		fx.get("fx_color_primary", null),
+		fx.get("fx_color_secondary", null),
+		IFUITheme.palette_color("bullet_primary", IFUITheme.CRIMSON)
+	)
+	cocktail["raw_tint"] = true
+	return cocktail
+
+
+func _build_fx_batch_entry(b: Bullet, pos: Vector2, dir: Vector2, radius: float, alpha: float, fx: Dictionary, cocktail: Dictionary) -> Dictionary:
+	var bm := int(fx.get("fx_body_mask", 0))
+	var dm := int(fx.get("fx_deco_mask", 0))
+	var fm := int(fx.get("fx_field_mask", 0))
+	var sm := int(fx.get("fx_shape_mask", 0))
+	var color_count := int(cocktail.get("color_count", 0))
+	if (bm | dm | fm | sm) == 0 and color_count < 3:
+		return {}
+	return {
+		"pos": pos,
+		"dir": dir,
+		"radius": radius,
+		"body_mask": bm,
+		"deco_mask": dm,
+		"field_mask": fm,
+		"shape_mask": sm,
+		"primary": cocktail["primary"],
+		"secondary": cocktail["secondary"],
+		"accent": cocktail["accent"],
+		"has_multi": bool(cocktail.get("has_multi", false)),
+		"color_count": color_count,
+		"fx_scale": clampf(float(fx.get("fx_scale", 1.0)), 0.45, 2.2),
+		"bomb_urgency": clampf(float(fx.get("bomb_urgency", 0.0)), 0.0, 1.0),
+		"seed": b.get_instance_id(),
+		"alpha": alpha,
+	}
+
+
+func _lc_bullet_item(b: Bullet, pos: Vector2, angle: float, radius: float, alpha: float, fx: Dictionary, cocktail_override: Dictionary = {}) -> Dictionary:
 	var st: Dictionary = _vis.get(b.get_instance_id(), {})
 	var shape: Dictionary = st.get("shape", {"variant": 0, "side": 1.0, "along": 1.0})
+	var cocktail := cocktail_override if not cocktail_override.is_empty() else _resolve_bullet_cocktail(b, fx)
 	return {
 		"pos": pos,
 		"angle": angle,
@@ -3567,10 +3822,12 @@ func _lc_bullet_item(b: Bullet, pos: Vector2, angle: float, radius: float, alpha
 		"sy": radius * float(shape.get("sy", shape["side"])),
 		"screen_axes": true,
 		"variant": 0,
-		"tint": _palette_bullet_tint(fx.get("tint", b.color), _bullet_fx_meta(b, fx)),
+		"tint": cocktail["primary"],
+		"secondary_tint": cocktail["secondary"],
+		"has_multi_fx": bool(cocktail.get("has_multi", false)),
 		"rim": fx.get("rim_color", Color(0.85, 0.97, 1.0)),
 		"alpha": alpha,
-		"raw_tint": _is_default_water_tint(fx.get("tint", b.color), _bullet_fx_meta(b, fx)),
+		"raw_tint": bool(cocktail.get("raw_tint", false)),
 	}
 
 
@@ -3676,6 +3933,8 @@ func _draw_low_cost_2d(bullets: Array[Bullet]) -> void:
 			float(d.get("opacity", 1.0)), d["color"], LCRenderer.variant_for_wobble(bead_age, bead_phase)))
 	var lod_r: float = float(_last_density_lod["radius_mul"])
 	var lod_a: float = float(_last_density_lod["opacity_mul"])
+	var vfx_lod := get_vfx_lod_level()
+	var fx_entries: Array = []
 	var n := 0
 	for b in bullets:
 		if n >= LOW_COST_MAX_BULLETS:
@@ -3683,12 +3942,22 @@ func _draw_low_cost_2d(bullets: Array[Bullet]) -> void:
 		var fx := _fx_cached(b)
 		var st: Dictionary = _vis.get(b.get_instance_id(), {})
 		var dir: Vector2 = st.get("dir", Vector2.RIGHT)
-		var vis_r := clampf(b.liquid_visual_radius() * float(fx.get("metaball_scale", 1.0)) * lod_r, 3.0, MAX_VISUAL_RADIUS)
+		var fx_scl := clampf(float(fx.get("fx_scale", 1.0)), 0.45, 2.2)
+		var vis_r := clampf(b.liquid_visual_radius() * float(fx.get("metaball_scale", 1.0)) * fx_scl * lod_r, 3.0, MAX_VISUAL_RADIUS)
 		var op := clampf(b.liquid_opacity() * float(fx.get("opacity_mul", 1.0)) * lod_a, 0.08, 1.0)
-		items.append(_lc_bullet_item(b, to_local(b.global_position), dir.angle(), vis_r, op, fx))
+		var local_pos := to_local(b.global_position)
+		var cocktail := _resolve_bullet_cocktail(b, fx)
+		items.append(_lc_bullet_item(b, local_pos, dir.angle(), vis_r, op, fx, cocktail))
+		var entry := _build_fx_batch_entry(b, local_pos, dir, vis_r, op, fx, cocktail)
+		if not entry.is_empty():
+			fx_entries.append(entry)
 		n += 1
 	_last_rendered_metaballs = n
 	low_cost_drawn_instances = lc.upload(lc.mm_2d, items)
+	if not fx_entries.is_empty():
+		_ensure_fx_batch_2d().set_entries(fx_entries, vfx_lod, _fx_time)
+	elif _fx_batch_2d != null and is_instance_valid(_fx_batch_2d):
+		_fx_batch_2d.clear_entries()
 	if _rect != null:
 		_rect.visible = false
 
@@ -3779,6 +4048,8 @@ func _update_overlay_low_cost() -> void:
 		var bead_phase := fposmod(dd.angle(), TAU)
 		items.append(_lc_drop_item(prd["screen"], _screen_dir(jd, dd).angle(), _drop_radius(d) * scd, _lc_bead_stretch(bead_age, bead_phase),
 			float(d.get("opacity", 1.0)), d["color"], LCRenderer.variant_for_wobble(bead_age, bead_phase)))
+	var vfx_lod := get_vfx_lod_level()
+	var fx_entries: Array = []
 	var tether_nodes: Array = []
 	for ci in mini(candidates.size(), LOW_COST_MAX_BULLETS):
 		var cand: Dictionary = candidates[ci]
@@ -3791,13 +4062,18 @@ func _update_overlay_low_cost() -> void:
 		if dir.length_squared() < 0.0001:
 			dir = Vector2.from_angle(b.rotation)
 		dir = dir.normalized()
-		var vis_r := clampf(b.liquid_visual_radius() * float(fx.get("metaball_scale", 1.0)) * lod_r, 3.0, MAX_VISUAL_RADIUS)
+		var fx_scl := clampf(float(fx.get("fx_scale", 1.0)), 0.45, 2.2)
+		var vis_r := clampf(b.liquid_visual_radius() * float(fx.get("metaball_scale", 1.0)) * fx_scl * lod_r, 3.0, MAX_VISUAL_RADIUS)
 		var j := overlay_jacobian(wp)
 		var scr_scale := sqrt(absf(j.x.x * j.y.y - j.y.x * j.x.y))
 		var sdir := _screen_dir(j, dir)
 		var op := clampf(b.liquid_opacity() * float(fx.get("opacity_mul", 1.0)) * lod_a, 0.08, 1.0)
 		var screen_r := vis_r * scr_scale
-		items.append(_lc_bullet_item(b, pr["screen"], sdir.angle(), screen_r, op, fx))
+		var cocktail := _resolve_bullet_cocktail(b, fx)
+		items.append(_lc_bullet_item(b, pr["screen"], sdir.angle(), screen_r, op, fx, cocktail))
+		var entry := _build_fx_batch_entry(b, pr["screen"], sdir, screen_r, op, fx, cocktail)
+		if not entry.is_empty():
+			fx_entries.append(entry)
 		overlay_bullets.append({"screen": pr["screen"], "radius": screen_r, "nose": sdir,
 			"id": b.get_instance_id(), "world": wp, "fx": fx, "low_cost": true})
 		if bool(fx.get("has_fx", false)):
@@ -3826,6 +4102,10 @@ func _update_overlay_low_cost() -> void:
 				_overlay_fx_tethers.append({"a": a_n["screen"], "b": b_n["screen"], "color": a_n["color"],
 					"core": a_n["core"], "frac": 1.0 - sqrt(d2) / tether_max_dist})
 	low_cost_drawn_instances = lc.upload(lc.mm_ov, items)
+	if not fx_entries.is_empty():
+		_ensure_fx_batch_overlay().set_entries(fx_entries, vfx_lod, _fx_time)
+	elif _fx_batch_ov != null and is_instance_valid(_fx_batch_ov):
+		_fx_batch_ov.clear_entries()
 	if _ov_rect != null:
 		_ov_rect.visible = false
 		_ov_mat.set_shader_parameter("bullet_count", 0)

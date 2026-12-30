@@ -5,7 +5,8 @@ render_mode unshaded, blend_mix;
 // The pre-baked 4x4 atlas stores rounded water-balloon wobble variants:
 //   R = two-tone cel body with Bayer transition, G = hard warm-white highlight,
 //   B = print ink outline mask, A = binary coverage.
-// Instance COLOR = retro ink selected by LiquidLowCostRenderer.retro_ink().
+// Instance COLOR = primary cocktail ink (or retro ink for single-effect bullets).
+// INSTANCE_CUSTOM.rgb = secondary cocktail ink (equals COLOR.rgb when single-color).
 // INSTANCE_CUSTOM.a = atlas variant index (0..15), or 16 for an impact star.
 //
 // Translucent water-bead look (v3): the body is see-through in the middle so the
@@ -74,15 +75,25 @@ void fragment() {
 		vec2 lp = (UV * 64.0 - vec2(36.0, 32.0)) / 15.0;
 		float nd = clamp(length(lp), 0.0, 1.0);
 
+		// Stratified cocktail layer: crisp angled split between primary (upper/core)
+		// and secondary (lower/rim) so multi-effect droplets stay vibrant without turning muddy.
+		vec3 sec_col = inst_custom.rgb;
+		float multi_delta = length(sec_col - body_col.rgb);
+		float layer_t = smoothstep(-0.18, 0.22, lp.y * 0.85 + lp.x * 0.35);
+		vec3 cocktail_rgb = multi_delta > 0.02 ? mix(body_col.rgb, sec_col, layer_t) : body_col.rgb;
+
 		// Lightened cel shadow: a softer, thinner tone instead of a heavy dark crescent.
 		vec3 shadow_col = mix(body_col.rgb, ink, 0.10);
-		vec3 base = t.r < 0.89 ? shadow_col : body_col.rgb;
+		if (multi_delta > 0.02) {
+			shadow_col = mix(cocktail_rgb, ink, 0.10);
+		}
+		vec3 base = t.r < 0.89 ? shadow_col : cocktail_rgb;
 
 		// Centre: slightly clearer, a touch of paper light so the ground reads through.
 		vec3 clear_col = mix(base, PAPER, 0.10);
 		// Rim: deeper, more saturated liquid thickness.
-		float lum = dot(body_col.rgb, vec3(0.299, 0.587, 0.114));
-		vec3 deep_col = mix(vec3(lum), body_col.rgb, 1.25) * 0.80;
+		float lum = dot(cocktail_rgb, vec3(0.299, 0.587, 0.114));
+		vec3 deep_col = mix(vec3(lum), cocktail_rgb, 1.25) * 0.80;
 		deep_col = clamp(deep_col, vec3(0.0), vec3(1.0));
 		if (t.r < 0.89) {
 			deep_col = mix(deep_col, ink, 0.10);
@@ -97,7 +108,8 @@ void fragment() {
 		float arc = 1.0 - smoothstep(0.42, 0.95, da);
 		float band = smoothstep(0.56, 0.68, nd) * (1.0 - smoothstep(0.80, 0.90, nd));
 		float caustic = arc * band;
-		vec3 caustic_col = mix(body_col.rgb, PAPER, 0.72);
+		vec3 caustic_src = multi_delta > 0.02 ? mix(body_col.rgb, sec_col, 0.60) : body_col.rgb;
+		vec3 caustic_col = mix(caustic_src, PAPER, 0.72);
 		col = mix(col, caustic_col, caustic * 0.95);
 		out_a = mix(out_a, CAUSTIC_ALPHA, caustic * 0.7);
 

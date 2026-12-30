@@ -219,10 +219,12 @@ func upload(mmi: MultiMeshInstance2D, items: Array) -> int:
 		var tint: Color = it["tint"] as Color
 		if not bool(it.get("raw_tint", false)):
 			tint = retro_ink(tint)
-		var rim: Color = it["rim"]
+		var sec: Color = tint
+		if bool(it.get("has_multi_fx", false)) and it.has("secondary_tint"):
+			sec = it["secondary_tint"] as Color
 		mm.set_instance_transform_2d(i, Transform2D(xf.x, xf.y, p))
 		mm.set_instance_color(i, Color(tint.r, tint.g, tint.b, float(it["alpha"])))
-		mm.set_instance_custom_data(i, Color(rim.r, rim.g, rim.b, float(v)))
+		mm.set_instance_custom_data(i, Color(sec.r, sec.g, sec.b, float(v)))
 	mmi.visible = true
 	return n
 
