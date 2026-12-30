@@ -91,14 +91,15 @@ void fragment() {
 		bool is_highlight = false;
 		float cel_r = 1.0;
 
+		// Compute single atlas sample coordinate (strictly one texture tap per pixel).
+		float max_w = has_heavy_outline ? 0.94 : 0.84;
+		float tip_x = 1.76;
+		float shoulder_x = -0.22;
+		float tail_x = -1.26;
+		float half_w = 0.0;
+		float edge_d = -1.0;
+		vec2 sample_lp = has_heavy_outline ? (lp * 0.89) : lp;
 		if (has_pierce_spear) {
-			// Direct bullet-body warp into a sharp liquid spearhead along +X.
-			float max_w = has_heavy_outline ? 0.94 : 0.84;
-			float tip_x = 1.76;
-			float shoulder_x = -0.22;
-			float tail_x = -1.26;
-			float half_w = 0.0;
-			float edge_d = -1.0;
 			if (lp.x >= shoulder_x && lp.x <= tip_x) {
 				float tf = (lp.x - shoulder_x) / (tip_x - shoulder_x);
 				half_w = max_w * pow(clamp(1.0 - tf, 0.0, 1.0), 0.78);
@@ -109,6 +110,13 @@ void fragment() {
 				float tail_r = length(vec2(tr, lp.y / max_w));
 				edge_d = (1.0 - tail_r) * max_w;
 			}
+			sample_lp = vec2(clamp(lp.x / 1.55, -0.92, 0.92), clamp(lp.y / max(half_w, 0.12), -0.92, 0.92));
+		}
+		vec2 local_uv = clamp((sample_lp * 15.0 + vec2(36.0, 32.0)) / 64.0, vec2(0.008), vec2(0.992));
+		vec4 t = texture(TEXTURE, (cell + local_uv) * 0.25);
+
+		if (has_pierce_spear) {
+			// Direct bullet-body warp into a sharp liquid spearhead along +X.
 			bool inside_spear = (lp.x <= tip_x && lp.x >= tail_x && abs(lp.y) <= half_w);
 			if (!inside_spear) {
 				if (has_homing_glow) {
@@ -130,19 +138,12 @@ void fragment() {
 				float outline_w = has_heavy_outline ? 0.34 : 0.175;
 				is_outline = edge_d < outline_w;
 				nd = clamp(1.0 - edge_d / max_w, 0.0, 1.0);
-				vec2 cp = vec2(clamp(lp.x / 1.55, -0.92, 0.92), clamp(lp.y / max(half_w, 0.12), -0.92, 0.92));
-				vec2 s_uv = (cell + clamp((cp * 15.0 + vec2(36.0, 32.0)) / 64.0, vec2(0.008), vec2(0.992))) * 0.25;
-				vec4 t = texture(TEXTURE, s_uv);
 				cel_r = t.r;
 				bool ridge_hl = (lp.y < -0.05 && lp.y > -0.34 && lp.x > -0.35 && lp.x < 1.08 && abs(lp.y) < half_w * 0.68);
 				is_highlight = (ridge_hl || t.g >= 0.5) && !is_outline;
 			}
 		} else {
 			// Standard water-balloon bead; HEAVY_OUTLINE expands sample space 1:1 with squash/stretch.
-			vec2 sample_lp = has_heavy_outline ? (lp * 0.89) : lp;
-			vec2 local_uv = clamp((sample_lp * 15.0 + vec2(36.0, 32.0)) / 64.0, vec2(0.008), vec2(0.992));
-			vec2 uv = (cell + local_uv) * 0.25;
-			vec4 t = texture(TEXTURE, uv);
 			if (t.a < 0.5) {
 				if (has_homing_glow) {
 					float nd_raw = length(lp);
@@ -229,7 +230,10 @@ void fragment() {
 				float layer_t = smoothstep(-0.18, 0.22, lp.y * 0.85 + lp.x * 0.35);
 				vec3 cocktail_rgb = multi_delta > 0.02 ? mix(pri_col, sec_col, layer_t) : pri_col;
 
-				vec3 shadow_col = mix(cocktail_rgb, ink, 0.10);
+				vec3 shadow_col = mix(body_col.rgb, ink, 0.10);
+				if (multi_delta > 0.02 || has_homing_glow) {
+					shadow_col = mix(cocktail_rgb, ink, 0.10);
+				}
 				vec3 base = cel_r < 0.89 ? shadow_col : cocktail_rgb;
 
 				vec3 clear_col = mix(base, PAPER, has_homing_glow ? 0.24 : 0.10);
