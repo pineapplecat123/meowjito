@@ -44,7 +44,10 @@ func test_settings_button_opens_and_closes_panel() -> void:
 	var btn := ui.settings_button()
 	assert_not_null(btn)
 	assert_eq(btn.text, "设置")
-	assert_true(btn.is_visible_in_tree())
+	assert_false(btn.is_visible_in_tree(), "floating 设置 button hidden in IF mode")
+	run.exit_infinite_firepower_to_sandbox()
+	await _frames()
+	assert_true(btn.is_visible_in_tree(), "floating 设置 button shown in sandbox mode")
 	assert_false(ui.is_open(), "panel starts closed")
 	assert_eq(ui.process_mode, Node.PROCESS_MODE_ALWAYS)
 
