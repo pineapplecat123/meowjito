@@ -65,6 +65,10 @@ func _notification(what: int) -> void:
 ## Set slot center X positions in this control's local coordinates.
 ## Also accepts an Array of slot holder Controls (or dictionaries with a "holder"/"panel" Control),
 ## which are converted to local center X automatically.
+func set_slot_geometry(slot_centers_x: Variant, wire_bottom_y: float = 30.0) -> void:
+	set_slot_anchors(slot_centers_x, wire_bottom_y)
+
+
 func set_slot_anchors(anchor_xs: Variant, p_lane_height: float = DEFAULT_LANE_HEIGHT) -> void:
 	if p_lane_height > 0.0:
 		lane_height = p_lane_height
@@ -106,7 +110,15 @@ func set_slot_holders(slot_holders: Array, p_lane_height: float = -1.0) -> void:
 	queue_redraw()
 
 
-func set_logic_graph(graph: Dictionary) -> void:
+func set_logic_graph(graph_or_main_slots: Variant, trigger_edges_arg: Variant = null) -> void:
+	var graph: Dictionary = {}
+	if graph_or_main_slots is Dictionary:
+		graph = graph_or_main_slots
+	elif graph_or_main_slots is Array:
+		graph = {
+			"main_slots": graph_or_main_slots,
+			"trigger_edges": trigger_edges_arg if trigger_edges_arg is Array else [],
+		}
 	_graph = graph.duplicate(true) if graph != null else {}
 	slot_count = DEFAULT_SLOT_COUNT
 	var sc: Variant = _graph.get("slot_count", DEFAULT_SLOT_COUNT)
