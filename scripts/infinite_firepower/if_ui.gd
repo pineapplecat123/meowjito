@@ -62,9 +62,11 @@ var _palette_cb: Callable = Callable()
 
 var _level_up_overlay: Control
 var _level_up_title_label: Label
-var _level_up_cards_box: HBoxContainer
+var _level_up_cards_box: Control
 var _level_up_slots: Array[Dictionary] = []
 var _level_up_detail_label: Label
+var _level_up_lv_label: Label
+var _level_up_count_label: Label
 
 var _bag_overlay: Control
 var _bag_filter_box: HBoxContainer
@@ -265,19 +267,28 @@ func open_level_up_choices(level: int, choices: Array[String]) -> void:
 		_level_up_overlay.visible = true
 		_root.move_child(_level_up_overlay, -1)
 	if _level_up_title_label != null:
-		_level_up_title_label.text = "升级！Lv.%d（生命已回满）— 三选一" % level
+		_level_up_title_label.text = "三选一组件"
+	if _level_up_lv_label != null:
+		_level_up_lv_label.text = "LV.%02d" % maxi(1, level)
+	if _level_up_count_label != null:
+		_level_up_count_label.text = "01 / %02d" % maxi(1, current_choices.size())
 	if _level_up_detail_label != null:
-		_level_up_detail_label.text = "悬停或长按卡牌查看完整效果与冷却修正"
-	# 复用预分配的 3 张卡牌槽位
+		_level_up_detail_label.text = "点选卡片加入背包 · 长按查看完整效果"
+	var total_c := maxi(1, current_choices.size())
+	var xs := [26.0, 253.0, 480.0]
 	for idx in range(_level_up_slots.size()):
 		var slot: Dictionary = _level_up_slots[idx]
-		var btn: Button = slot["btn"]
+		var card: IFLevelUpTicketCard = slot["card"]
 		if idx >= current_choices.size():
-			btn.visible = false
+			card.visible = false
 			slot["cid"] = ""
 			continue
-		btn.visible = true
-		_bind_level_up_slot(slot, current_choices[idx])
+		card.visible = true
+		_bind_level_up_slot(slot, current_choices[idx], idx, total_c)
+		var rar := catalog.item_rarity(current_choices[idx])
+		var lvl := int(IFLevelUpTicketCard.RARITY_LEVEL.get(rar, 1))
+		var stagger_y := 248.0 - float(lvl - 1) * 11.0
+		card.position = Vector2(xs[mini(idx, xs.size() - 1)], stagger_y)
 
 
 func close_level_up_choices() -> void:
@@ -951,7 +962,11 @@ func hide_all() -> void:
 func _build_level_up_modal() -> void:
 	_level_up_overlay = Control.new()
 	_level_up_overlay.name = "LevelUpOverlay"
-	_level_up_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_level_up_overlay.anchor_left = 0.0
+	_level_up_overlay.anchor_right = 1.0
+	_level_up_overlay.anchor_top = 0.0
+	_level_up_overlay.anchor_bottom = 1.0
+	_level_up_overlay.offset_top = 304.0
 	_level_up_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
 	_level_up_overlay.visible = false
 	_level_up_overlay.z_index = 30
@@ -959,163 +974,205 @@ func _build_level_up_modal() -> void:
 
 	var dim := ColorRect.new()
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	dim.color = Color(V.PAPER, 0.94)
+	dim.color = Color(1.0, 1.0, 1.0, 0.78)
 	dim.mouse_filter = Control.MOUSE_FILTER_STOP
 	_level_up_overlay.add_child(dim)
 
-	var outer := VBoxContainer.new()
-	outer.anchor_left = 0.04
-	outer.anchor_right = 0.96
-	outer.anchor_top = 0.18
-	outer.anchor_bottom = 0.84
-	outer.alignment = BoxContainer.ALIGNMENT_CENTER
-	outer.add_theme_constant_override("separation", 20)
-	_level_up_overlay.add_child(outer)
+	# Top poster header band (keeps top 10-slot HUD visible above offset_top=304)
+	var header := Control.new()
+	header.name = "LevelUpPosterHeader"
+	header.anchor_left = 0.0
+	header.anchor_right = 1.0
+	header.offset_top = 0.0
+	header.offset_bottom = 172.0
+	header.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_level_up_overlay.add_child(header)
+
+	var hdr_bg := ColorRect.new()
+	hdr_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hdr_bg.color = Color.WHITE
+	hdr_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header.add_child(hdr_bg)
+
+	var top_rule := ColorRect.new()
+	top_rule.anchor_left = 0.0
+	top_rule.anchor_right = 1.0
+	top_rule.offset_top = 0.0
+	top_rule.offset_bottom = 2.0
+	top_rule.color = Color.BLACK
+	top_rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header.add_child(top_rule)
+
+	var bot_rule := ColorRect.new()
+	bot_rule.anchor_left = 0.0
+	bot_rule.anchor_right = 1.0
+	bot_rule.offset_top = 170.0
+	bot_rule.offset_bottom = 172.0
+	bot_rule.color = Color.BLACK
+	bot_rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header.add_child(bot_rule)
+
+	# Left "+1" crimson block + bold black "LV"
+	var plus_box := ColorRect.new()
+	plus_box.position = Vector2(26, 20)
+	plus_box.size = Vector2(146, 92)
+	plus_box.color = Color("#FF1A38")
+	plus_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header.add_child(plus_box)
+
+	var plus_lbl := Label.new()
+	plus_lbl.text = "+1"
+	plus_lbl.set_anchors_preset(Control.PRESET_FULL_RECT)
+	plus_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	plus_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	UiFont.apply_to_control(plus_lbl, 66)
+	plus_lbl.add_theme_color_override("font_color", Color.WHITE)
+	plus_lbl.add_theme_font_override("font", V.bold_font())
+	plus_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	plus_box.add_child(plus_lbl)
+
+	var lv_big := Label.new()
+	lv_big.text = "LV"
+	lv_big.position = Vector2(182, 20)
+	lv_big.size = Vector2(150, 92)
+	lv_big.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	UiFont.apply_to_control(lv_big, 66)
+	lv_big.add_theme_color_override("font_color", Color.BLACK)
+	lv_big.add_theme_font_override("font", V.bold_font())
+	lv_big.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header.add_child(lv_big)
+
+	# Right black plaque: "三选一组件" / "LV.xx" / "01 / 03"
+	var plaque := ColorRect.new()
+	plaque.position = Vector2(510, 20)
+	plaque.size = Vector2(184, 92)
+	plaque.color = Color.BLACK
+	plaque.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header.add_child(plaque)
 
 	_level_up_title_label = Label.new()
 	_level_up_title_label.name = "LevelUpTitle"
-	_level_up_title_label.text = "升级！三选一"
+	_level_up_title_label.text = "三选一组件"
+	_level_up_title_label.position = Vector2(0, 10)
+	_level_up_title_label.size = Vector2(184, 38)
 	_level_up_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	UiFont.apply_to_control(_level_up_title_label, 34)
-	_level_up_title_label.add_theme_color_override("font_color", V.INK)
+	UiFont.apply_to_control(_level_up_title_label, 25)
+	_level_up_title_label.add_theme_color_override("font_color", Color.WHITE)
 	_level_up_title_label.add_theme_font_override("font", V.bold_font())
-	outer.add_child(_level_up_title_label)
+	_level_up_title_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	plaque.add_child(_level_up_title_label)
 
-	_level_up_cards_box = HBoxContainer.new()
+	var p_rule := ColorRect.new()
+	p_rule.position = Vector2(12, 52)
+	p_rule.size = Vector2(160, 1)
+	p_rule.color = Color(1.0, 1.0, 1.0, 0.45)
+	p_rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	plaque.add_child(p_rule)
+
+	_level_up_lv_label = Label.new()
+	_level_up_lv_label.text = "LV.01"
+	_level_up_lv_label.position = Vector2(14, 58)
+	_level_up_lv_label.size = Vector2(80, 26)
+	UiFont.apply_to_control(_level_up_lv_label, 16)
+	_level_up_lv_label.add_theme_color_override("font_color", Color.WHITE)
+	_level_up_lv_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	plaque.add_child(_level_up_lv_label)
+
+	_level_up_count_label = Label.new()
+	_level_up_count_label.text = "01 / 03"
+	_level_up_count_label.position = Vector2(96, 58)
+	_level_up_count_label.size = Vector2(74, 26)
+	_level_up_count_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	UiFont.apply_to_control(_level_up_count_label, 14)
+	_level_up_count_label.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 0.85))
+	_level_up_count_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	plaque.add_child(_level_up_count_label)
+
+	# Sub-row: left prompt + right green square "生命已回满"
+	var sub_l := Label.new()
+	sub_l.text = "选择 1 件组件加入背包"
+	sub_l.position = Vector2(26, 130)
+	sub_l.size = Vector2(360, 28)
+	UiFont.apply_to_control(sub_l, 17)
+	sub_l.add_theme_color_override("font_color", Color.BLACK)
+	sub_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header.add_child(sub_l)
+
+	var heal_sq := Panel.new()
+	heal_sq.position = Vector2(594, 138)
+	heal_sq.size = Vector2(12, 12)
+	heal_sq.add_theme_stylebox_override("panel", V.ink_box(Color("#A5FF75"), Color.BLACK, 1, Vector2.ZERO))
+	heal_sq.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header.add_child(heal_sq)
+
+	var heal_l := Label.new()
+	heal_l.text = "生命已回满"
+	heal_l.position = Vector2(612, 130)
+	heal_l.size = Vector2(96, 28)
+	UiFont.apply_to_control(heal_l, 16)
+	heal_l.add_theme_color_override("font_color", Color.BLACK)
+	heal_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header.add_child(heal_l)
+
+	# Staggered 3-ticket card stage
+	_level_up_cards_box = Control.new()
 	_level_up_cards_box.name = "LevelUpCards"
-	_level_up_cards_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	_level_up_cards_box.add_theme_constant_override("separation", 14)
-	_level_up_cards_box.custom_minimum_size = Vector2(0, 340)
-	outer.add_child(_level_up_cards_box)
+	_level_up_cards_box.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_level_up_cards_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_level_up_overlay.add_child(_level_up_cards_box)
+
 	_level_up_slots.clear()
 	for _si in range(3):
 		var slot := _create_level_up_slot()
 		_level_up_slots.append(slot)
-		_level_up_cards_box.add_child(slot["btn"])
-		V.attach_dither_shadow(slot["btn"], V.INK, 6.0)
+		_level_up_cards_box.add_child(slot["card"])
 
+	# Bottom footer detail bar
 	var detail_panel := PanelContainer.new()
-	var dsb := V.ink_box(V.SURFACE, V.INK, 2, Vector2(16, 12))
+	detail_panel.anchor_left = 0.0
+	detail_panel.anchor_right = 1.0
+	detail_panel.anchor_top = 1.0
+	detail_panel.anchor_bottom = 1.0
+	detail_panel.offset_left = 26.0
+	detail_panel.offset_right = -26.0
+	detail_panel.offset_top = -90.0
+	detail_panel.offset_bottom = -28.0
+	var dsb := V.ink_box(Color.WHITE, Color.BLACK, 2, Vector2(14, 10))
 	detail_panel.add_theme_stylebox_override("panel", dsb)
-	V.attach_dither_shadow(detail_panel, V.INK, 6.0)
-	outer.add_child(detail_panel)
+	_level_up_overlay.add_child(detail_panel)
 
 	_level_up_detail_label = Label.new()
 	_level_up_detail_label.name = "LevelUpDetail"
+	_level_up_detail_label.text = "点选卡片加入背包 · 长按查看完整效果"
 	_level_up_detail_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_level_up_detail_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	UiFont.apply_to_control(_level_up_detail_label, 18)
-	_level_up_detail_label.add_theme_color_override("font_color", V.INK_SMALL)
+	_level_up_detail_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	UiFont.apply_to_control(_level_up_detail_label, 17)
+	_level_up_detail_label.add_theme_color_override("font_color", Color.BLACK)
 	detail_panel.add_child(_level_up_detail_label)
 
 
 func _create_level_up_slot() -> Dictionary:
-	var btn := Button.new()
-	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn.custom_minimum_size = Vector2(180, 320)
-	btn.focus_mode = Control.FOCUS_NONE
-	btn.visible = false
-
-	var sb := V.ink_box(V.SURFACE, V.INK, 2, Vector2(12, 14))
-	var sb_h := V.ink_box(V.SURFACE, V.CRIMSON, 3, Vector2(12, 14))
-	btn.add_theme_stylebox_override("normal", sb)
-	btn.add_theme_stylebox_override("hover", sb_h)
-	btn.add_theme_stylebox_override("pressed", sb_h)
-
-	var col := VBoxContainer.new()
-	col.set_anchors_preset(Control.PRESET_FULL_RECT)
-	col.offset_left = 12
-	col.offset_right = -12
-	col.offset_top = 12
-	col.offset_bottom = -12
-	col.add_theme_constant_override("separation", 10)
-	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	btn.add_child(col)
-
-	var top_row := HBoxContainer.new()
-	top_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col.add_child(top_row)
-
-	var tag_l := Label.new()
-	tag_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	UiFont.apply_to_control(tag_l, 16)
-	tag_l.add_theme_color_override("font_color", V.INK)
-	top_row.add_child(tag_l)
-
-	var rar_l := Label.new()
-	rar_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	rar_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	rar_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	UiFont.apply_to_control(rar_l, 16)
-	rar_l.add_theme_color_override("font_color", V.INK)
-	top_row.add_child(rar_l)
-
-	var icon_box := CenterContainer.new()
-	icon_box.custom_minimum_size = Vector2(0, 74)
-	icon_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col.add_child(icon_box)
-
-	var icon_rect := TextureRect.new()
-	icon_rect.name = "IconRect"
-	icon_rect.custom_minimum_size = Vector2(66, 66)
-	icon_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	icon_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	icon_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	icon_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	icon_box.add_child(icon_rect)
-
-	var name_l := Label.new()
-	name_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	name_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	UiFont.apply_to_control(name_l, 22)
-	name_l.add_theme_color_override("font_color", V.INK)
-	col.add_child(name_l)
-
-	var short_l := Label.new()
-	short_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	short_l.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	short_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	UiFont.apply_to_control(short_l, 16)
-	short_l.add_theme_color_override("font_color", V.INK)
-	col.add_child(short_l)
-
-	var meta_l := Label.new()
-	meta_l.modulate = V.OLIVE
-	meta_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	meta_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	UiFont.apply_to_control(meta_l, 14)
-	col.add_child(meta_l)
-
+	var card := IFLevelUpTicketCard.new()
+	card.visible = false
 	var slot := {
-		"btn": btn,
-		"sb": sb,
-		"sb_h": sb_h,
-		"icon_rect": icon_rect,
-		"tag_l": tag_l,
-		"rar_l": rar_l,
-		"name_l": name_l,
-		"short_l": short_l,
-		"meta_l": meta_l,
+		"card": card,
+		"btn": card.get_hit_button(),
+		"icon_rect": card.get_icon_rect(),
 		"cid": "",
 	}
-	var show_detail := func() -> void:
-		var cid := str(slot["cid"])
+	card.card_inspected.connect(func(cid: String) -> void:
 		if _level_up_detail_label != null and not cid.is_empty() and catalog != null:
 			var item := catalog.get_item(cid)
 			var rar := catalog.item_rarity(cid)
-			_level_up_detail_label.text = "%s（%s · %s）\n%s\n%s" % [
+			_level_up_detail_label.text = "%s（%s · %s） %s" % [
 				catalog.item_name(cid),
 				str(item.get("category_zh", "")),
 				catalog.rarity_name_zh(rar),
 				catalog.item_full_desc(cid),
-				_format_card_meta(item),
 			]
-
-	btn.mouse_entered.connect(show_detail)
-	btn.button_down.connect(show_detail)
-	btn.pressed.connect(func() -> void:
-		var cid := str(slot["cid"])
+	)
+	card.card_pressed.connect(func(cid: String) -> void:
 		if cid.is_empty():
 			return
 		close_level_up_choices()
@@ -1124,34 +1181,35 @@ func _create_level_up_slot() -> Dictionary:
 	return slot
 
 
-func _bind_level_up_slot(slot: Dictionary, cid: String) -> void:
+func _level_up_meta_entries(item: Dictionary) -> Array:
+	var entries: Array = []
+	var cd := float(item.get("cast_delay", 0.0))
+	var rt := float(item.get("recharge_time", 0.0))
+	if absf(cd) > 0.001:
+		entries.append(["施法延迟", "%+.2fs" % cd])
+	if absf(rt) > 0.001:
+		entries.append(["装填时间", "%+.2fs" % rt])
+	var ch: Variant = item.get("charges", null)
+	if ch != null:
+		entries.append(["次数限制", "%d 次" % int(ch)])
+	return entries
+
+
+func _bind_level_up_slot(slot: Dictionary, cid: String, idx: int = 0, total: int = 3) -> void:
 	slot["cid"] = cid
 	var item := catalog.get_item(cid)
 	var rar := catalog.item_rarity(cid)
-
-	var btn: Button = slot["btn"]
-	btn.name = "PickCard_%s" % cid
-	var sb: StyleBoxFlat = slot["sb"]
-	var sb_h: StyleBoxFlat = slot["sb_h"]
-	# v5：取消彩色稀有度描边，统一墨线；悬停 / 按下为红色。
-	sb.border_color = V.INK
-	sb_h.border_color = V.CRIMSON
-	var tag_l: Label = slot["tag_l"]
-	tag_l.text = "[%s]" % catalog.item_grid_tag(cid)
-	tag_l.modulate = V.OLIVE
-	var rar_l: Label = slot["rar_l"]
-	rar_l.text = catalog.rarity_name_zh(rar)
-	rar_l.modulate = V.GOLD if rar in ["rare", "epic", "legendary"] else V.OLIVE
-	var icon_rect: TextureRect = slot.get("icon_rect", null)
-	if icon_rect != null:
-		icon_rect.texture = ItemIconLibrary.get_icon_for_bg(cid, ThemePalette.get_color("surface", V.SURFACE))
-		icon_rect.visible = icon_rect.texture != null
-	var name_l: Label = slot["name_l"]
-	name_l.text = catalog.item_name(cid)
-	var short_l: Label = slot["short_l"]
-	short_l.text = catalog.item_short_desc(cid)
-	var meta_l: Label = slot["meta_l"]
-	meta_l.text = _format_card_meta(item)
+	var card: IFLevelUpTicketCard = slot["card"]
+	card.bind_item(
+		cid,
+		rar,
+		catalog.item_grid_tag(cid),
+		catalog.item_name(cid),
+		catalog.item_short_desc(cid),
+		_level_up_meta_entries(item),
+		idx,
+		total
+	)
 
 
 func _format_card_meta(item: Dictionary) -> String:
@@ -1180,12 +1238,7 @@ func _on_palette_changed() -> void:
 	V.sync_palette()
 	if _root != null:
 		V.refresh_palette_tree(_root)
-	var surf := ThemePalette.get_color("surface", V.SURFACE)
-	for slot in _level_up_slots:
-		var cid := str(slot.get("cid", ""))
-		var ir: TextureRect = slot.get("icon_rect", null)
-		if ir != null and not cid.is_empty():
-			ir.texture = ItemIconLibrary.get_icon_for_bg(cid, surf)
+
 
 
 func settings_button() -> Button:

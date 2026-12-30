@@ -46,3 +46,24 @@ func test_level_up_cards_display_nearest_icons() -> void:
 		assert_not_null(ir.texture, "level-up card IconRect has texture")
 		assert_eq(ir.texture_filter, CanvasItem.TEXTURE_FILTER_NEAREST)
 		assert_eq(ir.stretch_mode, TextureRect.STRETCH_KEEP_ASPECT_CENTERED)
+
+
+func test_five_rarity_ticket_cards_enforce_single_base_color_and_inverted_icons() -> void:
+	var run := CombatRun.new()
+	add_child_autofree(run)
+	run.enter_infinite_firepower(78)
+	var picks: Array[String] = ["elem_volt", "geo_ring", "fin_super_nuke"]
+	run.if_ui.open_level_up_choices(5, picks)
+	assert_true(run.if_ui.level_up_open)
+	assert_gte(run.if_ui._level_up_overlay.offset_top, 280.0, "top 10-slot HUD stays visible above 3-pick-1 overlay")
+	var c0: IFLevelUpTicketCard = run.if_ui._level_up_slots[0]["card"]
+	var c1: IFLevelUpTicketCard = run.if_ui._level_up_slots[1]["card"]
+	var c2: IFLevelUpTicketCard = run.if_ui._level_up_slots[2]["card"]
+	assert_eq(c0.rarity, "common")
+	assert_eq(c1.rarity, "epic")
+	assert_eq(c2.rarity, "legendary")
+	assert_eq(c0.icon_texture, ItemIconLibrary.get_icon("elem_volt", false), "common uses ink icon")
+	assert_eq(c1.icon_texture, ItemIconLibrary.get_icon("geo_ring", true), "epic uses inverted white icon")
+	assert_eq(c2.icon_texture, ItemIconLibrary.get_icon("fin_super_nuke", true), "legendary uses inverted white icon")
+	assert_gt(c0.position.y, c1.position.y, "higher rarity ticket is visually elevated")
+	assert_gt(c1.position.y, c2.position.y, "legendary ticket sits highest in stagger")
