@@ -220,3 +220,141 @@ func test_hud_motion_mounts_single_overlay_and_links_events() -> void:
 
 func after_each() -> void:
 	IFUITheme.clear_palette_override()
+
+
+func _finite_points(pts: PackedVector2Array) -> bool:
+	for p in pts:
+		if not (is_finite(p.x) and is_finite(p.y)):
+			return false
+	return true
+
+
+func test_build_rounded_polyline_rounds_right_angle_corners() -> void:
+	var raw := PackedVector2Array([Vector2(0, 20), Vector2(0, 0), Vector2(40, 0), Vector2(40, 20)])
+	var rounded := IFSlotWireOverlay.build_rounded_polyline(raw, 5.0, 5)
+	assert_gt(rounded.size(), raw.size(), "rounded path has arc points")
+	assert_eq(rounded[0], raw[0])
+	assert_eq(rounded[rounded.size() - 1], raw[raw.size() - 1])
+	assert_true(_finite_points(rounded))
+	# The sharp corner vertices themselves are cut away.
+	assert_false(rounded.has(Vector2(0, 0)))
+	assert_false(rounded.has(Vector2(40, 0)))
+	# Arc starts ~5px before the corner on each leg.
+	assert_true(rounded.has(Vector2(0, 5)))
+	assert_true(rounded.has(Vector2(5, 0)))
+	for p in rounded:
+		assert_between(p.x, -0.01, 40.01)
+		assert_between(p.y, -0.01, 20.01)
+	# Straight / degenerate inputs stay safe.
+	var straight := IFSlotWireOverlay.build_rounded_polyline(PackedVector2Array([Vector2(0, 0), Vector2(10, 0), Vector2(20, 0)]))
+	assert_eq(straight.size(), 3)
+	assert_eq(IFSlotWireOverlay.build_rounded_polyline(PackedVector2Array()).size(), 0)
+	var with_nan := PackedVector2Array([Vector2(0, 0), Vector2(NAN, 3), Vector2(0, 10), Vector2(10, 10)])
+	assert_true(_finite_points(IFSlotWireOverlay.build_rounded_polyline(with_nan)))
+
+
+func test_build_rounded_polyline_clamps_radius_on_short_edges() -> void:
+	# Legs are only 4px: radius must clamp to half (2px) and never overshoot.
+	var raw := PackedVector2Array([Vector2(0, 4), Vector2(0, 0), Vector2(4, 0)])
+	var rounded := IFSlotWireOverlay.build_rounded_polyline(raw, 5.0, 5)
+	assert_true(_finite_points(rounded))
+	assert_eq(rounded[0], Vector2(0, 4))
+	assert_eq(rounded[rounded.size() - 1], Vector2(4, 0))
+	for p in rounded:
+		assert_between(p.x, -0.01, 4.01)
+		assert_between(p.y, -0.01, 4.01)
+	# Tangent points sit at most 2px from the corner.
+	assert_true(rounded.has(Vector2(0, 2)))
+	assert_true(rounded.has(Vector2(2, 0)))
+
+
+func test_sample_polyline_segment_follows_path_by_arc_length() -> void:
+	var pts := PackedVector2Array([Vector2(0, 10), Vector2(0, 0), Vector2(10, 0)])
+	var full := IFSlotWireOverlay.sample_polyline_segment(pts, 0.0, 1.0)
+	assert_eq(full[0], Vector2(0, 10))
+	assert_eq(full[full.size() - 1], Vector2(10, 0))
+	var mid := IFSlotWireOverlay.sample_polyline_segment(pts, 0.25, 0.75)
+	assert_almost_eq(mid[0].y, 5.0, 0.01)
+	assert_true(mid.has(Vector2(0, 0)), "sub segment keeps the corner vertex")
+	assert_almost_eq(mid[mid.size() - 1].x, 5.0, 0.01)
+	var swapped := IFSlotWireOverlay.sample_polyline_segment(pts, 0.75, 0.25)
+	assert_eq(swapped.size(), mid.size())
+
+
+func test_activation_spawns_traveling_current_beams_that_advance_and_clear() -> void:
+	var ov := _make_overlay()
+	ov.set_logic_graph(_graph([0, 1, 2, 4], [_edge(3, [5, 6]), _edge(7, [8, 9], "on_kill")]))
+	assert_eq(ov.get_current_pulse_count(), 0)
+	assert_true(ov.has_live_wires())
+
+	ov.pulse_main_fire()
+	assert_eq(ov.get_current_pulse_count(), 1)
+	assert_true(ov.is_animating())
+	ov.advance(0.05)
+	var p1 := ov.get_current_pulse_progresses()[0]
+	assert_gt(p1, 0.0)
+	ov.advance(0.05)
+	assert_gt(ov.get_current_pulse_progresses()[0], p1)
+	ov.advance(0.07)
+	assert_eq(ov.get_current_pulse_count(), 0)
+	assert_false(ov.is_animating())
+
+	ov.pulse_trigger(3)
+	assert_eq(ov.get_current_pulse_count(), 2, "one beam per target branch")
+	ov.advance(0.1)
+	assert_gt(ov.get_current_pulse_progresses()[0], 0.0)
+	ov.advance(0.13)
+	assert_eq(ov.get_current_pulse_count(), 0)
+	assert_false(ov.is_animating())
+
+	ov.pulse_trigger(-1, "kill")
+	assert_eq(ov.get_current_pulse_count(), 2)
+	ov.advance(0.3)
+	assert_eq(ov.get_current_pulse_count(), 0)
+
+	ov.play_shake_energize()
+	assert_gt(ov.get_current_pulse_count(), 0)
+	ov.advance(0.1)
+	assert_gt(ov.get_current_pulse_progresses()[0], 0.0)
+	ov.advance(0.2)
+	# Trigger branches have started flowing after the main sweep.
+	var any_trigger_flow := false
+	for pr in ov.get_current_pulse_progresses():
+		if pr > 0.0:
+			any_trigger_flow = true
+	assert_true(any_trigger_flow)
+	ov.advance(0.4)
+	assert_eq(ov.get_current_pulse_count(), 0)
+	assert_false(ov.is_energizing())
+	assert_false(ov.is_animating())
+	assert_eq(ov.get_child_count(), 0, "drawing stays node-free")
+
+
+func test_current_pulse_concurrency_is_capped_and_node_free() -> void:
+	var ov := _make_overlay()
+	ov.set_logic_graph(_graph([0, 1, 2, 3], [_edge(4, [5, 6, 7]), _edge(8, [9])]))
+	for i in 40:
+		ov.pulse_main_fire()
+		ov.pulse_trigger(4)
+		ov.pulse_trigger(8)
+		assert_lte(ov.get_current_pulse_count(), 24)
+	assert_eq(ov.get_current_pulse_count(), 24)
+	assert_eq(ov.get_child_count(), 0)
+	ov.advance(0.3)
+	assert_eq(ov.get_current_pulse_count(), 0)
+	assert_false(ov.is_animating())
+
+
+func test_ambient_phase_advances_without_marking_animating() -> void:
+	var ov := _make_overlay()
+	ov.set_logic_graph(_graph([0, 1, 2], [_edge(3, [4])]))
+	assert_false(ov.is_animating())
+	var a := ov.get_ambient_phase()
+	ov.advance(0.5)
+	var b := ov.get_ambient_phase()
+	assert_almost_eq(b - a, 0.5, 0.001)
+	ov.advance(0.5)
+	assert_almost_eq(ov.get_ambient_phase() - b, 0.5, 0.001)
+	assert_false(ov.is_animating(), "ambient micro-flow is not an active animation")
+	await wait_process_frames(3)
+	assert_gt(ov.get_ambient_phase(), a, "live wires keep processing for the ambient flow")
