@@ -765,30 +765,65 @@ func _draw_field_channel(pos: Vector2, r: float, mask: int, alpha: float, phase:
 			# Bright translucent leading-edge highlight
 			draw_arc(pos, rr2 * 1.02, 0.0, TAU, segs, Color(hi_col.r, hi_col.g, hi_col.b, fa2 * 0.62), maxf(1.0, r * 0.09), true)
 
-	# FIELD_VORTEX (11 force_vortex): larger, thicker, strongly pixelated chunky spiral arms
+	# FIELD_VORTEX (11 force_vortex): smooth gradient spiral ribbons + gravitational-lens space warp
 	if (mask & FIELD_VORTEX) != 0:
-		var vc := Color(VORTEX_PLUM.r, VORTEX_PLUM.g, VORTEX_PLUM.b, 0.94 * alpha)
-		var v_hi := Color(VORTEX_LIGHT.r, VORTEX_LIGHT.g, VORTEX_LIGHT.b, 0.90 * alpha)
-		var ink_v := Color(ink.r, ink.g, ink.b, 0.80 * alpha)
-		var base_a := _anim_time * 4.8 + phase
-		var steps_per_arm := 9 if _lod_level == 0 else (7 if _lod_level == 1 else 5)
-		var block_sz := maxf(3.2, r * 0.30)
-		for arm in 2:
+		var base_a := _anim_time * 4.6 + phase
+		var warp_dark := Color(0.20, 0.08, 0.42, 0.16 * alpha)
+		var warp_core := Color(0.12, 0.04, 0.28, 0.20 * alpha)
+		var refract_hi := Color(0.84, 0.86, 1.0, 1.0)
+
+		# 1. Soft dark-violet gravitational-lens warp field
+		draw_circle(pos, r * 2.38, warp_dark)
+		draw_circle(pos, r * 1.56, warp_core)
+
+		# 2. Inward-pulling space-distortion refraction ripples (gently warped closed rings)
+		var ripple_count := 2 if _lod_level < 2 else 1
+		var ring_pts := 24 if _lod_level == 0 else (18 if _lod_level == 1 else 14)
+		for rw in ripple_count:
+			var rt := fposmod(_anim_time * 1.45 + phase * 0.29 + float(rw) * 0.5, 1.0)
+			var pull_r := r * lerpf(2.58, 1.12, pow(rt, 0.85))
+			var r_env := smoothstep(0.0, 0.22, rt) * (1.0 - smoothstep(0.68, 1.0, rt))
+			var ra := r_env * alpha
+			if ra <= 0.02:
+				continue
+			var poly := PackedVector2Array()
+			for pi in ring_pts + 1:
+				var a := float(pi) * (TAU / float(ring_pts))
+				# Tri-lobe lensing warp bends the ring like refracted space
+				var lens_mod := 1.0 + 0.095 * sin(a * 3.0 - base_a * 1.35) + 0.045 * cos(a * 2.0 + base_a * 0.9)
+				poly.append(pos + Vector2.from_angle(a) * (pull_r * lens_mod))
+			draw_polyline(poly, Color(VORTEX_PLUM.r, VORTEX_PLUM.g, VORTEX_PLUM.b, ra * 0.24), maxf(3.0, r * 0.34), true)
+			draw_polyline(poly, Color(refract_hi.r, refract_hi.g, refract_hi.b, ra * 0.48), maxf(1.1, r * 0.11), true)
+
+		# 3. Inner micro-refraction lensing ring hugging the vortex core
+		var lens_pulse := 1.0 + 0.06 * sin(_anim_time * 7.5 + phase)
+		draw_arc(pos, r * 1.14 * lens_pulse, 0.0, TAU, ring_pts, Color(refract_hi.r, refract_hi.g, refract_hi.b, 0.54 * alpha), maxf(1.2, r * 0.12), true)
+
+		# 4. Smooth tapered gradient spiral flow ribbons (no harsh chunky blocks)
+		var arm_count := 3 if _lod_level < 2 else 2
+		var steps_per_arm := 12 if _lod_level == 0 else (9 if _lod_level == 1 else 6)
+		var fil_col := VORTEX_LIGHT.lerp(PAPER, 0.46)
+		for arm in arm_count:
+			var arm_off := float(arm) * (TAU / float(arm_count))
 			var prev_pt := Vector2.ZERO
 			for k in steps_per_arm:
 				var u := float(k) / float(steps_per_arm - 1)
-				var ang := base_a + float(arm) * PI + u * 2.15
-				var sr := r * lerpf(1.32, 2.46, u)
-				var raw_pt := pos + Vector2.from_angle(ang) * sr
-				var pt := Vector2(roundf(raw_pt.x / 2.0) * 2.0, roundf(raw_pt.y / 2.0) * 2.0)
-				var bsz := block_sz * lerpf(0.85, 1.18, u)
+				# u=0 outer tail -> u=1 tight inner pull
+				var ang := base_a + arm_off - u * 2.55
+				var sr := r * lerpf(2.44, 1.10, pow(u, 0.92))
+				var pt := pos + Vector2.from_angle(ang) * sr
 				if k > 0:
-					# Manhattan-stepped pixel connector between spiral blocks
-					var elbow := Vector2(pt.x, prev_pt.y)
-					draw_polyline(PackedVector2Array([prev_pt, elbow, pt]), ink_v, bsz * 1.15, false)
-					draw_polyline(PackedVector2Array([prev_pt, elbow, pt]), vc, bsz * 0.78, false)
-				draw_rect(Rect2(pt - Vector2(bsz * 0.58, bsz * 0.58), Vector2(bsz * 1.16, bsz * 1.16)), ink_v, true)
-				draw_rect(Rect2(pt - Vector2(bsz * 0.42, bsz * 0.42), Vector2(bsz * 0.84, bsz * 0.84)), v_hi if k == steps_per_arm - 1 else vc, true)
+					var seg_env := smoothstep(0.0, 0.25, u) * (1.0 - smoothstep(0.86, 1.0, u) * 0.35)
+					var seg_a := seg_env * alpha
+					var seg_w := maxf(1.4, r * lerpf(0.12, 0.28, u))
+					# Soft outer aura ribbon
+					draw_line(prev_pt, pt, Color(VORTEX_PLUM.r, VORTEX_PLUM.g, VORTEX_PLUM.b, seg_a * 0.26), seg_w * 2.1, true)
+					# Main smooth violet flow ribbon
+					var rib_c := VORTEX_PLUM.lerp(VORTEX_LIGHT, u * 0.65)
+					draw_line(prev_pt, pt, Color(rib_c.r, rib_c.g, rib_c.b, seg_a * 0.78), seg_w, true)
+					# Bright refractive inner filament
+					if _lod_level < 2 and u > 0.28:
+						draw_line(prev_pt, pt, Color(fil_col.r, fil_col.g, fil_col.b, seg_a * 0.62), maxf(0.9, seg_w * 0.42), true)
 				prev_pt = pt
 
 
