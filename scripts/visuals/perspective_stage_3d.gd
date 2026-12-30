@@ -673,7 +673,7 @@ func _update_camera(delta: float) -> void:
 func _sync_camera_transform() -> void:
 	if _camera_3d == null:
 		return
-	var target_3d := Vector3(_cam_world.x * WORLD_SCALE, 0.0, _cam_world.y * WORLD_SCALE) + _shake_offset_3d
+	var target_3d := Vector3(_cam_world.x * WORLD_SCALE, 0.0, _cam_world.y * WORLD_SCALE) + _shake_offset_3d + _cam_kick_offset_3d
 	var pitch := deg_to_rad(CAMERA_PITCH_DEG)
 	var offset := Vector3(0.0, sin(pitch) * CAMERA_DISTANCE, cos(pitch) * CAMERA_DISTANCE)
 	_camera_3d.global_position = target_3d + offset
@@ -1052,6 +1052,7 @@ func _apply_enemy_hit_feedback(vis: EnemyVis3D, e: Enemy, mod: Color, delta: flo
 		_record_enemy_hit(e, dir, armored)
 		st = _enemy_hit_fx.get(id, {})
 	var flash_amt := 0.0
+	var flash_col := Color.WHITE
 	if not st.is_empty():
 		var age := float(st.get("age", 0.0))
 		var hdir_v: Variant = st.get("dir", Vector2.RIGHT)
@@ -1059,6 +1060,7 @@ func _apply_enemy_hit_feedback(vis: EnemyVis3D, e: Enemy, mod: Color, delta: flo
 		var pose := EnemyMotionFx.hit_feedback_pose(age, dir, int(st.get("seed", 0)))
 		if bool(pose["active"]):
 			flash_amt = float(pose["flash_amount"])
+			flash_col = pose["flash_color"]
 			var hsx := float(pose["sx"])
 			var hsy := float(pose["sy"])
 			var cur_s := vis.sprite.scale
@@ -1073,6 +1075,7 @@ func _apply_enemy_hit_feedback(vis: EnemyVis3D, e: Enemy, mod: Color, delta: flo
 		vis.flash_mat.set_shader_parameter("sprite_tex", vis.sprite.texture)
 		vis.flash_mat.set_shader_parameter("modulate_color", mod)
 		vis.flash_mat.set_shader_parameter("flash_amount", flash_amt)
+		vis.flash_mat.set_shader_parameter("flash_color", flash_col)
 		vis.flash_mat.set_shader_parameter("invert_amount", 0.0)
 
 
@@ -1090,14 +1093,18 @@ func _prune_enemy_anim() -> void:
 		_burst_done.clear()
 
 
-## ---------------------------------------------------------------- Camera shake & safe visual hitstop
+## ---------------------------------------------------------------- Camera shake, kick & safe visual hitstop
 
 var _shake_px: float = 0.0
 var _shake_phase: float = 0.0
 var _shake_normal_cd: float = 0.0
 var _shake_offset_3d: Vector3 = Vector3.ZERO
+var _cam_kick_2d: Vector2 = Vector2.ZERO
+var _cam_kick_cd: float = 0.0
+var _cam_kick_offset_3d: Vector3 = Vector3.ZERO
 var _hitstop_timer: float = 0.0
 var _hitstop_cooldown: float = 0.0
+var _hitstop_normal_cooldown: float = 0.0
 var _hitstop_count: int = 0
 
 
@@ -1105,8 +1112,23 @@ func current_shake_px() -> float:
 	return _shake_px
 
 
+func current_camera_kick_px() -> Vector2:
+	return _cam_kick_2d
+
+
 func is_hitstop_active() -> bool:
 	return _hitstop_timer > 0.0
+
+
+func _trigger_camera_kick(dir: Vector2) -> void:
+	if _cam_kick_cd > 0.0:
+		return
+	var d := dir.normalized() if dir.length_squared() > 0.0001 else Vector2.RIGHT
+	_cam_kick_cd = EnemyMotionFx.CAMERA_KICK_COOLDOWN
+	_cam_kick_2d += d * EnemyMotionFx.CAMERA_KICK_PX
+	if _cam_kick_2d.length() > EnemyMotionFx.CAMERA_KICK_MAX_PX:
+		_cam_kick_2d = _cam_kick_2d.normalized() * EnemyMotionFx.CAMERA_KICK_MAX_PX
+	_cam_kick_offset_3d = Vector3(_cam_kick_2d.x * WORLD_SCALE, 0.0, _cam_kick_2d.y * WORLD_SCALE)
 
 
 func _trigger_screen_shake(big: bool) -> void:
@@ -1120,11 +1142,19 @@ func _trigger_screen_shake(big: bool) -> void:
 
 
 func _trigger_hitstop(big: bool) -> void:
-	if not big or _hitstop_cooldown > 0.0:
-		return
-	_hitstop_timer = EnemyMotionFx.HITSTOP_BIG_DURATION
-	_hitstop_cooldown = EnemyMotionFx.HITSTOP_COOLDOWN
-	_hitstop_count += 1
+	if big:
+		if _hitstop_cooldown > 0.0:
+			return
+		_hitstop_timer = maxf(_hitstop_timer, EnemyMotionFx.HITSTOP_BIG_DURATION)
+		_hitstop_cooldown = EnemyMotionFx.HITSTOP_COOLDOWN
+		_hitstop_normal_cooldown = maxf(_hitstop_normal_cooldown, EnemyMotionFx.HITSTOP_NORMAL_COOLDOWN)
+		_hitstop_count += 1
+	else:
+		if _hitstop_normal_cooldown > 0.0 or _hitstop_timer > 0.0:
+			return
+		_hitstop_timer = EnemyMotionFx.HITSTOP_NORMAL_DURATION
+		_hitstop_normal_cooldown = EnemyMotionFx.HITSTOP_NORMAL_COOLDOWN
+		_hitstop_count += 1
 
 
 func _step_hitstop_and_shake(delta: float) -> float:
@@ -1132,6 +1162,18 @@ func _step_hitstop_and_shake(delta: float) -> float:
 		_shake_normal_cd = maxf(0.0, _shake_normal_cd - delta)
 	if _hitstop_cooldown > 0.0:
 		_hitstop_cooldown = maxf(0.0, _hitstop_cooldown - delta)
+	if _hitstop_normal_cooldown > 0.0:
+		_hitstop_normal_cooldown = maxf(0.0, _hitstop_normal_cooldown - delta)
+	if _cam_kick_cd > 0.0:
+		_cam_kick_cd = maxf(0.0, _cam_kick_cd - delta)
+	if _cam_kick_2d.length_squared() > 0.0004:
+		_cam_kick_2d *= exp(-EnemyMotionFx.CAMERA_KICK_DECAY * delta)
+		if _cam_kick_2d.length() < 0.05:
+			_cam_kick_2d = Vector2.ZERO
+		_cam_kick_offset_3d = Vector3(_cam_kick_2d.x * WORLD_SCALE, 0.0, _cam_kick_2d.y * WORLD_SCALE)
+	else:
+		_cam_kick_2d = Vector2.ZERO
+		_cam_kick_offset_3d = Vector3.ZERO
 	if _shake_px > 0.01:
 		_shake_phase += delta * 68.0
 		var mag := _shake_px * WORLD_SCALE
@@ -1146,23 +1188,47 @@ func _step_hitstop_and_shake(delta: float) -> float:
 	return delta
 
 
-## ---------------------------------------------------------------- Hit sparks & death FX (all pooled)
+## ---------------------------------------------------------------- Hit blood/sparks & death gore FX (all pooled)
 
 class ShardSlot:
 	var node: MeshInstance3D
 	var mat: StandardMaterial3D
 	var active: bool = false
 	var age: float = 0.0
-	var life: float = 0.65
+	var life: float = 1.5
+	var rest_age: float = 0.0
+	var rest_duration: float = 1.5
+	var max_life: float = 2.8
 	var pos: Vector3 = Vector3.ZERO
 	var vel: Vector3 = Vector3.ZERO
 	var roll: float = 0.0
 	var spin: float = 0.0
-	var size: float = 0.08
+	var size: float = 0.10
 	var is_large: bool = false
+	var is_gib: bool = false
+	var resting: bool = false
 	var bounces: int = 0
 	var born: int = 0
 	var color: Color = Color.WHITE
+
+
+class BloodSlot:
+	var node: MeshInstance3D
+	var mat: StandardMaterial3D
+	var active: bool = false
+	var age: float = 0.0
+	var rest_age: float = 0.0
+	var rest_duration: float = 0.50
+	var max_life: float = 1.60
+	var pos: Vector3 = Vector3.ZERO
+	var vel: Vector3 = Vector3.ZERO
+	var size: float = 0.055
+	var roll: float = 0.0
+	var yaw: float = 0.0
+	var color: Color = Color("#d33a3d")
+	var landed: bool = false
+	var is_death_spray: bool = false
+	var born: int = 0
 
 
 class FlashSlot:
@@ -1210,11 +1276,11 @@ class RingSlot:
 	var mat: StandardMaterial3D
 	var active: bool = false
 	var age: float = 0.0
-	var life: float = 0.16
+	var life: float = 0.18
 	var delay: float = 0.0
 	var start_size: float = 0.3
 	var end_size: float = 1.4
-	var color: Color = Color("#2e2e2e")
+	var color: Color = Color.WHITE
 	var born: int = 0
 
 
@@ -1223,14 +1289,14 @@ class RaySlot:
 	var mat: StandardMaterial3D
 	var active: bool = false
 	var age: float = 0.0
-	var life: float = 0.15
+	var life: float = 0.16
 	var origin: Vector3 = Vector3.ZERO
 	var dir_3d: Vector3 = Vector3.RIGHT
 	var speed: float = 3.0
 	var length: float = 0.25
 	var thickness: float = 0.04
 	var yaw: float = 0.0
-	var color: Color = Color("#2e2e2e")
+	var color: Color = Color("#1a1a1a")
 	var born: int = 0
 
 
@@ -1239,13 +1305,14 @@ class DecalSlot:
 	var mat: StandardMaterial3D
 	var active: bool = false
 	var age: float = 0.0
-	var life: float = 0.80
-	var size: float = 0.6
-	var color: Color = Color("#2e2e2e")
+	var life: float = 2.50
+	var size: float = 0.8
+	var color: Color = Color.WHITE
 	var born: int = 0
 
 
 var _shard_pool: Array[ShardSlot] = []
+var _blood_pool: Array[BloodSlot] = []
 var _flash_pool: Array[FlashSlot] = []
 var _telegraph_pool: Array[TelegraphSlot] = []
 var _spark_pool: Array[SparkSlot] = []
@@ -1256,12 +1323,17 @@ var _decal_pool: Array[DecalSlot] = []
 var _shard_mesh: QuadMesh
 var _plane_fx_mesh: PlaneMesh
 var _tex_shard_outlined: Texture2D
+var _tex_gib_variants: Array[Texture2D] = []
+var _tex_blood_drop: Texture2D
+var _tex_blood_dot: Texture2D
 var _tex_ring_fx: Texture2D
-var _tex_decal_ink: Texture2D
+var _tex_ring_red_black: Texture2D
+var _tex_blood_pool_variants: Array[Texture2D] = []
 var _tex_flash_star: Texture2D
 
 var _fx_serial: int = 0
 var _shard_active_count: int = 0
+var _blood_active_count: int = 0
 var _telegraph_active_count: int = 0
 var _spark_active_count: int = 0
 var _ring_active_count: int = 0
@@ -1273,6 +1345,10 @@ var _watched_deaths: Dictionary = {}
 
 func active_shard_count() -> int:
 	return _shard_active_count
+
+
+func active_blood_count() -> int:
+	return _blood_active_count
 
 
 func active_telegraph_count() -> int:
@@ -1345,13 +1421,17 @@ func _record_enemy_hit(e: Enemy, hit_dir: Vector2, armor_reduced: bool) -> void:
 		"seed": _hit_fx_serial,
 		"seq": seq,
 	}
+	_trigger_camera_kick(dir)
 	var eid := EnemyStageVisuals.enemy_visual_id(e)
 	var btype := str(e.behavior_type()) if e.has_method("behavior_type") else ""
 	var is_armored := armor_reduced or EnemyMotionFx.is_armored_enemy(eid, btype)
 	var r := maxf(10.0, e.radius)
-	var impact_2d := e.global_position - dir * (r * 0.45)
+	var impact_2d := e.global_position - dir * (r * 0.40)
 	var impact_3d := Vector3(impact_2d.x * WORLD_SCALE, r * 1.15 * WORLD_SCALE, impact_2d.y * WORLD_SCALE)
-	_spawn_hit_sparks(impact_3d, -dir, is_armored, _hit_fx_serial)
+	if is_armored:
+		_spawn_hit_sparks(impact_3d, -dir, true, _hit_fx_serial)
+	else:
+		_spawn_hit_blood(impact_3d, dir, _hit_fx_serial)
 
 
 func _spawn_hit_sparks(origin: Vector3, bounce_dir_2d: Vector2, armored: bool, seed_v: int) -> void:
@@ -1365,14 +1445,14 @@ func _spawn_hit_sparks(origin: Vector3, bounce_dir_2d: Vector2, armored: bool, s
 		var sp := _acquire_spark()
 		var spread := rng.randf_range(-0.95, 0.95)
 		var ang := base_ang + spread
-		var spd := rng.randf_range(2.6, 5.2) * (1.15 if armored else 1.0)
+		var spd := rng.randf_range(2.8, 5.6) * (1.15 if armored else 1.0)
 		sp.active = true
 		sp.age = 0.0
 		sp.life = EnemyMotionFx.HIT_SPARK_LIFE * rng.randf_range(0.85, 1.15)
 		sp.pos = origin + Vector3(cos(ang), rng.randf_range(-0.15, 0.25), sin(ang)) * 0.04
-		sp.vel = Vector3(cos(ang) * spd, rng.randf_range(0.9, 2.5), sin(ang) * spd)
+		sp.vel = Vector3(cos(ang) * spd, rng.randf_range(1.0, 2.6), sin(ang) * spd)
 		sp.roll = rng.randf_range(0.0, TAU)
-		sp.size = rng.randf_range(4.0, 6.8) * WORLD_SCALE
+		sp.size = rng.randf_range(4.4, 7.2) * WORLD_SCALE
 		sp.color = colors[i % colors.size()]
 		sp.armored = armored
 		sp.born = _fx_serial
@@ -1380,6 +1460,79 @@ func _spawn_hit_sparks(origin: Vector3, bounce_dir_2d: Vector2, armored: bool, s
 		sp.node.visible = true
 		_spark_active_count += 1
 		_place_spark(sp)
+
+
+func _spawn_hit_blood(origin: Vector3, hit_dir_2d: Vector2, seed_v: int) -> void:
+	_ensure_shard_pool()
+	var count := EnemyMotionFx.hit_blood_count_for(seed_v)
+	var colors := EnemyMotionFx.blood_drop_colors()
+	var base_ang := atan2(hit_dir_2d.y, hit_dir_2d.x)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_v * 47 + 13
+	for i in count:
+		var bl := _acquire_blood()
+		var spread := rng.randf_range(-0.72, 0.72)
+		var ang := base_ang + spread
+		var spd := rng.randf_range(3.0, 5.8)
+		bl.active = true
+		bl.age = 0.0
+		bl.rest_age = 0.0
+		bl.rest_duration = rng.randf_range(EnemyMotionFx.HIT_BLOOD_REST_MIN, EnemyMotionFx.HIT_BLOOD_REST_MAX)
+		bl.max_life = bl.rest_duration + 0.90
+		bl.landed = false
+		bl.is_death_spray = false
+		bl.pos = origin + Vector3(cos(ang), rng.randf_range(-0.12, 0.28), sin(ang)) * 0.04
+		bl.vel = Vector3(cos(ang) * spd, rng.randf_range(1.4, 3.2), sin(ang) * spd)
+		bl.size = rng.randf_range(4.2, 6.8) * WORLD_SCALE
+		bl.yaw = -ang
+		bl.roll = rng.randf_range(-0.4, 0.4)
+		bl.color = colors[i % colors.size()]
+		bl.born = _fx_serial
+		_fx_serial += 1
+		bl.node.mesh = _shard_mesh
+		bl.mat.albedo_texture = _tex_blood_drop
+		bl.node.visible = true
+		_blood_active_count += 1
+		_place_blood(bl)
+
+
+func _spawn_death_blood_spray(center: Vector3, hit_dir_2d: Vector2, r: float, big: bool, seed_v: int) -> void:
+	_ensure_shard_pool()
+	var count := EnemyMotionFx.blood_spray_count_for("boss" if big else "normal", big, seed_v)
+	var colors := EnemyMotionFx.blood_drop_colors()
+	var has_dir := hit_dir_2d.length_squared() > 0.0001
+	var base_ang := atan2(hit_dir_2d.y, hit_dir_2d.x) if has_dir else 0.0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_v * 59 + 29
+	for i in count:
+		var bl := _acquire_blood()
+		var ang: float
+		if has_dir and (i % 5 != 4):
+			# Directional fan along the killing shot direction (~80% forward spray)
+			ang = base_ang + rng.randf_range(-0.72, 0.72)
+		else:
+			ang = rng.randf_range(0.0, TAU)
+		var spd := rng.randf_range(4.2, 8.2) * (1.28 if big else 1.0) * clampf(r / 18.0, 0.85, 1.8)
+		bl.active = true
+		bl.age = 0.0
+		bl.rest_age = 0.0
+		bl.rest_duration = rng.randf_range(EnemyMotionFx.DEATH_BLOOD_REST_MIN, EnemyMotionFx.DEATH_BLOOD_REST_MAX)
+		bl.max_life = bl.rest_duration + 1.0
+		bl.landed = false
+		bl.is_death_spray = true
+		bl.pos = center + Vector3(cos(ang), rng.randf_range(-0.15, 0.35), sin(ang)) * (r * 0.32 * WORLD_SCALE)
+		bl.vel = Vector3(cos(ang) * spd, rng.randf_range(1.6, 4.0) * (1.15 if big else 1.0), sin(ang) * spd * 0.90)
+		bl.size = rng.randf_range(5.0, 8.4) * (1.22 if big else 1.0) * WORLD_SCALE
+		bl.yaw = -ang
+		bl.roll = rng.randf_range(-0.35, 0.35)
+		bl.color = colors[i % colors.size()]
+		bl.born = _fx_serial
+		_fx_serial += 1
+		bl.node.mesh = _shard_mesh
+		bl.mat.albedo_texture = _tex_blood_drop
+		bl.node.visible = true
+		_blood_active_count += 1
+		_place_blood(bl)
 
 
 func _on_stage_enemy_died(e: Enemy) -> void:
@@ -1429,7 +1582,7 @@ func _spawn_death_burst(e: Enemy) -> void:
 	slot.fallback_color = e.color
 	slot.seed_id = id
 	var hdir_v: Variant = e.get("last_hit_dir")
-	slot.hit_dir = (hdir_v as Vector2) if (hdir_v is Vector2 and (hdir_v as Vector2).length_squared() > 0.0001) else Vector2.RIGHT
+	slot.hit_dir = (hdir_v as Vector2).normalized() if (hdir_v is Vector2 and (hdir_v as Vector2).length_squared() > 0.0001) else Vector2.RIGHT
 	slot.born = _fx_serial
 	_fx_serial += 1
 
@@ -1452,6 +1605,7 @@ func _spawn_death_burst(e: Enemy) -> void:
 	slot.sprite.scale = slot.base_scale
 	slot.mat.set_shader_parameter("sprite_tex", tex)
 	slot.mat.set_shader_parameter("modulate_color", Color.WHITE)
+	slot.mat.set_shader_parameter("flash_color", Color.WHITE)
 	var p0 := EnemyMotionFx.death_telegraph_pose(0.0)
 	slot.mat.set_shader_parameter("flash_amount", float(p0["flash_amount"]))
 	slot.mat.set_shader_parameter("invert_amount", float(p0["invert_amount"]))
@@ -1468,52 +1622,53 @@ func _execute_death_explosion(t_slot: TelegraphSlot) -> void:
 	var big := EnemyMotionFx.is_big_death(tier, elite)
 	var center := Vector3(t_slot.pos.x, r * 1.1 * WORLD_SCALE, t_slot.pos.z)
 
-	_spawn_death_flash(center, r * (1.35 if big else 1.0))
+	_spawn_death_flash(center, r * (1.45 if big else 1.05))
 
 	var palette := EnemyMotionFx.shard_palette(eid)
 	if palette.is_empty():
-		palette = PackedColorArray([t_slot.fallback_color, Color(0.12, 0.11, 0.12)])
-	var ink_col := Color(0.11, 0.11, 0.12, 1.0)
-	var accent_col := palette[0]
-	for c in palette:
-		var luma := c.r * 0.299 + c.g * 0.587 + c.b * 0.114
-		if luma <= EnemyMotionFx.INK_LUMA_MAX:
-			ink_col = c
-		elif luma > 0.30:
-			accent_col = c
+		palette = PackedColorArray([t_slot.fallback_color, EnemyMotionFx.OUTLINE_INK])
 
-	# 1. Layered high-contrast outlined shards (primary large chunks + medium/small debris)
+	# 1. Chunky 2px-outlined meat chunks / gibs (~78%) + enemy body shards (~22%)
 	var want := EnemyMotionFx.shard_count_for(tier, elite, id)
-	var free_slots := EnemyMotionFx.SHARD_POOL_CAP - _shard_active_count
-	if free_slots < want:
-		want = maxi(3, free_slots) if free_slots > 0 else maxi(3, want / 3)
-	var life := EnemyMotionFx.shard_life_for(id / 7)
+	var gib_count := int(round(float(want) * EnemyMotionFx.GIB_RATIO))
+	var large_gib_count := maxi(3, int(round(float(gib_count) * 0.45)))
 	var rng := RandomNumberGenerator.new()
 	rng.seed = id
-	var large_count := maxi(2, int(round(float(want) * 0.35)))
+	var hit_ang := atan2(t_slot.hit_dir.y, t_slot.hit_dir.x)
 	for i in want:
 		var slot := _acquire_shard()
-		var is_large := i < large_count
-		var ang := TAU * float(i) / float(want) + rng.randf_range(-0.28, 0.28)
-		var spd := rng.randf_range(2.4, 4.9) * (1.32 if big else 1.0) * clampf(r / 18.0, 0.75, 2.0)
+		var is_gib := i < gib_count
+		var is_large := is_gib and (i < large_gib_count)
+		# Slight bias along killing shot direction mixed with full 360 burst.
+		var ang := TAU * float(i) / float(want) + rng.randf_range(-0.26, 0.26)
+		if is_gib and (i % 3 == 0):
+			ang = hit_ang + rng.randf_range(-0.95, 0.95)
+		var spd := rng.randf_range(3.1, 6.2) * (1.32 if big else 1.0) * clampf(r / 18.0, 0.80, 2.0)
 		if is_large:
-			spd *= 0.85
+			spd *= 0.86
+		var rest_dur := EnemyMotionFx.gib_rest_duration_for(id + i * 37)
 		slot.active = true
 		slot.age = 0.0
-		slot.life = clampf(life * rng.randf_range(0.92, 1.05), EnemyMotionFx.SHARD_LIFE_MIN, EnemyMotionFx.SHARD_LIFE_MAX)
-		slot.pos = center + Vector3(cos(ang), rng.randf_range(-0.15, 0.45), sin(ang)) * (r * 0.38 * WORLD_SCALE)
-		slot.vel = Vector3(cos(ang) * spd, rng.randf_range(2.4, 4.5) * (1.15 if big else 1.0), sin(ang) * spd * 0.85)
-		slot.roll = rng.randf_range(0.0, TAU)
-		slot.spin = rng.randf_range(-16.0, 16.0) * (0.75 if is_large else 1.15)
-		var px := rng.randf_range(9.5, 14.5) if is_large else rng.randf_range(4.8, 8.2)
-		px *= (1.22 if big else 1.0)
-		slot.size = px * WORLD_SCALE * clampf(r / 18.0, 0.85, 1.85)
-		slot.is_large = is_large
+		slot.rest_age = 0.0
+		slot.rest_duration = rest_dur
+		slot.life = rest_dur
+		slot.max_life = rest_dur + 1.15
+		slot.resting = false
 		slot.bounces = 0
-		# High contrast on light paper: ~40% dark ink blocks, rest vibrant sampled body colors.
-		if i % 5 == 0 or i % 5 == 2:
-			slot.color = ink_col
+		slot.is_gib = is_gib
+		slot.is_large = is_large
+		slot.pos = center + Vector3(cos(ang), rng.randf_range(-0.15, 0.45), sin(ang)) * (r * 0.42 * WORLD_SCALE)
+		slot.vel = Vector3(cos(ang) * spd, rng.randf_range(2.8, 5.4) * (1.18 if big else 1.0), sin(ang) * spd * 0.88)
+		slot.roll = rng.randf_range(0.0, TAU)
+		slot.spin = rng.randf_range(-17.0, 17.0) * (0.72 if is_large else 1.15)
+		var px := rng.randf_range(11.5, 17.5) if is_large else (rng.randf_range(7.2, 11.2) if is_gib else rng.randf_range(5.8, 9.2))
+		px *= (1.26 if big else 1.0)
+		slot.size = px * WORLD_SCALE * clampf(r / 18.0, 0.85, 1.85)
+		if is_gib:
+			slot.mat.albedo_texture = _tex_gib_variants[rng.randi_range(0, _tex_gib_variants.size() - 1)]
+			slot.color = Color.WHITE
 		else:
+			slot.mat.albedo_texture = _tex_shard_outlined
 			slot.color = palette[rng.randi_range(0, palette.size() - 1)]
 		slot.born = _fx_serial
 		_fx_serial += 1
@@ -1521,20 +1676,21 @@ func _execute_death_explosion(t_slot: TelegraphSlot) -> void:
 		_shard_active_count += 1
 		_place_shard(slot)
 
-	# 2. Ground retro ink splatter decal (~0.80s fade)
-	_spawn_death_decal(t_slot.pos, r * (1.35 if big else 1.0), ink_col.lerp(accent_col, 0.25), id)
+	# 2. Directional high-speed blood spray along killing bullet direction
+	_spawn_death_blood_spray(center, t_slot.hit_dir, r, big, id)
 
-	# 3. Shockwave ring(s): single for normal, double concentric for elite/sin/boss
-	var ring_col := Color("#2e2e2e")
-	var accent_ring := Color("#d33a3d") if not elite else Color("#ccb356")
-	_spawn_death_ring(t_slot.pos, r * 0.7 * WORLD_SCALE, r * (3.2 if big else 2.6) * WORLD_SCALE, ring_col, 0.0)
+	# 3. Persistent high-contrast crimson blood pool + radial splatter (2.0~3.0s)
+	_spawn_death_decal(t_slot.pos, r, big, id)
+
+	# 4. High-contrast red-black shockwave ring(s): single for normal, giant double for elite/sin/boss
+	_spawn_death_ring(t_slot.pos, r * 0.72 * WORLD_SCALE, r * (3.6 if big else 2.8) * WORLD_SCALE, Color.WHITE, 0.0, true)
 	if big:
-		_spawn_death_ring(t_slot.pos, r * 0.9 * WORLD_SCALE, r * 4.4 * WORLD_SCALE, accent_ring, 0.03)
+		_spawn_death_ring(t_slot.pos, r * 1.05 * WORLD_SCALE, r * 5.0 * WORLD_SCALE, EnemyMotionFx.BLOOD_BRIGHT, 0.032, false)
 
-	# 4. Short radial burst rays (~0.15s)
-	_spawn_death_rays(center, r, big, ring_col, accent_ring, id)
+	# 5. Short radial burst rays (crimson + bold black ink)
+	_spawn_death_rays(center, r, big, EnemyMotionFx.OUTLINE_INK, EnemyMotionFx.BLOOD_BRIGHT, id)
 
-	# 5. Screen shake + safe elite/boss short hitstop
+	# 6. Heavy screen shake + safe visual hitstop (normal light hitstop + big heavy hitstop)
 	_trigger_screen_shake(big)
 	_trigger_hitstop(big)
 
@@ -1548,6 +1704,19 @@ func _acquire_shard() -> ShardSlot:
 			oldest = s
 	oldest.active = false
 	_shard_active_count -= 1
+	return oldest
+
+
+func _acquire_blood() -> BloodSlot:
+	var oldest: BloodSlot = null
+	for bl in _blood_pool:
+		if not bl.active:
+			return bl
+		if oldest == null or bl.born < oldest.born:
+			oldest = bl
+	oldest.active = false
+	oldest.node.visible = false
+	_blood_active_count -= 1
 	return oldest
 
 
@@ -1629,30 +1798,31 @@ func _spawn_death_flash(center: Vector3, r: float) -> void:
 				pick = f
 	pick.active = true
 	pick.age = 0.0
-	pick.size = r * 3.4 * WORLD_SCALE
+	pick.size = r * 3.5 * WORLD_SCALE
 	pick.node.visible = true
 	pick.node.global_position = center
 	pick.mat.albedo_color = Color(1.0, 1.0, 1.0, 0.98)
 
 
-func _spawn_death_decal(pos: Vector3, r: float, col: Color, seed_v: int) -> void:
+func _spawn_death_decal(pos: Vector3, r: float, big: bool, seed_v: int) -> void:
 	var dc := _acquire_decal()
 	dc.active = true
 	dc.age = 0.0
-	dc.life = EnemyMotionFx.DECAL_LIFE
-	dc.size = r * 2.5 * WORLD_SCALE
-	dc.color = col
+	dc.life = EnemyMotionFx.decal_life_for(seed_v)
+	dc.size = r * (4.8 if big else 3.1) * WORLD_SCALE
+	dc.color = Color.WHITE
 	dc.born = _fx_serial
 	_fx_serial += 1
+	dc.mat.albedo_texture = _tex_blood_pool_variants[absi(seed_v) % _tex_blood_pool_variants.size()]
 	dc.node.visible = true
-	dc.node.global_position = Vector3(pos.x, 0.018, pos.z)
-	dc.node.rotation = Vector3(0.0, float(absi(seed_v) % 360) * PI / 180.0, 0.0)
+	dc.node.global_position = Vector3(pos.x, 0.017, pos.z)
+	dc.node.rotation = Vector3(0.0, float(absi(seed_v * 73) % 360) * PI / 180.0, 0.0)
 	dc.node.scale = Vector3(dc.size, 1.0, dc.size)
-	dc.mat.albedo_color = Color(col.r, col.g, col.b, 0.72)
+	dc.mat.albedo_color = Color(1.0, 1.0, 1.0, 0.92)
 	_decal_active_count += 1
 
 
-func _spawn_death_ring(pos: Vector3, start_s: float, end_s: float, col: Color, delay: float) -> void:
+func _spawn_death_ring(pos: Vector3, start_s: float, end_s: float, col: Color, delay: float, red_black: bool = false) -> void:
 	var rg := _acquire_ring()
 	rg.active = true
 	rg.age = 0.0
@@ -1663,9 +1833,10 @@ func _spawn_death_ring(pos: Vector3, start_s: float, end_s: float, col: Color, d
 	rg.color = col
 	rg.born = _fx_serial
 	_fx_serial += 1
+	rg.mat.albedo_texture = _tex_ring_red_black if red_black else _tex_ring_fx
 	rg.node.global_position = Vector3(pos.x, 0.036, pos.z)
 	rg.node.scale = Vector3(start_s, 1.0, start_s)
-	rg.mat.albedo_color = Color(col.r, col.g, col.b, 0.95)
+	rg.mat.albedo_color = Color(col.r, col.g, col.b, 0.96)
 	rg.node.visible = delay <= 0.0
 	_ring_active_count += 1
 
@@ -1682,9 +1853,9 @@ func _spawn_death_rays(center: Vector3, r: float, big: bool, primary_col: Color,
 		ry.life = EnemyMotionFx.RAY_LIFE * rng.randf_range(0.9, 1.1)
 		ry.origin = Vector3(center.x, 0.042, center.z)
 		ry.dir_3d = Vector3(cos(ang), 0.0, sin(ang))
-		ry.speed = rng.randf_range(2.6, 4.4) * (1.35 if big else 1.0)
-		ry.length = rng.randf_range(0.22, 0.38) * (1.35 if big else 1.0) * clampf(r / 18.0, 0.8, 1.8)
-		ry.thickness = rng.randf_range(0.038, 0.058) * (1.2 if big else 1.0)
+		ry.speed = rng.randf_range(3.0, 5.2) * (1.35 if big else 1.0)
+		ry.length = rng.randf_range(0.24, 0.42) * (1.38 if big else 1.0) * clampf(r / 18.0, 0.8, 1.8)
+		ry.thickness = rng.randf_range(0.042, 0.064) * (1.25 if big else 1.0)
 		ry.yaw = -ang
 		ry.color = accent_col if (i % 2 == 1) else primary_col
 		ry.born = _fx_serial
@@ -1702,8 +1873,12 @@ func _ensure_shard_pool() -> void:
 	_plane_fx_mesh = PlaneMesh.new()
 	_plane_fx_mesh.size = Vector2.ONE
 	_tex_shard_outlined = _bake_outlined_shard_tex()
+	_tex_gib_variants = _bake_gib_textures()
+	_tex_blood_drop = _bake_blood_drop_tex()
+	_tex_blood_dot = _bake_blood_dot_tex()
 	_tex_ring_fx = _bake_ring_fx_tex()
-	_tex_decal_ink = _bake_decal_ink_tex()
+	_tex_ring_red_black = _bake_ring_red_black_tex()
+	_tex_blood_pool_variants = _bake_blood_pool_textures()
 	_tex_flash_star = _bake_flash_tex()
 
 	for i in EnemyMotionFx.SHARD_POOL_CAP:
@@ -1721,6 +1896,23 @@ func _ensure_shard_pool() -> void:
 		s.node.visible = false
 		_entity_root.add_child(s.node)
 		_shard_pool.append(s)
+
+	for b_idx in EnemyMotionFx.BLOOD_POOL_CAP:
+		var bl := BloodSlot.new()
+		bl.node = MeshInstance3D.new()
+		bl.node.mesh = _shard_mesh
+		bl.mat = StandardMaterial3D.new()
+		bl.mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		bl.mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		bl.mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		bl.mat.albedo_texture = _tex_blood_drop
+		bl.mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		bl.mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		bl.node.material_override = bl.mat
+		bl.node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		bl.node.visible = false
+		_entity_root.add_child(bl.node)
+		_blood_pool.append(bl)
 
 	for j in EnemyMotionFx.FLASH_POOL_CAP:
 		var f := FlashSlot.new()
@@ -1778,7 +1970,7 @@ func _ensure_shard_pool() -> void:
 		rg.mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		rg.mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		rg.mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		rg.mat.albedo_texture = _tex_ring_fx
+		rg.mat.albedo_texture = _tex_ring_red_black
 		rg.mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 		rg.mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 		rg.node.material_override = rg.mat
@@ -1811,7 +2003,7 @@ func _ensure_shard_pool() -> void:
 		dc.mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		dc.mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		dc.mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		dc.mat.albedo_texture = _tex_decal_ink
+		dc.mat.albedo_texture = _tex_blood_pool_variants[0]
 		dc.mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 		dc.mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 		dc.node.material_override = dc.mat
@@ -1837,18 +2029,116 @@ static func _bake_flash_tex() -> Texture2D:
 
 static func _bake_outlined_shard_tex() -> Texture2D:
 	# 16x16 chunky pixel shard with a bold 2px black ink outline so colored
-	# shards pop sharply against the light paper ground.
+	# body shards pop sharply against the light paper ground.
 	var sz := 16
 	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
-	var ink := Color(0.11, 0.11, 0.12, 1.0)
+	var ink := EnemyMotionFx.OUTLINE_INK
 	for y in sz:
 		for x in sz:
 			var edge := (x < 2 or x >= sz - 2 or y < 2 or y >= sz - 2)
-			# Slightly chamfer corners for a ragged comic shard silhouette.
 			var corner := (x == 0 or x == sz - 1) and (y == 0 or y == sz - 1)
 			if corner:
 				continue
 			img.set_pixel(x, y, ink if edge else Color(1, 1, 1, 1))
+	return ImageTexture.create_from_image(img)
+
+
+static func _bake_gib_textures() -> Array[Texture2D]:
+	# 4 irregular retro pixel meat/bone chunks: bright red #D33A3D + deep crimson #8C1620
+	# + bone white #F5EFE4 specks, wrapped in a bold 2px #1A1A1A black outline.
+	var variants: Array[Texture2D] = []
+	var shapes := [
+		# 0: chunky jagged meat slab
+		[[9.5, 9.5, 5.8], [6.2, 8.0, 3.6], [13.2, 11.2, 3.4]],
+		# 1: meat hunk with protruding bone chip
+		[[9.2, 10.2, 5.4], [13.0, 7.5, 3.4], [6.8, 12.6, 3.0]],
+		# 2: ragged torn flesh piece
+		[[8.5, 9.5, 5.2], [12.8, 9.2, 4.2], [10.0, 13.0, 3.2]],
+		# 3: dark crimson meat clod
+		[[10.0, 9.2, 5.6], [6.5, 11.2, 3.8], [13.0, 12.5, 3.0]],
+	]
+	var sz := 20
+	var red_hi := EnemyMotionFx.BLOOD_BRIGHT
+	var red_lo := EnemyMotionFx.BLOOD_DARK
+	var bone := EnemyMotionFx.BONE_WHITE
+	var ink := EnemyMotionFx.OUTLINE_INK
+	for s_idx in shapes.size():
+		var blobs: Array = shapes[s_idx]
+		var mask := PackedByteArray()
+		mask.resize(sz * sz)
+		for y in range(2, sz - 2):
+			for x in range(2, sz - 2):
+				for b in blobs:
+					var dx := float(x) - float(b[0])
+					var dy := float(y) - float(b[1])
+					if dx * dx + dy * dy <= float(b[2]) * float(b[2]):
+						mask[y * sz + x] = 1
+						break
+		var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+		for y in sz:
+			for x in sz:
+				if mask[y * sz + x] == 1:
+					var col := red_hi
+					if s_idx == 3:
+						col = red_lo if (x + y > 17) else red_hi
+					else:
+						if x + y > 21 or y > 12:
+							col = red_lo
+					if s_idx == 1 and x >= 11 and x <= 14 and y >= 6 and y <= 9:
+						col = bone
+					elif (s_idx == 0 or s_idx == 3) and x >= 7 and x <= 8 and y >= 7 and y <= 8:
+						col = bone
+					img.set_pixel(x, y, col)
+				else:
+					# 2px bold black ink outline around the silhouette
+					var near := false
+					for oy in range(-2, 3):
+						for ox in range(-2, 3):
+							if ox * ox + oy * oy > 5:
+								continue
+							var nx := x + ox
+							var ny := y + oy
+							if nx >= 0 and nx < sz and ny >= 0 and ny < sz and mask[ny * sz + nx] == 1:
+								near = true
+								break
+						if near:
+							break
+					if near:
+						img.set_pixel(x, y, ink)
+		variants.append(ImageTexture.create_from_image(img))
+	return variants
+
+
+static func _bake_blood_drop_tex() -> Texture2D:
+	# 16x16 elongated high-contrast pixel blood droplet (tinted by albedo_color).
+	var sz := 16
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var ink := Color(0.18, 0.04, 0.05, 1.0)
+	for y in sz:
+		for x in sz:
+			var dx := (float(x) - 8.5) / 5.5
+			var dy := (float(y) - 7.5) / 3.0
+			var d2 := dx * dx + dy * dy
+			if d2 <= 0.72:
+				img.set_pixel(x, y, Color(1, 1, 1, 1))
+			elif d2 <= 1.15:
+				img.set_pixel(x, y, ink)
+	return ImageTexture.create_from_image(img)
+
+
+static func _bake_blood_dot_tex() -> Texture2D:
+	# 16x16 irregular landed pixel blood splat dot on the ground.
+	var sz := 16
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var blobs := [[8.0, 8.0, 4.4], [5.2, 6.8, 2.3], [11.0, 9.2, 2.2], [11.8, 5.2, 1.4]]
+	for y in sz:
+		for x in sz:
+			for b in blobs:
+				var dx := float(x) - float(b[0])
+				var dy := float(y) - float(b[1])
+				if dx * dx + dy * dy <= float(b[2]) * float(b[2]):
+					img.set_pixel(x, y, Color(1, 1, 1, 1))
+					break
 	return ImageTexture.create_from_image(img)
 
 
@@ -1859,37 +2149,67 @@ static func _bake_ring_fx_tex() -> Texture2D:
 	for y in sz:
 		for x in sz:
 			var dist := Vector2(float(x) - c, float(y) - c).length()
-			if dist >= 25.0 and dist <= 30.5:
+			if dist >= 24.5 and dist <= 30.5:
 				img.set_pixel(x, y, Color(1, 1, 1, 1))
 	return ImageTexture.create_from_image(img)
 
 
-static func _bake_decal_ink_tex() -> Texture2D:
-	# Retro ink splatter blot + satellite droplets.
-	var sz := 48
+static func _bake_ring_red_black_tex() -> Texture2D:
+	# High-contrast red-black shockwave ring: bold #1A1A1A outer rim + #D33A3D crimson inner rim.
+	var sz := 64
 	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
-	var blobs := [
-		[24.0, 24.0, 9.5],
-		[17.0, 20.0, 5.2],
-		[31.5, 22.5, 4.8],
-		[22.5, 32.0, 5.0],
-		[13.0, 31.0, 2.8],
-		[35.5, 15.0, 2.6],
-		[34.0, 33.0, 3.0],
-		[14.5, 13.5, 2.3],
-	]
+	var c := 31.5
 	for y in sz:
 		for x in sz:
-			var hit := false
-			for b in blobs:
-				var dx := float(x) - float(b[0])
-				var dy := float(y) - float(b[1])
-				if dx * dx + dy * dy <= float(b[2]) * float(b[2]):
-					hit = true
-					break
-			if hit:
-				img.set_pixel(x, y, Color(1, 1, 1, 1))
+			var dist := Vector2(float(x) - c, float(y) - c).length()
+			if dist >= 27.5 and dist <= 31.0:
+				img.set_pixel(x, y, EnemyMotionFx.OUTLINE_INK)
+			elif dist >= 23.5 and dist < 27.5:
+				img.set_pixel(x, y, EnemyMotionFx.BLOOD_BRIGHT)
 	return ImageTexture.create_from_image(img)
+
+
+static func _bake_blood_pool_textures() -> Array[Texture2D]:
+	# 3 irregular pixel crimson blood pools + radial splatter droplets with layered dark/bright red.
+	var variants: Array[Texture2D] = []
+	var pool_sets := [
+		[
+			[32.0, 32.0, 13.0], [23.0, 27.0, 7.2], [41.0, 30.0, 6.8], [30.0, 42.0, 7.0],
+			[15.0, 39.0, 3.6], [48.0, 20.0, 3.4], [46.0, 45.0, 3.8], [18.0, 16.0, 3.0],
+			[54.0, 33.0, 2.4], [10.0, 28.0, 2.3], [34.0, 54.0, 2.6],
+		],
+		[
+			[32.0, 32.0, 12.2], [22.0, 35.0, 8.0], [42.0, 27.0, 7.4], [35.0, 41.0, 6.2],
+			[14.0, 22.0, 3.4], [50.0, 38.0, 3.6], [24.0, 14.0, 3.0], [44.0, 50.0, 3.2],
+			[53.0, 18.0, 2.4], [12.0, 46.0, 2.6], [30.0, 9.0, 2.2],
+		],
+		[
+			[32.0, 32.0, 13.5], [26.0, 23.0, 7.0], [39.0, 38.0, 7.2], [21.0, 37.0, 6.4],
+			[46.0, 22.0, 3.8], [16.0, 18.0, 3.2], [50.0, 46.0, 3.4], [13.0, 48.0, 3.0],
+			[55.0, 30.0, 2.4], [33.0, 55.0, 2.5], [9.0, 32.0, 2.2],
+		],
+	]
+	var sz := 64
+	var red_hi := EnemyMotionFx.BLOOD_BRIGHT
+	var red_lo := EnemyMotionFx.BLOOD_DARK
+	var edge_dark := Color("#4c0b12")
+	for blobs in pool_sets:
+		var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+		for y in sz:
+			for x in sz:
+				var best_norm := 99.0
+				for b in blobs:
+					var dx := float(x) - float(b[0])
+					var dy := float(y) - float(b[1])
+					var rad := float(b[2])
+					var norm := (dx * dx + dy * dy) / (rad * rad)
+					if norm < best_norm:
+						best_norm = norm
+				if best_norm <= 1.0:
+					var col := red_hi if best_norm <= 0.56 else (red_lo if best_norm <= 0.88 else edge_dark)
+					img.set_pixel(x, y, col)
+		variants.append(ImageTexture.create_from_image(img))
+	return variants
 
 
 func _camera_basis() -> Basis:
@@ -1899,14 +2219,33 @@ func _camera_basis() -> Basis:
 
 
 func _place_shard(s: ShardSlot) -> void:
-	var t := clampf(s.age / s.life, 0.0, 1.0)
-	var fade := 1.0 if t < 0.65 else clampf(1.0 - (t - 0.65) / 0.35, 0.0, 1.0)
-	var shrink := lerpf(1.0, 0.42, t * t)
+	var fade := 1.0
+	if s.resting:
+		var rt := clampf(s.rest_age / maxf(0.01, s.rest_duration), 0.0, 1.0)
+		fade = 1.0 if rt < 0.72 else clampf(1.0 - (rt - 0.72) / 0.28, 0.0, 1.0)
+	var shrink := 1.0 if s.is_gib else lerpf(1.0, 0.82, clampf(s.age / maxf(0.1, s.max_life), 0.0, 1.0))
 	var b := _camera_basis() * Basis(Vector3(0.0, 0.0, 1.0), s.roll)
 	var w := s.size * shrink
-	var h := s.size * shrink * (0.86 if s.is_large else 0.72)
+	var h := s.size * shrink * (0.90 if s.is_large else 0.78)
 	s.node.global_transform = Transform3D(b * Basis.from_scale(Vector3(w, h, 1.0)), s.pos)
 	s.mat.albedo_color = Color(s.color.r, s.color.g, s.color.b, fade)
+
+
+func _place_blood(bl: BloodSlot) -> void:
+	if bl.landed:
+		var rt := clampf(bl.rest_age / maxf(0.01, bl.rest_duration), 0.0, 1.0)
+		var fade := 0.92 if rt < 0.65 else 0.92 * clampf(1.0 - (rt - 0.65) / 0.35, 0.0, 1.0)
+		var dot_s := bl.size * 1.45
+		bl.node.global_position = Vector3(bl.pos.x, 0.020, bl.pos.z)
+		bl.node.rotation = Vector3(0.0, bl.yaw, 0.0)
+		bl.node.scale = Vector3(dot_s, 1.0, dot_s)
+		bl.mat.albedo_color = Color(bl.color.r, bl.color.g, bl.color.b, fade)
+	else:
+		var b := _camera_basis() * Basis(Vector3(0.0, 0.0, 1.0), bl.roll)
+		var w := bl.size * 1.95
+		var h := bl.size * 0.72
+		bl.node.global_transform = Transform3D(b * Basis.from_scale(Vector3(w, h, 1.0)), bl.pos)
+		bl.mat.albedo_color = Color(bl.color.r, bl.color.g, bl.color.b, 0.96)
 
 
 func _place_spark(sp: SparkSlot) -> void:
@@ -1923,12 +2262,12 @@ func _place_ray(ry: RaySlot) -> void:
 	var t := clampf(ry.age / ry.life, 0.0, 1.0)
 	var dist := ry.speed * ry.age
 	var p := ry.origin + ry.dir_3d * (dist + ry.length * 0.5)
-	var cur_len := ry.length * lerpf(1.15, 0.45, t)
-	var cur_thick := ry.thickness * (1.0 - t * 0.75)
+	var cur_len := ry.length * lerpf(1.18, 0.45, t)
+	var cur_thick := ry.thickness * (1.0 - t * 0.72)
 	ry.node.global_position = p
 	ry.node.rotation = Vector3(0.0, ry.yaw, 0.0)
 	ry.node.scale = Vector3(cur_len, 1.0, maxf(0.008, cur_thick))
-	ry.mat.albedo_color = Color(ry.color.r, ry.color.g, ry.color.b, (1.0 - t) * 0.95)
+	ry.mat.albedo_color = Color(ry.color.r, ry.color.g, ry.color.b, (1.0 - t) * 0.96)
 
 
 func _step_death_fx(delta: float) -> void:
@@ -1953,7 +2292,7 @@ func _step_death_fx(delta: float) -> void:
 		ts.mat.set_shader_parameter("flash_amount", float(pose["flash_amount"]))
 		ts.mat.set_shader_parameter("invert_amount", float(pose["invert_amount"]))
 
-	# 2. Hit sparks
+	# 2. Armored hit sparks
 	for sp in _spark_pool:
 		if not sp.active:
 			continue
@@ -1969,32 +2308,78 @@ func _step_death_fx(delta: float) -> void:
 		sp.roll += 12.0 * delta
 		_place_spark(sp)
 
-	# 3. Layered outlined shards with ground bounce
+	# 2b. Hit blood droplets & directional death blood spray
+	for bl in _blood_pool:
+		if not bl.active:
+			continue
+		bl.age += delta
+		if bl.landed:
+			bl.rest_age += delta
+			if bl.rest_age >= bl.rest_duration or bl.age >= bl.max_life:
+				bl.active = false
+				bl.node.visible = false
+				_blood_active_count -= 1
+				continue
+			_place_blood(bl)
+		else:
+			if bl.age >= bl.max_life:
+				bl.active = false
+				bl.node.visible = false
+				_blood_active_count -= 1
+				continue
+			bl.vel.y -= EnemyMotionFx.BLOOD_GRAVITY * delta
+			bl.pos += bl.vel * delta
+			if bl.pos.y <= 0.022:
+				bl.pos.y = 0.020
+				bl.vel = Vector3.ZERO
+				bl.landed = true
+				bl.rest_age = 0.0
+				bl.node.mesh = _plane_fx_mesh
+				bl.mat.albedo_texture = _tex_blood_dot
+			_place_blood(bl)
+
+	# 3. Chunky 2px-outlined meat gibs & body shards: bounce 1~2x, slide, rest 1.2~1.8s, fade
 	for s in _shard_pool:
 		if not s.active:
 			continue
 		s.age += delta
-		if s.age >= s.life:
-			s.active = false
-			s.node.visible = false
-			_shard_active_count -= 1
-			continue
-		s.vel.y -= EnemyMotionFx.SHARD_GRAVITY * delta
-		s.pos += s.vel * delta
-		if s.pos.y <= 0.025:
-			s.pos.y = 0.025
-			if s.vel.y < -0.35:
-				s.vel.y = -s.vel.y * EnemyMotionFx.SHARD_BOUNCE_RESTITUTION
-				s.vel.x *= EnemyMotionFx.SHARD_BOUNCE_FRICTION
-				s.vel.z *= EnemyMotionFx.SHARD_BOUNCE_FRICTION
-				s.spin *= 0.65
-				s.bounces += 1
-			else:
-				s.vel.y = 0.0
-				s.vel.x *= 0.85
-				s.vel.z *= 0.85
-		s.roll += s.spin * delta
-		_place_shard(s)
+		if s.resting:
+			s.rest_age += delta
+			if s.rest_age >= s.rest_duration or s.age >= s.max_life:
+				s.active = false
+				s.node.visible = false
+				_shard_active_count -= 1
+				continue
+			_place_shard(s)
+		else:
+			if s.age >= s.max_life:
+				s.active = false
+				s.node.visible = false
+				_shard_active_count -= 1
+				continue
+			s.vel.y -= EnemyMotionFx.SHARD_GRAVITY * delta
+			s.pos += s.vel * delta
+			if s.pos.y <= 0.028:
+				s.pos.y = 0.028
+				if s.bounces < 2 and s.vel.y < -0.55:
+					s.vel.y = -s.vel.y * EnemyMotionFx.SHARD_BOUNCE_RESTITUTION
+					s.vel.x *= EnemyMotionFx.SHARD_BOUNCE_FRICTION
+					s.vel.z *= EnemyMotionFx.SHARD_BOUNCE_FRICTION
+					s.spin *= 0.60
+					s.bounces += 1
+				else:
+					s.vel.y = 0.0
+					var slide_k := exp(-EnemyMotionFx.SHARD_SLIDE_DAMP * delta)
+					s.vel.x *= slide_k
+					s.vel.z *= slide_k
+					s.spin *= slide_k
+					if s.vel.x * s.vel.x + s.vel.z * s.vel.z < 0.03:
+						s.vel = Vector3.ZERO
+						s.spin = 0.0
+						s.resting = true
+						s.rest_age = 0.0
+			s.roll += s.spin * delta
+			_place_shard(s)
 
 	# 4. Short white burst stars
 	for f in _flash_pool:
@@ -2005,12 +2390,12 @@ func _step_death_fx(delta: float) -> void:
 			f.active = false
 			f.node.visible = false
 			continue
-		var k := 1.0 + f.age / EnemyMotionFx.FLASH_LIFE * 0.75
+		var k := 1.0 + f.age / EnemyMotionFx.FLASH_LIFE * 0.78
 		var b := _camera_basis()
 		f.node.global_transform = Transform3D(b * Basis.from_scale(Vector3(f.size * k, f.size * k, 1.0)), f.node.global_position)
 		f.mat.albedo_color = Color(1.0, 1.0, 1.0, 0.98 * (1.0 - f.age / EnemyMotionFx.FLASH_LIFE))
 
-	# 5. Shockwave rings
+	# 5. Red-black shockwave rings
 	for rg in _ring_pool:
 		if not rg.active:
 			continue
@@ -2029,7 +2414,7 @@ func _step_death_fx(delta: float) -> void:
 		var ease_out := 1.0 - (1.0 - t) * (1.0 - t)
 		var sc := lerpf(rg.start_size, rg.end_size, ease_out)
 		rg.node.scale = Vector3(sc, 1.0, sc)
-		rg.mat.albedo_color = Color(rg.color.r, rg.color.g, rg.color.b, (1.0 - t) * 0.95)
+		rg.mat.albedo_color = Color(rg.color.r, rg.color.g, rg.color.b, (1.0 - t) * 0.96)
 
 	# 6. Radial burst rays
 	for ry in _ray_pool:
@@ -2043,7 +2428,7 @@ func _step_death_fx(delta: float) -> void:
 			continue
 		_place_ray(ry)
 
-	# 7. Ground ink splatter decals
+	# 7. Ground crimson blood pool decals (2.0~3.0s)
 	for dc in _decal_pool:
 		if not dc.active:
 			continue
@@ -2054,7 +2439,7 @@ func _step_death_fx(delta: float) -> void:
 			_decal_active_count -= 1
 			continue
 		var t := clampf(dc.age / dc.life, 0.0, 1.0)
-		var alpha := 0.72 * (1.0 - t * t)
+		var alpha := 0.92 if t < 0.70 else 0.92 * clampf(1.0 - (t - 0.70) / 0.30, 0.0, 1.0)
 		dc.mat.albedo_color = Color(dc.color.r, dc.color.g, dc.color.b, alpha)
 
 

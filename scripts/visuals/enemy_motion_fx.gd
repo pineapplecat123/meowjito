@@ -2,9 +2,11 @@ extends RefCounted
 class_name EnemyMotionFx
 
 ## Locomotion poses (hop arc + squash & stretch + sway + shadow response),
-## hit feedback (solid-white flash + directional squash/jitter + sparks), and
-## death juice (telegraph swell + layered outlined bouncing shards + decals +
-## shockwave rings + radial rays + screen shake + safe elite/boss hitstop).
+## hit feedback (solid-white flash + dark-red tail + directional squash/knockback/jitter +
+## blood drops / armored sparks + subtle directional camera kick), and
+## death gore juice (telegraph swell + chunky 2px-outlined meat gibs with ground bounce,
+## slide & rest + directional blood spray + persistent crimson blood pools +
+## red-black shockwave rings + radial burst rays + screen shake + safe visual hitstop).
 ## Pure data + math so PerspectiveStage3D and tests share the same numbers.
 
 enum Archetype { SMALL, HEAVY, FLOAT, HOPPER }
@@ -37,17 +39,34 @@ const IDLE_BREATH_HZ := 0.9
 const IDLE_BREATH_AMP := 0.025
 const MOVE_SPEED_EPS := 6.0 ## 2D px/s below which an enemy counts as standing still
 
+## High-contrast retro paper-ink gore palette (Isaac / Nuclear Throne style)
+const BLOOD_BRIGHT := Color("#d33a3d")
+const BLOOD_DARK := Color("#8c1620")
+const BONE_WHITE := Color("#f5efe4")
+const OUTLINE_INK := Color("#1a1a1a")
+
 ## Hit feedback
-const HIT_FLASH_DURATION := 0.07
-const HIT_SQUASH_DURATION := 0.12
-const HIT_SQUASH_MAJOR := 1.28
-const HIT_SQUASH_MINOR := 0.74
-const HIT_JITTER_PX_MIN := 3.0
-const HIT_JITTER_PX_MAX := 5.0
+const HIT_FLASH_DURATION := 0.08
+const HIT_FLASH_RED_DURATION := 0.02
+const HIT_FLASH_TOTAL_DURATION := 0.10
+const HIT_FLASH_RED_COLOR := Color("#8c1620")
+const HIT_SQUASH_DURATION := 0.14
+const HIT_SQUASH_MAJOR := 1.36
+const HIT_SQUASH_MINOR := 0.66
+const HIT_JITTER_PX_MIN := 5.0
+const HIT_JITTER_PX_MAX := 8.0
 const HIT_SPARK_MIN := 3
 const HIT_SPARK_MAX := 5
 const HIT_SPARK_LIFE := 0.14
 const HIT_SPARK_POOL_CAP := 96
+const HIT_BLOOD_MIN := 4
+const HIT_BLOOD_MAX := 7
+
+## Subtle directional camera kick on hits
+const CAMERA_KICK_PX := 1.5
+const CAMERA_KICK_MAX_PX := 2.4
+const CAMERA_KICK_DECAY := 26.0
+const CAMERA_KICK_COOLDOWN := 0.045
 
 ## Death telegraph (pre-burst swell & solid white / 1-frame invert)
 const DEATH_TELEGRAPH_LIFE := 0.07
@@ -55,43 +74,62 @@ const DEATH_TELEGRAPH_INVERT_LIFE := 0.018
 const DEATH_TELEGRAPH_SCALE := 1.25
 const DEATH_TELEGRAPH_POOL_CAP := 32
 
-## Death shards (layered primary chunks + debris, thick ink outline, ground bounce)
-const SHARD_POOL_CAP := 360
+## Death gibs & body shards (75~80% chunky 2px-outlined meat chunks + ~22% body shards)
+const SHARD_POOL_CAP := 480
 const FLASH_POOL_CAP := 32
-const SHARD_LIFE_MIN := 0.55
-const SHARD_LIFE_MAX := 0.75
+const GIB_REST_MIN := 1.2
+const GIB_REST_MAX := 1.8
+const SHARD_LIFE_MIN := 1.2
+const SHARD_LIFE_MAX := 1.8
 const FLASH_LIFE := 0.07
-const NORMAL_SHARDS_MIN := 8
-const NORMAL_SHARDS_MAX := 12
-const BIG_SHARDS_MIN := 16
-const BIG_SHARDS_MAX := 24
+const NORMAL_SHARDS_MIN := 14
+const NORMAL_SHARDS_MAX := 20
+const BIG_SHARDS_MIN := 28
+const BIG_SHARDS_MAX := 40
+const GIB_RATIO := 0.78
 const PALETTE_MAX := 8
 const INK_LUMA_MAX := 0.22
-const SHARD_GRAVITY := 12.0
-const SHARD_BOUNCE_RESTITUTION := 0.48
+const SHARD_GRAVITY := 14.5
+const SHARD_BOUNCE_RESTITUTION := 0.46
 const SHARD_BOUNCE_FRICTION := 0.72
+const SHARD_SLIDE_DAMP := 7.2
 
-## Ground ink splatter decals
-const DECAL_POOL_CAP := 48
-const DECAL_LIFE := 0.80
+## Directional blood spray & hit blood droplets (shared fixed pool)
+const BLOOD_POOL_CAP := 160
+const NORMAL_BLOOD_SPRAY_MIN := 10
+const NORMAL_BLOOD_SPRAY_MAX := 16
+const BIG_BLOOD_SPRAY_MIN := 22
+const BIG_BLOOD_SPRAY_MAX := 32
+const BLOOD_GRAVITY := 13.5
+const HIT_BLOOD_REST_MIN := 0.35
+const HIT_BLOOD_REST_MAX := 0.55
+const DEATH_BLOOD_REST_MIN := 0.65
+const DEATH_BLOOD_REST_MAX := 1.05
+
+## Ground high-contrast crimson blood pool decals (ring-buffer overwrite)
+const DECAL_POOL_CAP := 96
+const DECAL_LIFE_MIN := 2.0
+const DECAL_LIFE_MAX := 3.0
 
 ## Shockwave rings & radial burst rays
 const RING_POOL_CAP := 48
-const RING_LIFE := 0.16
+const RING_LIFE := 0.18
 const RAY_POOL_CAP := 144
-const RAY_LIFE := 0.15
-const NORMAL_RAYS_MIN := 4
-const NORMAL_RAYS_MAX := 6
-const BIG_RAYS_MIN := 6
-const BIG_RAYS_MAX := 8
+const RAY_LIFE := 0.16
+const NORMAL_RAYS_MIN := 5
+const NORMAL_RAYS_MAX := 7
+const BIG_RAYS_MIN := 8
+const BIG_RAYS_MAX := 11
 
-## Screen shake & safe elite/boss visual hitstop
-const SHAKE_NORMAL_PX := 2.0
-const SHAKE_BIG_PX := 6.5
-const SHAKE_MAX_PX := 9.0
-const SHAKE_DECAY := 18.0
-const SHAKE_NORMAL_COOLDOWN := 0.06
-const HITSTOP_BIG_DURATION := 0.04
+## Screen shake & safe visual hitstop (never mutates Engine.time_scale)
+const SHAKE_NORMAL_PX := 3.5
+const SHAKE_BIG_PX := 9.0
+const SHAKE_MAX_PX := 12.0
+const SHAKE_DECAY := 20.0
+const SHAKE_NORMAL_COOLDOWN := 0.05
+const HITSTOP_NORMAL_DURATION := 0.015
+const HITSTOP_NORMAL_COOLDOWN := 0.12
+const HITSTOP_BIG_DURATION := 0.055
 const HITSTOP_COOLDOWN := 0.25
 
 static var _palette_cache: Dictionary = {} ## enemy_id -> PackedColorArray
@@ -173,48 +211,56 @@ static func locomotion_pose(enemy_id: String, tier: String, is_elite: bool, movi
 
 
 ## Hit feedback pose at elapsed time age >= 0.
-## Returns {active, flash_amount, sx, sy, offset_px: Vector2}.
+## Returns {active, flash_amount, flash_color, sx, sy, offset_px: Vector2}.
 static func hit_feedback_pose(age: float, hit_dir: Vector2 = Vector2.RIGHT, seed_v: int = 0) -> Dictionary:
-	var max_dur := maxf(HIT_FLASH_DURATION, HIT_SQUASH_DURATION)
+	var max_dur := maxf(HIT_FLASH_TOTAL_DURATION, HIT_SQUASH_DURATION)
 	if age < 0.0 or age >= max_dur:
 		return {
 			"active": false,
 			"flash_amount": 0.0,
+			"flash_color": Color.WHITE,
 			"sx": 1.0,
 			"sy": 1.0,
 			"offset_px": Vector2.ZERO,
 		}
-	# Solid pure-white flash: holds 1.0 for the first 65%, then snaps to 0 by 0.07s.
+	# 0.08s solid pure-white flash followed by a crisp 1-frame (0.02s) dark-red #8C1620 flash tail.
 	var flash := 0.0
+	var flash_col := Color.WHITE
 	if age < HIT_FLASH_DURATION:
-		var ft := clampf(age / HIT_FLASH_DURATION, 0.0, 1.0)
-		flash = 1.0 if ft < 0.65 else clampf(1.0 - (ft - 0.65) / 0.35, 0.0, 1.0)
+		flash = 1.0
+		flash_col = Color.WHITE
+	elif age < HIT_FLASH_TOTAL_DURATION:
+		var rt := clampf((age - HIT_FLASH_DURATION) / HIT_FLASH_RED_DURATION, 0.0, 1.0)
+		flash = lerpf(0.95, 0.35, rt)
+		flash_col = HIT_FLASH_RED_COLOR
 
-	# Directional elastic squash & stretch: peak (1.28, 0.74) or (0.74, 1.28) depending on hit axis.
+	# Directional elastic squash & stretch: peak (1.36, 0.66) or (0.66, 1.36) depending on hit axis.
 	var dir := hit_dir.normalized() if hit_dir.length_squared() > 0.0001 else Vector2.RIGHT
 	var sx := 1.0
 	var sy := 1.0
 	var offset_px := Vector2.ZERO
 	if age < HIT_SQUASH_DURATION:
 		var st := clampf(age / HIT_SQUASH_DURATION, 0.0, 1.0)
-		# Damped cosine rebound: 1.0 at t=0, slight overshoot around t=0.65, 0 at t=1.
-		var env := (1.0 - st) * exp(-st * 2.2) * cos(st * PI * 1.5)
+		# Damped cosine rebound: 1.0 at t=0, snappy overshoot around t=0.62, 0 at t=1.
+		var env := (1.0 - st) * exp(-st * 2.1) * cos(st * PI * 1.5)
 		var horizontal_impact := absf(dir.x) > absf(dir.y) * 1.15
 		var peak_x := HIT_SQUASH_MINOR if horizontal_impact else HIT_SQUASH_MAJOR
 		var peak_y := HIT_SQUASH_MAJOR if horizontal_impact else HIT_SQUASH_MINOR
 		sx = 1.0 + (peak_x - 1.0) * env
 		sy = 1.0 + (peak_y - 1.0) * env
 
-		# 3~5px directional micro-knockback + crisp high-frequency jitter.
+		# 5~8px crisp directional instant visual knockback + damped perpendicular shudder.
 		var amp := lerpf(HIT_JITTER_PX_MIN, HIT_JITTER_PX_MAX, float(absi(seed_v) % 100) / 99.0)
-		var kick := dir * amp * (1.0 - st) * (1.0 - st)
+		var kick := dir * amp * pow(1.0 - st, 1.85)
 		var perp := Vector2(-dir.y, dir.x)
-		var vib := sin(st * TAU * 3.0 + float(absi(seed_v) % 17)) * (amp * 0.45) * (1.0 - st)
+		var vib_env := (1.0 - st) * minf(1.0, st * 9.0)
+		var vib := sin(st * TAU * 3.5 + float(absi(seed_v) % 17)) * (amp * 0.48) * vib_env
 		offset_px = kick + perp * vib
 
 	return {
 		"active": true,
 		"flash_amount": flash,
+		"flash_color": flash_col,
 		"sx": sx,
 		"sy": sy,
 		"offset_px": offset_px,
@@ -223,6 +269,16 @@ static func hit_feedback_pose(age: float, hit_dir: Vector2 = Vector2.RIGHT, seed
 
 static func hit_spark_count_for(seed_v: int = 0) -> int:
 	return HIT_SPARK_MIN + (absi(seed_v) % (HIT_SPARK_MAX - HIT_SPARK_MIN + 1))
+
+
+static func hit_blood_count_for(seed_v: int = 0) -> int:
+	return HIT_BLOOD_MIN + (absi(seed_v) % (HIT_BLOOD_MAX - HIT_BLOOD_MIN + 1))
+
+
+static func blood_spray_count_for(tier: String, is_elite: bool, seed_v: int = 0) -> int:
+	var lo := BIG_BLOOD_SPRAY_MIN if is_big_death(tier, is_elite) else NORMAL_BLOOD_SPRAY_MIN
+	var hi := BIG_BLOOD_SPRAY_MAX if is_big_death(tier, is_elite) else NORMAL_BLOOD_SPRAY_MAX
+	return lo + (absi(seed_v) % (hi - lo + 1))
 
 
 static func hit_spark_colors(armored: bool) -> PackedColorArray:
@@ -234,10 +290,18 @@ static func hit_spark_colors(armored: bool) -> PackedColorArray:
 			Color("#ccb356"),
 		])
 	return PackedColorArray([
-		Color("#ffffff"),
-		Color("#2e2e2e"),
-		Color("#d33a3d"),
-		Color("#f1ebb1"),
+		BLOOD_BRIGHT,
+		BLOOD_DARK,
+		OUTLINE_INK,
+	])
+
+
+static func blood_drop_colors() -> PackedColorArray:
+	return PackedColorArray([
+		BLOOD_BRIGHT,
+		BLOOD_DARK,
+		BLOOD_BRIGHT,
+		Color("#a81d25"),
 	])
 
 
@@ -271,7 +335,7 @@ static func is_big_death(tier: String, is_elite: bool) -> bool:
 	return is_elite or tier in ["elite", "miniboss", "boss"]
 
 
-## Deterministic shard count per enemy instance seed.
+## Deterministic gib + body shard count per enemy instance seed.
 static func shard_count_for(tier: String, is_elite: bool, seed_v: int = 0) -> int:
 	var lo := BIG_SHARDS_MIN if is_big_death(tier, is_elite) else NORMAL_SHARDS_MIN
 	var hi := BIG_SHARDS_MAX if is_big_death(tier, is_elite) else NORMAL_SHARDS_MAX
@@ -284,8 +348,18 @@ static func ray_count_for(tier: String, is_elite: bool, seed_v: int = 0) -> int:
 	return lo + (absi(seed_v) % (hi - lo + 1))
 
 
+## Ground rest duration (1.2~1.8s) after a meat chunk/shard bounces and slides to a stop.
+static func gib_rest_duration_for(seed_v: int) -> float:
+	return lerpf(GIB_REST_MIN, GIB_REST_MAX, float(absi(seed_v) % 1000) / 999.0)
+
+
 static func shard_life_for(seed_v: int) -> float:
-	return lerpf(SHARD_LIFE_MIN, SHARD_LIFE_MAX, float(absi(seed_v) % 1000) / 999.0)
+	return gib_rest_duration_for(seed_v)
+
+
+## Ground blood pool lifetime (2.0~3.0s).
+static func decal_life_for(seed_v: int) -> float:
+	return lerpf(DECAL_LIFE_MIN, DECAL_LIFE_MAX, float(absi(seed_v) % 1000) / 999.0)
 
 
 static func clear_palette_cache() -> void:
