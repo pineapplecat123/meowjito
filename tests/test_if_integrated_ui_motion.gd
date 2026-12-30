@@ -41,9 +41,9 @@ func test_combat_run_drives_integrated_chips_motion_and_cat() -> void:
 
 	motion.clear()
 	rt.hook_triggered.emit("spawn", [4])
-	assert_gt((ui.get_logic_row_chips(1)[0] as IFItemChip)._sweep_t, -0.5)
+	assert_gt((ui.get_slot_chips()[4] as IFItemChip)._sweep_t, -0.5)
 
-	for chip in ui.get_slot_chips() + ui.get_logic_row_chips(0) + ui.get_logic_row_chips(1):
+	for chip in ui.get_slot_chips():
 		assert_eq((chip as Node).get_script().resource_path, "res://scripts/ui/if_item_chip.gd")
 	ui.set_backpack_open(true)
 	var bag_chips: Array = ui._bag_grid.find_children("*", "Control", true, false).filter(func(n: Node) -> bool: return n is IFItemChip)

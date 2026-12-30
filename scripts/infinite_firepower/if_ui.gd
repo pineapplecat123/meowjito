@@ -37,11 +37,12 @@ var _cup_index_label: Label
 var _cup_progress_label: Label
 var _shaker_icon: Control
 var _ammo_bar: Control
+var _wiring_lane: Control
+var _wire_overlay: Control
+var _main_slots: Array[int] = []
+var _trigger_edges: Array[Dictionary] = []
 var _logic_rows: Array[Control] = []
-var _logic_containers: Array[HBoxContainer] = []
 var _logic_chips: Array = [[], []]
-var _hook_holder: HBoxContainer
-var _waiting_labels: Array[Label] = []
 var _energy: Control
 var _energy_lines: Array[Dictionary] = []
 var _ding: Label
@@ -102,13 +103,40 @@ func get_slot_chips() -> Array:
 func get_slot_strip() -> HBoxContainer:
 	return _cup_strip
 
-func get_logic_row_nodes() -> Array:
-	return [_logic_rows[0], _logic_rows[1]] if _logic_rows.size() == 2 else []
+func get_wiring_lane() -> Control:
+	return _wiring_lane
 
-func get_logic_row_chips(row: int) -> Array:
-	if row < 0 or row >= _logic_chips.size():
-		return []
-	return (_logic_chips[row] as Array).duplicate()
+func get_wire_overlay() -> Control:
+	return _wire_overlay
+
+func get_slot_logic_graph() -> Dictionary:
+	return {
+		"main_slots": _main_slots.duplicate(),
+		"trigger_edges": _trigger_edges.duplicate(true),
+		"slot_count": _cup_chips.size(),
+	}
+
+func get_slot_anchor_xs() -> PackedFloat32Array:
+	var xs := PackedFloat32Array()
+	if _wiring_lane == null:
+		return xs
+	var lane_left := _wiring_lane.get_global_rect().position.x
+	var lane_w := _wiring_lane.size.x
+	for i in range(_cup_chips.size()):
+		var holder := _cup_chips[i]["holder"] as Control
+		if holder != null and holder.size.x > 1.0:
+			xs.append(holder.get_global_rect().get_center().x - lane_left)
+		elif lane_w > 1.0:
+			xs.append((float(i) + 0.5) * lane_w / float(maxi(1, _cup_chips.size())))
+		else:
+			xs.append(float(i) * 64.0 + 32.0)
+	return xs
+
+func get_logic_row_nodes() -> Array:
+	return []
+
+func get_logic_row_chips(_row: int) -> Array:
+	return []
 
 func get_shaker_icon_node() -> Control:
 	return _shaker_icon
@@ -189,18 +217,8 @@ func _process(delta: float) -> void:
 
 	if runtime.presentation_phase == "shaking":
 		_shake_time += delta
-		if _external_motion_active():
-			var ext_p := clampf((runtime._presentation_time - runtime.get_shake_start_time()) / runtime.SHAKE_DURATION, 0.0, 1.0)
-			_set_logic_visibility(ext_p >= 0.25, ext_p >= 0.55)
-		else:
+		if not _external_motion_active():
 			_shaker_icon.rotation = deg_to_rad(24.0) * cos(_shake_time * TAU * 5.0)
-			var total := runtime.get_shake_start_time()
-			var elapsed := runtime._presentation_time - total
-			var p := clampf(elapsed / runtime.SHAKE_DURATION, 0.0, 1.0)
-			_logic_rows[0].modulate.a = lerpf(0.35, 1.0, clampf((p - 0.25) / 0.30, 0.0, 1.0))
-			_logic_rows[1].modulate.a = lerpf(0.35, 1.0, clampf((p - 0.55) / 0.30, 0.0, 1.0))
-			_set_logic_visibility(p >= 0.25, p >= 0.55)
-			_update_energy(p)
 	elif _shaker_icon != null and not _external_motion_active():
 		_shaker_icon.rotation = 0.0
 
@@ -212,6 +230,7 @@ func show_toast(msg: String, duration: float = 2.4) -> void:
 	_toast_label.visible = true
 	_toast_timer = duration
 	_position_toast()
+	call_deferred("_sync_wire_geometry")
 
 
 func refresh_hud(level: int, xp: int, xp_next: int, hp: float, max_hp: float, kills: int, alive_enemies: int, executed_slots: Array = []) -> void:
@@ -494,59 +513,21 @@ func _build_hud() -> void:
 	_product_summary_label.visible = false
 	cup.add_child(_product_summary_label)
 
-	var flow := VBoxContainer.new()
-	flow.name = "LogicFlow"
-	flow.add_theme_constant_override("separation", 10)
-	flow.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	cup.add_child(flow)
-
-	for row in range(2):
-		var line := HBoxContainer.new()
-		line.name = "LogicRow%d" % (row + 1)
-		line.custom_minimum_size.y = 62
-		line.add_theme_constant_override("separation", 6)
-		line.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		flow.add_child(line)
-		_logic_rows.append(line)
-		if row == 1:
-			_hook_holder = HBoxContainer.new()
-			_hook_holder.name = "HookHolder"
-			_hook_holder.alignment = BoxContainer.ALIGNMENT_CENTER
-			_hook_holder.add_theme_constant_override("separation", 3)
-			_hook_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			line.add_child(_hook_holder)
-		var seg := PanelContainer.new()
-		seg.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		seg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		# v5：逻辑行不再套彩色底边，芯片直接排在亮白卡面上。
-		var sb := V.ink_box(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 0, Vector2(4, 9))
-		seg.add_theme_stylebox_override("panel", sb)
-		line.add_child(seg)
-		var stack := Control.new()
-		stack.custom_minimum_size.y = 42
-		stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		seg.add_child(stack)
-		var chips := HBoxContainer.new()
-		chips.name = "Chips"
-		chips.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		chips.add_theme_constant_override("separation", 8)
-		chips.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		stack.add_child(chips)
-		_logic_containers.append(chips)
-		chips.resized.connect(_layout_logic_row.bind(row))
-		var wait := V.label("等待原料入杯…" if row == 0 else "等待串联触发效果…", 19, V.OLIVE)
-		wait.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		wait.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		wait.visible = false
-		stack.add_child(wait)
-		_waiting_labels.append(wait)
+	_wiring_lane = Control.new()
+	_wiring_lane.name = "SlotWiringLane"
+	_wiring_lane.custom_minimum_size = Vector2(0, 30)
+	_wiring_lane.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_wiring_lane.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cup.add_child(_wiring_lane)
+	_mount_wire_overlay()
+	_wiring_lane.resized.connect(_sync_wire_geometry)
 
 	_cup_strip = HBoxContainer.new()
 	_cup_strip.name = "CupStrip"
 	_cup_strip.custom_minimum_size.y = 44
 	_cup_strip.add_theme_constant_override("separation", 5)
 	_cup_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cup_strip.resized.connect(_sync_wire_geometry)
 	cup.add_child(_cup_strip)
 	_cup_chips.clear()
 	for i in range(10):
@@ -674,158 +655,102 @@ func _set_slot(i: int, cid: String) -> void:
 	slot["bound"] = true
 
 
+func _mount_wire_overlay() -> void:
+	if _wiring_lane == null:
+		return
+	const OVERLAY_PATH := "res://scripts/ui/if_slot_wire_overlay.gd"
+	if not ResourceLoader.exists(OVERLAY_PATH):
+		return
+	var script: Script = load(OVERLAY_PATH) as Script
+	if script == null:
+		return
+	var overlay: Variant = script.new()
+	if overlay is Control:
+		_wire_overlay = overlay as Control
+		_wire_overlay.name = "IFSlotWireOverlay"
+		_wire_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_wire_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_wiring_lane.add_child(_wire_overlay)
+
+
+func _sync_wire_geometry() -> void:
+	if _wire_overlay == null or not is_instance_valid(_wire_overlay) or _wiring_lane == null:
+		return
+	if _wire_overlay.has_method("set_slot_geometry"):
+		var bottom_y := maxf(24.0, _wiring_lane.size.y if _wiring_lane.size.y > 1.0 else _wiring_lane.custom_minimum_size.y)
+		_wire_overlay.call("set_slot_geometry", get_slot_anchor_xs(), bottom_y)
+
+
+func _find_slot_for_card(cid: String, used: Dictionary, min_idx: int = 0) -> int:
+	if cid.is_empty() or runtime == null:
+		return -1
+	var cup := runtime.current_cup
+	for i in range(maxi(0, min_idx), cup.size()):
+		if not used.has(i) and str(cup[i].get("card_id", "")) == cid:
+			return i
+	for i in range(0, mini(maxi(0, min_idx), cup.size())):
+		if not used.has(i) and str(cup[i].get("card_id", "")) == cid:
+			return i
+	for i in range(maxi(0, min_idx), cup.size()):
+		if str(cup[i].get("card_id", "")) == cid:
+			return i
+	for i in range(0, mini(maxi(0, min_idx), cup.size())):
+		if str(cup[i].get("card_id", "")) == cid:
+			return i
+	return -1
+
+
 func _build_logic(prod: Dictionary) -> void:
-	for ctn in _logic_containers:
-		V.clear(ctn)
-	V.clear(_hook_holder)
-	_logic_chips = [[], []]
-	var primary: Array[String] = []
-	var hooks: Array[Dictionary] = []
+	_main_slots.clear()
+	_trigger_edges.clear()
+	var used: Dictionary = {}
 	for seg in prod.get("segments", []):
 		var carrier := str(seg.get("carrier", ""))
-		if not carrier.is_empty() and not primary.has(carrier):
-			primary.append(carrier)
+		var c_slot := _find_slot_for_card(carrier, used, 0)
+		if c_slot >= 0:
+			used[c_slot] = true
+			if not _main_slots.has(c_slot):
+				_main_slots.append(c_slot)
 		for m in seg.get("modifiers", []):
-			if not primary.has(str(m)):
-				primary.append(str(m))
+			var m_slot := _find_slot_for_card(str(m), used, 0)
+			if m_slot >= 0:
+				used[m_slot] = true
+				if not _main_slots.has(m_slot):
+					_main_slots.append(m_slot)
 		for h in seg.get("hooks", []):
-			hooks.append(h)
-
-	_add_logic_cards(0, primary, 8)
-	var secondary: Array[String] = []
-	if not hooks.is_empty():
-		var branch := V.Icon.new("branch")
-		branch.custom_minimum_size = Vector2(24, 32)
-		branch.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		_hook_holder.add_child(branch)
-		var first: Dictionary = hooks[0]
-		var hid := str(first.get("hook_id", ""))
-		var hook_slots := runtime.slots_for_cards([hid])
-		var hd := V.item_data(catalog, hid, {"slot_index": int(hook_slots[0]) if not hook_slots.is_empty() else -1})
-		var hook_name := catalog.item_name(hid)
-		if hid in ["hook_hit", "hook_kill", "hook_land"]:
-			hd["display_text"] = Namer.short_name(catalog, hid) + "时"
-		else:
-			hd["display_text"] = Namer.short_name(catalog, hid)
-		hd["full_name"] = hook_name
-		var hc := V.make_chip(hd, "logic")
-		hc.custom_minimum_size = Vector2(100, 44)
-		hc.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		V.ignore_mouse(hc)
-		_hook_holder.add_child(hc)
-		(_logic_chips[1] as Array).append(hc)
-
-		for hi in range(hooks.size()):
-			var h: Dictionary = hooks[hi]
-			if hi > 0 and not secondary.has(str(h.get("hook_id", ""))):
-				secondary.append(str(h.get("hook_id", "")))
+			var hid := str(h.get("hook_id", ""))
+			var kind := str(h.get("event", "on_hit"))
+			var from_slot := _find_slot_for_card(hid, used, 0)
+			if from_slot >= 0:
+				used[from_slot] = true
+			var to_slots: Array[int] = []
 			var host := str(h.get("host_selector", ""))
-			if not host.is_empty() and not secondary.has(host):
-				secondary.append(host)
-			for p in h.get("payload", []):
-				if not secondary.has(str(p)):
-					secondary.append(str(p))
-	_hook_holder.visible = not hooks.is_empty()
-	_add_logic_cards(1, secondary, 6 if not hooks.is_empty() else 8)
-	if hooks.is_empty():
-		var none := V.label("无触发效果 · 全部原料参与主射击", 18, V.OLIVE)
-		none.name = "NoHookLabel"
-		_logic_containers[1].add_child(none)
-	elif secondary.is_empty():
-		var none2 := V.label("无附加效果", 18, V.OLIVE)
-		none2.name = "NoHookLabel"
-		_logic_containers[1].add_child(none2)
-
-	if runtime.is_presenting_cup():
-		_set_logic_visibility(false, false)
-	else:
-		_set_logic_visibility(true, true)
+			if not host.is_empty():
+				var hs := _find_slot_for_card(host, used, from_slot + 1 if from_slot >= 0 else 0)
+				if hs >= 0:
+					used[hs] = true
+					if not to_slots.has(hs):
+						to_slots.append(hs)
+			for p_item in h.get("payload", []):
+				var ps := _find_slot_for_card(str(p_item), used, from_slot + 1 if from_slot >= 0 else 0)
+				if ps >= 0:
+					used[ps] = true
+					if not to_slots.has(ps):
+						to_slots.append(ps)
+			to_slots.sort()
+			if from_slot >= 0:
+				_trigger_edges.append({
+					"from_slot": from_slot,
+					"to_slots": to_slots,
+					"kind": kind,
+					"trigger_id": hid,
+				})
+	_main_slots.sort()
+	if _wire_overlay != null and is_instance_valid(_wire_overlay):
+		if _wire_overlay.has_method("set_logic_graph"):
+			_wire_overlay.call("set_logic_graph", _main_slots.duplicate(), _trigger_edges.duplicate(true))
+		_sync_wire_geometry()
 	_rebind_external_motion()
-
-
-func _add_logic_cards(row: int, cards: Array[String], limit: int) -> void:
-	var shown := cards.size()
-	var overflow := 0
-	if shown > limit:
-		shown = limit - 1
-		overflow = cards.size() - shown
-	var container := _logic_containers[row]
-	for i in range(shown):
-		var cid := cards[i]
-		var slots := runtime.slots_for_cards([cid])
-		var d := V.item_data(catalog, cid, {"slot_index": int(slots[0]) if not slots.is_empty() else -1})
-		if d.is_empty():
-			continue
-		if cards.size() <= 4:
-			match cid:
-				"car_linear": d["display_text"] = "直线弹"
-				"elem_fire": d["display_text"] = "火·灼烧"
-				"elem_ice": d["display_text"] = "冰·霜冻"
-				"dmg_shockwave": d["display_text"] = "冲击波"
-				"host_hit_enemy": d["display_text"] = "附着敌"
-		var chip := V.make_chip(d, "logic")
-		var external_width := 0.0
-		if not (chip is V.FallbackChip):
-			external_width = chip.custom_minimum_size.x
-		var txt := str(d.get("display_text", d.get("short_name", "")))
-		var desired := maxf(76.0, V.bold_font().get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 21).x + 28.0)
-		if str(d.get("visual_type", "")) == "hook":
-			desired += 16.0
-		desired = maxf(desired, external_width)
-		var holder := Control.new()
-		holder.custom_minimum_size = Vector2(desired, 42)
-		holder.size_flags_horizontal = Control.SIZE_FILL
-		holder.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		holder.set_meta("desired_width", desired)
-		container.add_child(holder)
-		_mount_chip(holder, chip)
-		(_logic_chips[row] as Array).append(chip)
-	if overflow > 0:
-		var more := V.label("+%d" % overflow, 20, V.OLIVE, true)
-		more.custom_minimum_size.x = 42
-		more.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		var rest: Array[String] = []
-		for i in range(shown, cards.size()):
-			rest.append(catalog.item_name(cards[i]))
-		more.tooltip_text = "、".join(rest)
-		_logic_containers[row].add_child(more)
-	_layout_logic_row(row)
-
-
-func _layout_logic_row(row: int) -> void:
-	var container := _logic_containers[row]
-	var holders: Array[Control] = []
-	var total := 0.0
-	var extra := 0.0
-	var count := 0
-	for ch in container.get_children():
-		count += 1
-		if ch.has_meta("desired_width"):
-			holders.append(ch as Control)
-			total += float(ch.get_meta("desired_width"))
-		else:
-			extra += (ch as Control).get_combined_minimum_size().x
-	if holders.is_empty():
-		return
-	var available := container.size.x - extra - float(maxi(0, count - 1)) * 8.0
-	if container.size.x <= 0.0:
-		available = (500.0 if row == 1 else 620.0) - extra - float(maxi(0, count - 1)) * 8.0
-	var ratio := minf(1.0, maxf(1.0, available) / maxf(1.0, total))
-	for h in holders:
-		var w := floorf(float(h.get_meta("desired_width")) * ratio)
-		if not is_equal_approx(h.custom_minimum_size.x, w):
-			h.custom_minimum_size.x = w
-
-
-func _set_logic_visibility(first: bool, second: bool) -> void:
-	var vals := [first, second]
-	for row in range(2):
-		_logic_containers[row].visible = vals[row]
-		if row == 1:
-			_hook_holder.modulate.a = 1.0 if second else 0.0
-			_hook_holder.visible = second and _hook_holder.get_child_count() > 0
-		_waiting_labels[row].visible = not vals[row]
 
 
 func _on_cup_load_started(_cup_index: int) -> void:
@@ -833,6 +758,10 @@ func _on_cup_load_started(_cup_index: int) -> void:
 	_energy_lines.clear()
 	if _energy != null:
 		_energy.queue_redraw()
+	if _wire_overlay != null and is_instance_valid(_wire_overlay):
+		_sync_wire_geometry()
+		if _wire_overlay.has_method("play_shake_energize"):
+			_wire_overlay.call("play_shake_energize")
 	_bound_key = ""
 	_shake_time = 0.0
 	if _title_tween != null and _title_tween.is_valid():
@@ -841,8 +770,6 @@ func _on_cup_load_started(_cup_index: int) -> void:
 	_cocktail_label.modulate = Color.WHITE
 	for slot in _cup_chips:
 		slot["bound"] = false
-	for row in _logic_rows:
-		row.modulate.a = 1.0
 	_ding.visible = false
 	_refresh_cup_strip([])
 	if runtime.is_presenting_cup():
@@ -870,9 +797,6 @@ func _on_cup_shaken(_product: Dictionary, cocktail_name: String, cup_index: int)
 	_cup_index_label.text = Namer.cup_label(cup_index)
 	for i in range(10):
 		_set_slot(i, str(runtime.current_cup[i].get("card_id", "")) if i < runtime.current_cup.size() else "")
-	_set_logic_visibility(true, true)
-	for row in _logic_rows:
-		row.modulate.a = 1.0
 	_energy_lines.clear()
 	if _energy != null:
 		_energy.queue_redraw()
@@ -919,11 +843,12 @@ func _queue_pulse(node: Control, delay: float) -> void:
 
 
 func _on_shot_fired(slot_indices: Array) -> void:
-	if runtime.is_presenting_cup() or _external_motion_active():
+	if runtime.is_presenting_cup():
 		return
-	var row: Array = _logic_chips[0]
-	for i in range(row.size()):
-		_queue_pulse(row[i], float(i) * .055)
+	if _wire_overlay != null and is_instance_valid(_wire_overlay) and _wire_overlay.has_method("pulse_main_fire"):
+		_wire_overlay.call("pulse_main_fire")
+	if _external_motion_active():
+		return
 	for i in range(slot_indices.size()):
 		var idx := int(slot_indices[i])
 		if idx >= 0 and idx < _cup_chips.size():
@@ -931,13 +856,17 @@ func _on_shot_fired(slot_indices: Array) -> void:
 
 
 func _on_hook_triggered(hook_kind: String, payload_slots: Array) -> void:
-	if runtime.is_presenting_cup() or _external_motion_active() or _hook_cooldown > 0.0:
+	if runtime.is_presenting_cup() or _hook_cooldown > 0.0:
 		return
 	# 多弹丸同一帧命中时合并视觉脉冲。
 	_hook_cooldown = .12
-	var row: Array = _logic_chips[1]
-	for i in range(row.size()):
-		_queue_pulse(row[i], float(i) * .035)
+	if _wire_overlay != null and is_instance_valid(_wire_overlay) and _wire_overlay.has_method("pulse_trigger"):
+		var norm_kind := hook_kind.trim_prefix("on_")
+		for edge in _trigger_edges:
+			if str(edge.get("kind", "")).trim_prefix("on_") == norm_kind:
+				_wire_overlay.call("pulse_trigger", int(edge.get("from_slot", -1)))
+	if _external_motion_active():
+		return
 	var slots: Array = payload_slots.duplicate()
 	for i in range(runtime.current_cup.size()):
 		var cid := str(runtime.current_cup[i].get("card_id", ""))

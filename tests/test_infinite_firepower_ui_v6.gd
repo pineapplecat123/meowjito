@@ -66,12 +66,12 @@ func test_animated_stages_update_hud_sequentially() -> void:
 	assert_false(rt.current_product.is_empty(), "动画期间编译结果仍立即可用")
 	assert_eq(rt.presentation_phase, "tossing")
 	assert_eq(str(ui.get_slot_chips()[0].get_meta("chip_mode")), "empty")
-	assert_false(ui._logic_containers[0].visible)
+	assert_not_null(ui.get_wiring_lane())
 
 	rt.advance_cup_presentation(rt.TOSS_FIRST_DELAY)
 	assert_eq(str(ui.get_slot_chips()[0].get_meta("card_id")), "car_linear")
 	assert_eq(str(ui.get_slot_chips()[1].get_meta("chip_mode")), "empty")
-	assert_false(ui._logic_containers[0].visible)
+	assert_not_null(ui.get_wiring_lane())
 
 	rt.advance_cup_presentation(rt.get_shake_start_time() - rt.TOSS_FIRST_DELAY)
 	assert_eq(rt.presentation_phase, "shaking")
@@ -79,31 +79,40 @@ func test_animated_stages_update_hud_sequentially() -> void:
 	rt.advance_cup_presentation(rt.SHAKE_DURATION)
 	assert_eq(events, ["shaking", "done"])
 	assert_eq(rt.presentation_phase, "ready")
-	assert_true(ui._logic_containers[0].visible)
-	assert_true(ui._logic_containers[1].visible)
+	assert_not_null(ui.get_wiring_lane())
+	assert_true(ui.get_wiring_lane().visible)
 
 	rt.reroll_cup()
 	rt.finish_cup_presentation()
 	assert_false(rt.is_presenting_cup())
 	assert_eq(rt.tossed_count, rt.current_cup.size())
 
-func test_top_hud_binds_two_logic_rows_and_ten_slots() -> void:
+func test_top_hud_binds_single_row_ten_slots_and_wiring_graph() -> void:
 	rt.set_cup_cards(_cards(["car_linear", "elem_fire", "kin_homing", "hook_hit", "host_hit_enemy", "dmg_shockwave", "ptr_alpha"]))
 	var ui := _make_ui()
 	ui.refresh_hud(3, 5, 10, 80, 100, 12, 4)
 	assert_eq(ui.get_slot_chips().size(), 10)
-	assert_eq(ui.get_logic_row_nodes().size(), 2)
-	var first: Array = []
-	for ch in ui.get_logic_row_chips(0):
-		first.append(str(ch.get_meta("card_id")))
-	var second: Array = []
-	for ch in ui.get_logic_row_chips(1):
-		second.append(str(ch.get_meta("card_id")))
-	assert_eq(first[0], "car_linear")
-	assert_true(first.has("elem_fire"))
-	assert_eq(second[0], "hook_hit")
-	assert_true(second.has("dmg_shockwave"))
-	assert_true(second.has("host_hit_enemy"))
+	assert_eq(ui.get_logic_row_nodes().size(), 0, "redundant upper logic rows removed")
+	assert_null(ui.find_child("LogicFlow", true, false), "LogicFlow removed")
+	assert_null(ui.find_child("NoHookLabel", true, false), "middle text explanation removed")
+	var lane := ui.get_wiring_lane()
+	assert_not_null(lane, "SlotWiringLane exists above the 10 slots")
+	assert_gte(lane.custom_minimum_size.y, 26.0, "wiring lane reserves 26-32px")
+	assert_lte(lane.custom_minimum_size.y, 32.0, "wiring lane stays compact")
+	var graph := ui.get_slot_logic_graph()
+	var main_slots: Array = graph.get("main_slots", [])
+	var edges: Array = graph.get("trigger_edges", [])
+	assert_true(main_slots.has(0), "carrier slot 0 in main_slots")
+	assert_true(main_slots.has(1), "modifier slot 1 in main_slots")
+	assert_true(main_slots.has(2), "modifier slot 2 in main_slots")
+	assert_eq(edges.size(), 1, "one trigger edge for hook_hit")
+	assert_eq(int(edges[0]["from_slot"]), 3, "hook_hit is slot 3")
+	assert_eq(str(edges[0]["kind"]), "on_hit")
+	var to_slots: Array = edges[0]["to_slots"]
+	assert_true(to_slots.has(4), "host_hit_enemy slot 4 in trigger to_slots")
+	assert_true(to_slots.has(5), "dmg_shockwave slot 5 in trigger to_slots")
+	var xs := ui.get_slot_anchor_xs()
+	assert_eq(xs.size(), 10, "10 slot anchor X positions")
 	for i in range(10):
 		var ch: Control = ui.get_slot_chips()[i]
 		if i < rt.current_cup.size():
