@@ -32,6 +32,10 @@ var _last_liquid: Color = IFUITheme.motion("gold")
 var _staged_runtime: WeakRef = null
 var _staged_shake: bool = false
 var _integrated_hook_time: int = -1000
+var _wire_overlay: IFSlotWireOverlay = null
+var _wire_lane: WeakRef = null
+var _wire_holders: Array = []
+var _wire_graph: Dictionary = {}
 
 
 func _init() -> void:
@@ -46,6 +50,8 @@ func _init() -> void:
 
 func refresh_skin() -> void:
 	_last_liquid = IFUITheme.motion("gold")
+	if _wire_overlay != null and is_instance_valid(_wire_overlay):
+		_wire_overlay.refresh_skin()
 	queue_redraw()
 
 
@@ -67,6 +73,93 @@ func bind_controls(slots: Array, logic_rows: Array, cup_icon: Control = null, ti
 	bound_title_label = title_label
 	bound_ammo_bar = ammo_bar
 	bound_cat = cat
+
+
+# ---- Slot logic wires (single-row 10-slot recipe card) ----
+
+## Feed the slot-level logic graph into the pixel wire overlay inside `wiring_lane`.
+## graph: {"main_slots": Array, "trigger_edges": [{"from_slot": int, "to_slots": Array, "kind": String, "trigger_id": String}], "slot_count": int}
+## Creates (or reuses) one IFSlotWireOverlay child of wiring_lane. Safe to call repeatedly.
+func set_slot_logic_graph(graph: Dictionary, wiring_lane: Control = null, slot_holders: Array = []) -> void:
+	_wire_graph = graph.duplicate(true) if graph != null else {}
+	if wiring_lane != null and is_instance_valid(wiring_lane):
+		_wire_lane = weakref(wiring_lane)
+		_wire_overlay = _ensure_wire_overlay(wiring_lane)
+	elif _wire_overlay != null and not is_instance_valid(_wire_overlay):
+		_wire_overlay = null
+	if not slot_holders.is_empty():
+		_wire_holders = slot_holders.duplicate()
+	var ov := get_wire_overlay()
+	if ov == null:
+		return
+	_apply_wire_anchors(ov)
+	ov.set_logic_graph(_wire_graph)
+	if not ov.resized.is_connected(_on_wire_overlay_resized):
+		ov.resized.connect(_on_wire_overlay_resized)
+
+
+func get_wire_overlay() -> IFSlotWireOverlay:
+	if _wire_overlay != null and is_instance_valid(_wire_overlay):
+		return _wire_overlay
+	_wire_overlay = null
+	return null
+
+
+func _ensure_wire_overlay(lane: Control) -> IFSlotWireOverlay:
+	var found: IFSlotWireOverlay = null
+	for child in lane.get_children():
+		if child is IFSlotWireOverlay and not child.is_queued_for_deletion():
+			if found == null:
+				found = child as IFSlotWireOverlay
+			else:
+				child.queue_free()
+	if found == null and _wire_overlay != null and is_instance_valid(_wire_overlay) \
+			and _wire_overlay.get_parent() == null:
+		found = _wire_overlay
+		lane.add_child(found)
+	if found == null:
+		found = IFSlotWireOverlay.new()
+		found.name = "IFSlotWireOverlay"
+		lane.add_child(found)
+	found.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	found.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	return found
+
+
+func _apply_wire_anchors(ov: IFSlotWireOverlay) -> void:
+	var holders: Array = _wire_holders if not _wire_holders.is_empty() else bound_slots
+	var lane: Control = _wire_lane.get_ref() if _wire_lane != null else null
+	var lane_h := lane.size.y if lane != null and is_instance_valid(lane) and lane.size.y > 1.0 else 30.0
+	if holders.is_empty():
+		ov.set_slot_anchors(PackedFloat32Array(), lane_h)
+		return
+	ov.set_slot_holders(holders, lane_h)
+
+
+func _on_wire_overlay_resized() -> void:
+	var ov := get_wire_overlay()
+	if ov != null:
+		_apply_wire_anchors(ov)
+
+
+## Main-shot wire pulse (also fired automatically on shot_fired).
+func pulse_main_fire() -> void:
+	var ov := get_wire_overlay()
+	if ov != null:
+		ov.pulse_main_fire()
+
+
+## Trigger branch wire pulse (also fired automatically on hook_triggered).
+func pulse_trigger(from_slot: int, kind: String = "") -> void:
+	var ov := get_wire_overlay()
+	if ov != null:
+		ov.pulse_trigger(from_slot, kind)
+
+
+func play_wire_energize() -> void:
+	var ov := get_wire_overlay()
+	if ov != null:
+		ov.play_shake_energize()
 
 
 func is_animating() -> bool:
@@ -439,6 +532,7 @@ func _on_shot_fired(..._args: Array) -> void:
 	var rows := _logic_groups()
 	var first: Array = rows[0] if not rows.is_empty() else []
 	play_fire_wave(first, bound_slots)
+	pulse_main_fire()
 	if _valid_node(bound_cat) and bound_cat.has_method("begin_fire"):
 		bound_cat.call("begin_fire")
 
@@ -491,6 +585,35 @@ func _on_hook_triggered(...args: Array) -> void:
 		if _kind(s) == "burst":
 			bursts.append(s)
 	play_hook_flash(hook, second, bursts)
+	_pulse_wire_trigger(args, hook)
+
+
+## Map a hook_triggered payload (hook_kind, payload_slots) onto the wire overlay.
+func _pulse_wire_trigger(args: Array, hook: Control) -> void:
+	if get_wire_overlay() == null:
+		return
+	var kind := ""
+	var from := -1
+	for a in args:
+		if a is String or a is StringName:
+			if kind.is_empty():
+				kind = str(a)
+		elif a is int or a is float:
+			from = int(a)
+		elif a is Dictionary:
+			if a.has("from_slot"):
+				from = int(a["from_slot"])
+			kind = str(a.get("kind", a.get("event", a.get("id", kind))))
+		elif a is Array and from < 0:
+			for v in a:
+				if v is int or v is float:
+					from = int(v)
+					break
+	if from < 0 and hook != null:
+		var idx := bound_slots.find(hook)
+		if idx >= 0:
+			from = idx
+	pulse_trigger(from, kind)
 
 
 func _valid(v: Variant) -> bool:
@@ -700,6 +823,7 @@ func advance(delta: float) -> void:
 
 func _reveal() -> void:
 	_revealed = true
+	play_wire_energize()
 	if _valid(_cup):
 		_restore(_cup)
 		_add({"type": "ring", "target": weakref(_cup), "t": 0.0, "duration": 0.50, "color": IFUITheme.motion("gold")})
