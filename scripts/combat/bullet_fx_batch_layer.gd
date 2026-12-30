@@ -743,22 +743,27 @@ func _draw_field_channel(pos: Vector2, r: float, mask: int, alpha: float, phase:
 			var a0 := float(i) * step + _anim_time * 0.8
 			draw_arc(pos, rr, a0, a0 + step * 0.48, 3, gc, 1.8, false)
 
-	# FIELD_REPEL (10 force_repel): larger, thicker, chunky pixel-block stepped outer ring
+	# FIELD_REPEL (10 force_repel): smooth outward pulse ring with soft radial alpha gradient
 	if (mask & FIELD_REPEL) != 0:
-		var t2 := fposmod(_anim_time * 1.55 + phase * 0.33, 1.0)
-		var rr2 := r * lerpf(1.38, 2.55, t2)
-		var fa2 := (1.0 - t2 * 0.82) * 0.95 * alpha
-		var px_sz := maxf(3.2, r * 0.32)
-		var rc := Color(REPEL_CYAN.r, REPEL_CYAN.g, REPEL_CYAN.b, fa2)
-		var ink_r := Color(ink.r, ink.g, ink.b, fa2 * 0.82)
-		var blocks := 20 if _lod_level == 0 else (14 if _lod_level == 1 else 10)
-		for i in blocks:
-			var ang := float(i) * (TAU / float(blocks)) + _anim_time * 0.6
-			var bp := pos + Vector2.from_angle(ang) * rr2
-			# Snap to chunky pixel grid for crisp jagged retro-pixel ring feel
-			var snapped := Vector2(roundf(bp.x / 2.0) * 2.0, roundf(bp.y / 2.0) * 2.0)
-			draw_rect(Rect2(snapped - Vector2(px_sz * 0.65, px_sz * 0.65), Vector2(px_sz * 1.3, px_sz * 1.3)), ink_r, true)
-			draw_rect(Rect2(snapped - Vector2(px_sz * 0.48, px_sz * 0.48), Vector2(px_sz * 0.96, px_sz * 0.96)), rc, true)
+		var segs := 32 if _lod_level == 0 else (24 if _lod_level == 1 else 16)
+		var wave_count := 2 if _lod_level < 2 else 1
+		var hi_col := REPEL_CYAN.lerp(PAPER, 0.56)
+		for w_idx in wave_count:
+			var t2 := fposmod(_anim_time * 1.35 + phase * 0.33 + float(w_idx) * 0.5, 1.0)
+			var ease_t := 1.0 - pow(1.0 - t2, 1.65)
+			var rr2 := r * lerpf(1.22, 2.52, ease_t)
+			# Smooth fade-in from bullet edge and soft fade-out at outer rim
+			var env := smoothstep(0.0, 0.16, t2) * (1.0 - smoothstep(0.32, 1.0, t2))
+			var fa2 := env * alpha
+			if fa2 <= 0.02:
+				continue
+			# Soft outer & inner radial gradient bands (feathered edges, no harsh blocky squares)
+			draw_arc(pos, rr2 * 1.08, 0.0, TAU, segs, Color(REPEL_CYAN.r, REPEL_CYAN.g, REPEL_CYAN.b, fa2 * 0.14), maxf(3.6, r * 0.44), true)
+			draw_arc(pos, rr2 * 0.92, 0.0, TAU, segs, Color(REPEL_CYAN.r, REPEL_CYAN.g, REPEL_CYAN.b, fa2 * 0.16), maxf(3.0, r * 0.36), true)
+			# Smooth main force-field ring
+			draw_arc(pos, rr2, 0.0, TAU, segs, Color(REPEL_CYAN.r, REPEL_CYAN.g, REPEL_CYAN.b, fa2 * 0.72), maxf(2.0, r * 0.21), true)
+			# Bright translucent leading-edge highlight
+			draw_arc(pos, rr2 * 1.02, 0.0, TAU, segs, Color(hi_col.r, hi_col.g, hi_col.b, fa2 * 0.62), maxf(1.0, r * 0.09), true)
 
 	# FIELD_VORTEX (11 force_vortex): larger, thicker, strongly pixelated chunky spiral arms
 	if (mask & FIELD_VORTEX) != 0:
