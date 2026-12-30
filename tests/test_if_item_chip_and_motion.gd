@@ -367,3 +367,43 @@ func test_shared_theme_updates_existing_chips_and_resets() -> void:
 	assert_eq(float(width), 3.0)
 	assert_eq(accent, Color.RED)
 	assert_eq(c._mat.get_shader_parameter("skin_border"), ThemePalette.get_color("ink"))
+
+func test_item_chip_uses_nearest_pixel_icons_in_slot_and_backpack_modes() -> void:
+	IFUITheme.clear_palette_override()
+	# Carrier has dark ink fill in default theme -> white icon; modifier has light surface fill -> ink icon.
+	var carrier_slot := _chip("car_linear", "slot")
+	var mod_slot := _chip("elem_fire", "slot")
+	var host_bag := _chip("host_hit_enemy", "backpack")
+	var burst_bag := _chip("fin_super_nuke", "backpack")
+	var logic_chip := _chip("car_linear", "logic")
+	var empty_chip := _chip({}, "empty")
+
+	assert_eq(carrier_slot.texture_filter, CanvasItem.TEXTURE_FILTER_NEAREST)
+	assert_eq(carrier_slot.get_icon_texture(), ItemIconLibrary.get_icon("car_linear", true), "dark carrier slot picks white icon")
+	assert_eq(mod_slot.get_icon_texture(), ItemIconLibrary.get_icon("elem_fire", false), "light modifier slot picks ink icon")
+	assert_eq(host_bag.get_icon_texture(), ItemIconLibrary.get_icon("host_hit_enemy", false), "host on light surface picks ink icon")
+	assert_eq(burst_bag.get_icon_texture(), ItemIconLibrary.get_icon("fin_super_nuke", true), "crimson burst picks white icon")
+	assert_null(logic_chip.get_icon_texture(), "logic pill keeps text rather than icon")
+	assert_null(empty_chip.get_icon_texture(), "empty slot has no icon")
+
+	# Switching to a dark surface/light ink palette flips carrier (to ink) and modifier/host (to white).
+	IFUITheme.set_palette_override({
+		"surface": Color("#14181d"),
+		"ink": Color("#f2f4f8"),
+	})
+	assert_eq(carrier_slot.get_icon_texture(), ItemIconLibrary.get_icon("car_linear", false), "light carrier fill in dark theme picks ink icon")
+	assert_eq(mod_slot.get_icon_texture(), ItemIconLibrary.get_icon("elem_fire", true), "dark modifier fill in dark theme picks white icon")
+	assert_eq(host_bag.get_icon_texture(), ItemIconLibrary.get_icon("host_hit_enemy", true), "host on dark surface picks white icon")
+	IFUITheme.clear_palette_override()
+
+
+func test_item_chip_icon_covers_all_95_catalog_items() -> void:
+	var items := _items()
+	assert_eq(items.size(), 95)
+	for raw in items:
+		var d: Dictionary = raw
+		var cid := str(d["id"])
+		var chip := IFItemChip.create(cid, "slot")
+		assert_not_null(chip.get_icon_texture(), "slot chip icon missing for " + cid)
+		chip.free()
+

@@ -154,6 +154,7 @@ func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	focus_mode = Control.FOCUS_NONE
 	clip_contents = false
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_mat = ShaderMaterial.new()
 	_mat.shader = IFUITheme.get_shader()
 	IFUITheme.watch(self)
@@ -487,7 +488,16 @@ func _draw() -> void:
 		draw_polyline(ring, rc, 1.5 * u, true)
 	if kind == "burst":
 		_draw_burst_stars(u)
-	if display_text.is_empty() or kind == "empty":
+	if kind == "empty":
+		return
+	var icon_tex := get_icon_texture()
+	if icon_tex != null:
+		var pad := 0.12 if display_mode == "backpack" else 0.14
+		var dst := ItemIconLibrary.icon_rect_in(_icon_bounds(u), icon_tex, pad)
+		if dst.size.x > 0.0 and dst.size.y > 0.0:
+			draw_texture_rect(icon_tex, dst, false)
+		return
+	if display_text.is_empty():
 		return
 
 	var font := _font()
@@ -536,3 +546,36 @@ func _draw_burst_stars(u: float) -> void:
 		draw_colored_polygon(_star_points(left, big), IFUITheme.palette_color("surface", IFUITheme.SURFACE))
 	var small := big * 0.62
 	draw_colored_polygon(_star_points(Vector2(size.x - small * 0.4, small * 0.2), small), IFUITheme.palette_color("ink", IFUITheme.INK))
+
+func _shows_item_icon() -> bool:
+	return kind != "empty" and not item_id.is_empty() and display_mode in ["slot", "backpack"]
+
+
+func _icon_bg_color() -> Color:
+	var st := IFUITheme.style(kind)
+	var colors: Array = st.get("colors", [])
+	if not colors.is_empty():
+		var c0 := IFUITheme._color(colors[0])
+		if c0.a > 0.05:
+			if kind == "hook" and colors.size() > 1:
+				return c0.lerp(IFUITheme._color(colors[1]), 0.5)
+			return c0
+	return IFUITheme.palette_color("surface", IFUITheme.SURFACE)
+
+
+func get_icon_texture() -> Texture2D:
+	if not _shows_item_icon():
+		return null
+	return ItemIconLibrary.get_icon_for_bg(item_id, _icon_bg_color())
+
+
+func _icon_bounds(u: float) -> Rect2:
+	if kind == "hook":
+		var inset_l := size.x * 0.14
+		var inset_r := size.x * 0.18
+		return Rect2(Vector2(inset_l, 0.0), Vector2(maxf(size.x - inset_l - inset_r, 1.0), size.y))
+	if kind == "burst" and display_mode != "slot":
+		var inset_x := 3.0 * u
+		return Rect2(Vector2(inset_x, 0.0), Vector2(maxf(size.x - inset_x * 2.0, 1.0), size.y))
+	return Rect2(Vector2.ZERO, size)
+
