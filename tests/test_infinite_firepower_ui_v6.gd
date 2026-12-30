@@ -119,7 +119,7 @@ func test_top_hud_binds_single_row_ten_slots_and_wiring_graph() -> void:
 			assert_eq(str(ch.get_meta("card_id")), str(rt.current_cup[i]["card_id"]))
 		else:
 			assert_eq(str(ch.get_meta("chip_mode")), "empty")
-	assert_eq(ui.get_cocktail_name_label().text, rt.get_cocktail_name())
+	assert_eq(ui.get_cocktail_name_label().text, rt.get_cocktail_logic_summary())
 	assert_not_null(ui.get_shaker_icon_node())
 	assert_not_null(ui.get_ammo_bar_node())
 	assert_eq(ui._xp_label.text, "Lv.3")
@@ -219,3 +219,18 @@ func test_backpack_loads_large_inventory_incrementally() -> void:
 	assert_eq(bag.grid.get_child_count(), cat.item_count())
 	ui.set_backpack_open(false)
 	assert_false(get_tree().paused)
+
+
+func test_natural_language_logic_summary() -> void:
+	var cat := InfiniteFirepowerCatalog.new()
+	cat.reload()
+	var rt := InfiniteFirepowerShakerRuntime.new()
+	rt.setup(cat)
+	var p1 := rt.compile_card_sequence(["car_linear", "hook_hit", "force_vortex", "elem_volt"])
+	assert_eq(Namer.describe_logic(cat, p1), "直线弹 → 命中时触发漩涡与雷击")
+	var p2 := rt.compile_card_sequence(["car_lob", "hook_land", "fin_super_nuke"])
+	assert_eq(Namer.describe_logic(cat, p2), "抛物弹 → 落地时引爆超级核弹")
+	var p3 := rt.compile_card_sequence(["car_linear", "kin_pierce", "elem_fire"])
+	assert_eq(Namer.describe_logic(cat, p3), "直线弹 · 穿透与火焰")
+	var p4 := rt.compile_card_sequence([])
+	assert_eq(Namer.describe_logic(cat, p4), "基础直线弹")

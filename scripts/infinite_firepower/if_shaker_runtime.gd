@@ -29,6 +29,7 @@ const SHAKE_DURATION := 0.75
 var animated_transitions: bool = false
 var presentation_phase: String = "ready" ## ready / tossing / shaking
 var current_cocktail_name: String = ""
+var current_logic_summary: String = ""
 var tossed_count: int = 0
 var _presentation_time: float = 0.0
 
@@ -245,9 +246,15 @@ func get_cocktail_name() -> String:
 	return current_cocktail_name
 
 
+func get_cocktail_logic_summary() -> String:
+	return current_logic_summary
+
+
 func _begin_cup_presentation() -> void:
 	current_cocktail_name = Namer.generate(catalog, current_product)
+	current_logic_summary = Namer.describe_logic(catalog, current_product)
 	current_product["cocktail_name"] = current_cocktail_name
+	current_product["logic_summary"] = current_logic_summary
 	_presentation_time = 0.0
 	tossed_count = 0
 	presentation_phase = "tossing"

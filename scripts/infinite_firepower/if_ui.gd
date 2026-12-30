@@ -630,7 +630,7 @@ func _refresh_cup_strip(_executed_slots: Array) -> void:
 				show = false
 			_set_slot(i, ids[i] if show else "")
 	if not runtime.is_presenting_cup():
-		var nm := runtime.get_cocktail_name()
+		var nm := runtime.get_cocktail_logic_summary()
 		if _cocktail_label.text != nm and not _title_transitioning:
 			_set_cocktail_text(nm)
 	_cup_index_label.text = Namer.cup_label(runtime.get_cup_index())
@@ -644,7 +644,7 @@ func _set_cocktail_text(text: String) -> void:
 	var width := _cocktail_label.size.x
 	if width <= 0:
 		width = 270.0
-	V.fit_label(_cocktail_label, width, 25, 16)
+	V.fit_label(_cocktail_label, width, 21, 12)
 
 
 func _set_slot(i: int, cid: String) -> void:
@@ -797,7 +797,10 @@ func _on_cup_shake_started(_cup_index: int) -> void:
 	_cocktail_label.modulate = V.CRIMSON
 
 
-func _on_cup_shaken(_product: Dictionary, cocktail_name: String, cup_index: int) -> void:
+func _on_cup_shaken(product: Dictionary, cocktail_name: String, cup_index: int) -> void:
+	var display_logic := str(product.get("logic_summary", ""))
+	if display_logic.is_empty():
+		display_logic = runtime.get_cocktail_logic_summary() if runtime != null else cocktail_name
 	_cup_index_label.text = Namer.cup_label(cup_index)
 	for i in range(10):
 		_set_slot(i, str(runtime.current_cup[i].get("card_id", "")) if i < runtime.current_cup.size() else "")
@@ -807,7 +810,7 @@ func _on_cup_shaken(_product: Dictionary, cocktail_name: String, cup_index: int)
 	_shaker_icon.rotation = 0.0
 	_refresh_cup_progress()
 	if not runtime.animated_transitions:
-		_set_cocktail_text(cocktail_name)
+		_set_cocktail_text(display_logic)
 		_cocktail_label.modulate = Color.WHITE
 		return
 
@@ -818,7 +821,7 @@ func _on_cup_shaken(_product: Dictionary, cocktail_name: String, cup_index: int)
 	_title_tween = create_tween()
 	_title_tween.tween_property(_cocktail_label, "modulate:a", 0.0, .08)
 	_title_tween.tween_callback(func() -> void:
-		_set_cocktail_text(cocktail_name)
+		_set_cocktail_text(display_logic)
 		_cocktail_label.modulate = Color(V.CRIMSON, 0.0)
 	)
 	_title_tween.tween_interval(.02)

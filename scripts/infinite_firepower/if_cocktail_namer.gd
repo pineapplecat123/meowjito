@@ -149,5 +149,175 @@ static func generate(catalog: InfiniteFirepowerCatalog, product: Dictionary) -> 
 		return "小猫清爽特调"
 	return "".join(parts) + "特调"
 
+
+const CARRIER_PHRASES := {
+	"car_linear": "直线弹",
+	"car_lob": "抛物弹",
+	"car_ray": "射线",
+	"car_ground": "地面法阵",
+	"car_static": "悬停球",
+	"car_satellite": "卫星弹",
+	"car_sky_drop": "天降弹",
+	"car_clone": "分身弹",
+}
+
+const HOOK_PHRASES := {
+	"hook_spawn": "发射时",
+	"hook_timer": "延迟后",
+	"hook_pulse": "周期",
+	"hook_distance": "飞行时",
+	"hook_hit": "命中时",
+	"hook_land": "落地时",
+	"hook_bounce": "弹跳时",
+	"hook_midpoint": "中点时",
+	"hook_kill": "击杀时",
+	"hook_expire": "消失时",
+	"hook_reaction": "反应时",
+	"hook_echo": "回响时",
+	"hook_proximity": "近敌时",
+	"hook_relay": "连锁",
+}
+
+const EFFECT_PHRASES := {
+	"elem_fire": "火焰",
+	"elem_ice": "冰霜",
+	"elem_poison": "毒液",
+	"elem_volt": "雷击",
+	"elem_oil": "燃油",
+	"elem_acid": "酸蚀",
+	"elem_heavy": "超重",
+	"elem_charm": "魅惑",
+	"elem_fragile": "脆弱",
+	"elem_catalyze": "催化引爆",
+	"force_attract": "引力",
+	"force_repel": "斥力",
+	"force_vortex": "漩涡",
+	"kin_pinball": "弹射",
+	"kin_pierce": "穿透",
+	"kin_homing": "追踪",
+	"kin_boomerang": "回旋",
+	"kin_wave": "波浪",
+	"kin_orbit": "公转",
+	"kin_blink": "闪现",
+	"kin_time_freeze": "蓄力",
+	"kin_devour": "吞噬",
+	"geo_grow": "膨胀",
+	"geo_compress": "压缩",
+	"geo_fan": "扇形",
+	"geo_ring": "环形",
+	"geo_cross8": "八方",
+	"geo_spiral": "螺旋",
+	"geo_split": "分裂",
+	"geo_overload": "超载",
+	"dmg_shockwave": "冲击波",
+	"dmg_grind_field": "绞杀场",
+	"dmg_trail_paint": "留痕",
+	"dmg_chain_jump": "连锁电弧",
+	"dmg_tether_cut": "切割射线",
+	"dmg_spawner": "弹巢",
+	"dmg_drill": "钻击",
+	"dmg_corpse_spread": "尸爆扩散",
+	"dmg_reflect_shield": "反弹护盾",
+	"dmg_stun_quake": "眩晕震击",
+	"dmg_pull_slam": "引力砸地",
+	"dmg_delayed_detonate": "定时炸弹",
+	"fin_meteor_storm": "陨石雨",
+	"fin_omega_beam": "终极死光",
+	"fin_super_nuke": "超级核弹",
+	"life_nolla": "瞬爆",
+	"life_larpa": "尾迹",
+}
+
+const DETONATE_IDS := ["fin_super_nuke", "dmg_delayed_detonate", "elem_catalyze", "life_nolla"]
+
+
+static func _effect_phrase(catalog: InfiniteFirepowerCatalog, cid: String) -> String:
+	if EFFECT_PHRASES.has(cid):
+		return str(EFFECT_PHRASES[cid])
+	if CARRIER_PHRASES.has(cid):
+		return str(CARRIER_PHRASES[cid])
+	return short_name(catalog, cid)
+
+
+static func describe_logic(catalog: InfiniteFirepowerCatalog, product: Dictionary) -> String:
+	var cards: Array = product.get("expanded_cards", [])
+	if cards.is_empty():
+		cards = product.get("raw_slots", [])
+	if cards.is_empty() or catalog == null:
+		return "基础直线弹"
+
+	var carriers: Array[String] = []
+	var arrays: Array[String] = []
+	var direct_mods: Array[String] = []
+	var hooks: Array[Dictionary] = []
+
+	var idx := 0
+	while idx < cards.size():
+		var cid := str(cards[idx])
+		var cat := catalog.item_category(cid)
+		if cat == "carrier":
+			var cname := str(CARRIER_PHRASES.get(cid, short_name(catalog, cid)))
+			if not carriers.has(cname):
+				carriers.append(cname)
+			idx += 1
+		elif cid in ["geo_fan", "geo_ring", "geo_cross8"]:
+			var aname := _effect_phrase(catalog, cid)
+			if not arrays.has(aname):
+				arrays.append(aname)
+			idx += 1
+		elif cat == "hook":
+			var h_phrase := str(HOOK_PHRASES.get(cid, short_name(catalog, cid) + "时"))
+			var payload: Array[String] = []
+			var has_detonate := false
+			var nxt := idx + 1
+			while nxt < cards.size() and catalog.item_category(str(cards[nxt])) != "hook":
+				var pcid := str(cards[nxt])
+				var pcat := catalog.item_category(pcid)
+				if pcat != "host" and pcat != "meta_chaos" and not pcid.begins_with("ptr_") and not pcid.begins_with("res_") and not pcid.begins_with("cond_"):
+					if DETONATE_IDS.has(pcid):
+						has_detonate = true
+					var pname := _effect_phrase(catalog, pcid)
+					if not payload.has(pname):
+						payload.append(pname)
+				nxt += 1
+			hooks.append({"when": h_phrase, "payload": payload, "detonate": has_detonate})
+			idx = nxt
+		elif cat == "host" or cat == "meta_chaos" or cid.begins_with("ptr_") or cid.begins_with("res_") or cid.begins_with("cond_"):
+			idx += 1
+		else:
+			var mname := _effect_phrase(catalog, cid)
+			if not direct_mods.has(mname):
+				direct_mods.append(mname)
+			idx += 1
+
+	if carriers.is_empty():
+		carriers.append("直线弹")
+	var head := "+".join(carriers.slice(0, mini(2, carriers.size())))
+	if not arrays.is_empty():
+		head = arrays[0] + head
+
+	if not direct_mods.is_empty():
+		var mod_cap := 2 if not hooks.is_empty() else 3
+		var picked := direct_mods.slice(0, mini(mod_cap, direct_mods.size()))
+		head += " · " + "与".join(picked)
+
+	if hooks.is_empty():
+		return head
+
+	var segs: Array[String] = []
+	for h in hooks:
+		if segs.size() >= 2:
+			break
+		var pl: Array = h["payload"]
+		if pl.is_empty():
+			continue
+		var verb := "引爆" if bool(h["detonate"]) else "触发"
+		var top_pl := pl.slice(0, mini(2, pl.size()))
+		segs.append("%s%s%s" % [str(h["when"]), verb, "与".join(top_pl)])
+
+	if segs.is_empty():
+		return head
+	return head + " → " + "，".join(segs)
+
 static func cup_label(cup_index: int) -> String:
 	return "第 %d 杯" % maxi(1, cup_index)
