@@ -212,16 +212,17 @@ func _process(delta: float) -> void:
 	_hook_cooldown = maxf(0.0, _hook_cooldown - delta)
 	_refresh_cup_strip([])
 
-	var keep: Array[Dictionary] = []
-	for d in _delayed:
-		d["time"] = float(d["time"]) - delta
-		if float(d["time"]) <= 0.0:
-			var target: Variant = d["node"]
-			if is_instance_valid(target):
-				V.animate(target as Control, bool(d.get("pop", false)))
-		else:
-			keep.append(d)
-	_delayed = keep
+	if not _delayed.is_empty():
+		var keep: Array[Dictionary] = []
+		for d in _delayed:
+			d["time"] = float(d["time"]) - delta
+			if float(d["time"]) <= 0.0:
+				var target: Variant = d["node"]
+				if is_instance_valid(target):
+					V.animate(target as Control, bool(d.get("pop", false)))
+			else:
+				keep.append(d)
+		_delayed = keep
 
 	if runtime.presentation_phase == "shaking":
 		_shake_time += delta
@@ -241,22 +242,52 @@ func show_toast(msg: String, duration: float = 2.4) -> void:
 	call_deferred("_sync_wire_geometry")
 
 
+var _hud_cache_level: int = -1
+var _hud_cache_xp: int = -1
+var _hud_cache_xp_next: int = -1
+var _hud_cache_hp_i: int = -1
+var _hud_cache_max_hp_i: int = -1
+var _hud_cache_kills: int = -1
+var _hud_cache_alive: int = -1
+var _hud_cache_bag: int = -1
+var _hud_cache_cup_idx: int = -1
+var _hud_cache_prod_sum: String = ""
+var _hud_cache_prog_shots: int = -1
+var _hud_cache_prog_max: int = -1
+var _hud_cache_prog_t10: int = -1
+
 func refresh_hud(level: int, xp: int, xp_next: int, hp: float, max_hp: float, kills: int, alive_enemies: int, executed_slots: Array = []) -> void:
-	if _xp_label != null:
-		_xp_label.text = "Lv.%d" % level
-		_xp_label.tooltip_text = "经验 %d / %d" % [xp, maxi(1, xp_next)]
-	if _xp_bar_fill != null:
-		_xp_bar_fill.set("value", clampf(float(xp) / float(maxi(1, xp_next)), 0.0, 1.0))
-	if _hp_label != null:
-		_hp_label.text = "%d" % int(ceil(maxf(0.0, hp)))
-		_hp_label.tooltip_text = "生命 %d/%d" % [int(ceil(maxf(0.0, hp))), int(ceil(maxf(1.0, max_hp)))]
-	if _hp_bar != null:
-		_hp_bar.set("value", clampf(hp / maxf(1.0, max_hp), 0.0, 1.0))
-	if _stats_label != null:
-		_stats_label.text = "击杀 %d" % kills
-		_stats_label.tooltip_text = "敌人 %d" % alive_enemies
+	var xp_n := maxi(1, xp_next)
+	if level != _hud_cache_level or xp != _hud_cache_xp or xp_n != _hud_cache_xp_next:
+		_hud_cache_level = level
+		_hud_cache_xp = xp
+		_hud_cache_xp_next = xp_n
+		if _xp_label != null:
+			_xp_label.text = "Lv.%d" % level
+			_xp_label.tooltip_text = "经验 %d / %d" % [xp, xp_n]
+		if _xp_bar_fill != null:
+			_xp_bar_fill.set("value", clampf(float(xp) / float(xp_n), 0.0, 1.0))
+	var hp_i := int(ceil(maxf(0.0, hp)))
+	var max_hp_i := int(ceil(maxf(1.0, max_hp)))
+	if hp_i != _hud_cache_hp_i or max_hp_i != _hud_cache_max_hp_i:
+		_hud_cache_hp_i = hp_i
+		_hud_cache_max_hp_i = max_hp_i
+		if _hp_label != null:
+			_hp_label.text = "%d" % hp_i
+			_hp_label.tooltip_text = "生命 %d/%d" % [hp_i, max_hp_i]
+		if _hp_bar != null:
+			_hp_bar.set("value", clampf(hp / maxf(1.0, max_hp), 0.0, 1.0))
+	if kills != _hud_cache_kills or alive_enemies != _hud_cache_alive:
+		_hud_cache_kills = kills
+		_hud_cache_alive = alive_enemies
+		if _stats_label != null:
+			_stats_label.text = "击杀 %d" % kills
+			_stats_label.tooltip_text = "敌人 %d" % alive_enemies
 	if _bag_btn != null and runtime != null:
-		_bag_btn.text = "背包 %d" % runtime.backpack_count()
+		var bc := runtime.backpack_count()
+		if bc != _hud_cache_bag:
+			_hud_cache_bag = bc
+			_bag_btn.text = "背包 %d" % bc
 	_refresh_cup_strip(executed_slots)
 
 
@@ -617,34 +648,44 @@ func _refresh_cup_progress() -> void:
 		_cup_progress_label.text = "剩余 0/%d 发 · %.1fs" % [runtime.cup_shots_max, runtime.cup_duration]
 		_ammo_bar.set("value", 0.0)
 	else:
-		_cup_progress_label.text = "剩余 %d/%d 发 · %.1fs" % [
-			runtime.cup_shots_remaining(), runtime.cup_shots_max, runtime.cup_time_remaining()]
-		_ammo_bar.set("value", float(runtime.cup_shots_remaining()) / float(maxi(1, runtime.cup_shots_max)))
+		var sr := runtime.cup_shots_remaining()
+		var sm := runtime.cup_shots_max
+		var t10 := int(round(runtime.cup_time_remaining() * 10.0))
+		if sr != _hud_cache_prog_shots or sm != _hud_cache_prog_max or t10 != _hud_cache_prog_t10:
+			_hud_cache_prog_shots = sr
+			_hud_cache_prog_max = sm
+			_hud_cache_prog_t10 = t10
+			_cup_progress_label.text = "剩余 %d/%d 发 · %.1fs" % [sr, sm, float(t10) * 0.1]
+			_ammo_bar.set("value", float(sr) / float(maxi(1, sm)))
 
 
 func _refresh_cup_strip(_executed_slots: Array) -> void:
 	if _cup_strip == null or catalog == null or runtime == null:
 		return
 	var prod: Dictionary = runtime.current_product
-	_product_summary_label.text = str(prod.get("summary", "产物：直线弹"))
+	var psum := str(prod.get("summary", "产物：直线弹"))
+	if psum != _hud_cache_prod_sum:
+		_hud_cache_prod_sum = psum
+		_product_summary_label.text = psum
 	_refresh_cup_progress()
-	var ids: Array[String] = []
-	for s in runtime.current_cup:
-		ids.append(str(s.get("card_id", "")))
-	var key := "%d|%s|%s" % [runtime.total_cups_drawn, ",".join(ids), str(prod.get("signature", ""))]
-	if key != _bound_key:
-		_bound_key = key
+	var cup_sig := str(prod.get("signature", ""))
+	var fast_key := "%d|%d|%s|%d" % [runtime.total_cups_drawn, runtime.current_cup.size(), cup_sig, runtime.tossed_count if runtime.presentation_phase == "tossing" else -1]
+	if fast_key != _bound_key:
+		_bound_key = fast_key
 		_build_logic(prod)
 		for i in range(10):
 			var show := i < runtime.current_cup.size()
 			if runtime.presentation_phase == "tossing" and i >= runtime.tossed_count:
 				show = false
-			_set_slot(i, ids[i] if show else "")
-	if not runtime.is_presenting_cup():
-		var nm := runtime.get_cocktail_logic_summary()
-		if _cocktail_label.text != nm and not _title_transitioning:
-			_set_cocktail_text(nm)
-	_cup_index_label.text = Namer.cup_label(runtime.get_cup_index())
+			_set_slot(i, str(runtime.current_cup[i].get("card_id", "")) if show else "")
+		if not runtime.is_presenting_cup():
+			var nm := runtime.get_cocktail_logic_summary()
+			if _cocktail_label.text != nm and not _title_transitioning:
+				_set_cocktail_text(nm)
+	var cidx := runtime.get_cup_index()
+	if cidx != _hud_cache_cup_idx:
+		_hud_cache_cup_idx = cidx
+		_cup_index_label.text = Namer.cup_label(cidx)
 
 
 var _title_transitioning: bool = false

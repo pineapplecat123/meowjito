@@ -56,7 +56,11 @@ var _scheduled: Array[Dictionary] = []
 ## 敌方元素与附着状态：enemy_instance_id -> {elements: Dictionary, components: Array, hooks: Array, stun_timer: float, armor_shred: float, fragile_mult: float, heavy_timer: float}
 var _enemy_states: Dictionary = {}
 var liquid_field: BulletLiquidField = null
-var _enemy_grid: Dictionary = {} ## Vector2i -> Array[Enemy] (128px spatial hash for #15)
+var _enemy_grid: Dictionary = {}
+var _enemy_grid_used_keys: Array[int] = []
+var _lod_quality_rev: int = -1
+var _lod1_bullets: int = VFX_LOD_MED_BULLETS
+var _lod2_bullets: int = VFX_LOD_HIGH_BULLETS ## Vector2i -> Array[Enemy] (128px spatial hash for #15)
 const GRID_CELL_SIZE := 128.0
 var _last_cast_hit_or_killed: bool = false
 var _this_cast_hit_or_killed: bool = false
@@ -179,31 +183,46 @@ func get_active_fx() -> Array[Dictionary]:
 
 
 func _rebuild_enemy_grid(enemies: Array) -> void:
-	_enemy_grid.clear()
+	for k in _enemy_grid_used_keys:
+		(_enemy_grid[k] as Array).clear()
+	_enemy_grid_used_keys.clear()
+	var inv_cell := 1.0 / GRID_CELL_SIZE
 	for e in enemies:
 		if not is_instance_valid(e) or not (e as Enemy).is_alive():
 			continue
 		var ep: Vector2 = (e as Enemy).global_position
-		var cell := Vector2i(int(floor(ep.x / GRID_CELL_SIZE)), int(floor(ep.y / GRID_CELL_SIZE)))
-		if not _enemy_grid.has(cell):
-			_enemy_grid[cell] = []
-		(_enemy_grid[cell] as Array).append(e)
+		var cx := int(floor(ep.x * inv_cell))
+		var cy := int(floor(ep.y * inv_cell))
+		var key: int = (cx << 20) | (cy & 0xFFFFF)
+		var bucket: Array
+		if _enemy_grid.has(key):
+			bucket = _enemy_grid[key] as Array
+			if bucket.is_empty():
+				_enemy_grid_used_keys.append(key)
+		else:
+			bucket = []
+			_enemy_grid[key] = bucket
+			_enemy_grid_used_keys.append(key)
+		bucket.append(e)
 
 
 func _query_enemies_in_radius(center: Vector2, radius: float, fallback_enemies: Array) -> Array:
-	if _enemy_grid.is_empty():
+	if _enemy_grid_used_keys.is_empty():
 		return fallback_enemies
+	var inv_cell := 1.0 / GRID_CELL_SIZE
 	var r_pad := radius + 48.0
-	var min_x := int(floor((center.x - r_pad) / GRID_CELL_SIZE))
-	var max_x := int(floor((center.x + r_pad) / GRID_CELL_SIZE))
-	var min_y := int(floor((center.y - r_pad) / GRID_CELL_SIZE))
-	var max_y := int(floor((center.y + r_pad) / GRID_CELL_SIZE))
+	var min_x := int(floor((center.x - r_pad) * inv_cell))
+	var max_x := int(floor((center.x + r_pad) * inv_cell))
+	var min_y := int(floor((center.y - r_pad) * inv_cell))
+	var max_y := int(floor((center.y + r_pad) * inv_cell))
 	var out: Array = []
 	for cx in range(min_x, max_x + 1):
+		var x_shift: int = cx << 20
 		for cy in range(min_y, max_y + 1):
-			var key := Vector2i(cx, cy)
-			if _enemy_grid.has(key):
-				out.append_array(_enemy_grid[key] as Array)
+			var key: int = x_shift | (cy & 0xFFFFF)
+			var bucket: Variant = _enemy_grid.get(key, null)
+			if bucket != null and not (bucket as Array).is_empty():
+				out.append_array(bucket as Array)
 	return out
 
 
@@ -756,6 +775,7 @@ func _make_entity_dict(
 		"depth": depth,
 		"source_slots": source_slots.duplicate(),
 		"components": [],
+		"_comp_set": {},
 		"hooks": [],
 		"elements": [],
 		"pierce_left": 0,
@@ -944,9 +964,15 @@ func _attach_card_to_target(target: Dictionary, cid: String, power_mult: float, 
 	if ttype == "entity":
 		var ent: Dictionary = target["ref"]
 		var comps: Array = ent["components"]
+		var cset: Dictionary = ent.get("_comp_set", {})
 		if comps.size() >= max_attached_components_per_host:
 			comps.pop_front()
+			cset.clear()
+			for existing_c in comps:
+				cset[str(existing_c["id"])] = true
 		comps.append({"id": cid, "params": p, "power_mult": power_mult})
+		cset[cid] = true
+		ent["_comp_set"] = cset
 		if cid == "kin_pinball":
 			ent["bounces_left"] = maxi(int(ent["bounces_left"]), int(round(float(p.get("bounces", 6)) * power_mult)))
 		elif cid == "kin_pierce":
@@ -1879,6 +1905,9 @@ func _get_enemy_state(e: Enemy) -> Dictionary:
 
 
 func _entity_has_comp(ent: Dictionary, cid: String) -> bool:
+	var cset: Variant = ent.get("_comp_set", null)
+	if cset != null:
+		return (cset as Dictionary).has(cid)
 	for c in ent.get("components", []):
 		if str(c["id"]) == cid:
 			return true
@@ -1918,6 +1947,28 @@ func _get_alive_enemies() -> Array:
 func _find_nearest_enemy(origin: Vector2, enemies: Array, max_dist: float = 99999.0, skip_id: int = -1) -> Enemy:
 	var best: Enemy = null
 	var best_d2 := max_dist * max_dist
+	if max_dist <= 520.0 and not _enemy_grid_used_keys.is_empty():
+		var inv_cell := 1.0 / GRID_CELL_SIZE
+		var min_x := int(floor((origin.x - max_dist) * inv_cell))
+		var max_x := int(floor((origin.x + max_dist) * inv_cell))
+		var min_y := int(floor((origin.y - max_dist) * inv_cell))
+		var max_y := int(floor((origin.y + max_dist) * inv_cell))
+		for cx in range(min_x, max_x + 1):
+			var x_shift: int = cx << 20
+			for cy in range(min_y, max_y + 1):
+				var bucket: Variant = _enemy_grid.get(x_shift | (cy & 0xFFFFF), null)
+				if bucket == null:
+					continue
+				for e in (bucket as Array):
+					if not is_instance_valid(e) or not (e as Enemy).is_alive():
+						continue
+					if skip_id != -1 and (e as Enemy).get_instance_id() == skip_id:
+						continue
+					var d2: float = (e as Enemy).global_position.distance_squared_to(origin)
+					if d2 < best_d2:
+						best_d2 = d2
+						best = e
+		return best
 	for e in enemies:
 		if not is_instance_valid(e) or not e.is_alive():
 			continue
@@ -1959,11 +2010,17 @@ func get_vfx_lod_level() -> int:
 
 
 func _sync_vfx_lod() -> void:
+	var qrev := GameSettings.get_quality_revision()
+	if qrev != _lod_quality_rev:
+		_lod_quality_rev = qrev
+		var prof := GameSettings.get_quality_profile()
+		_lod1_bullets = int(prof.get("lod1_bullets", VFX_LOD_MED_BULLETS))
+		_lod2_bullets = int(prof.get("lod2_bullets", VFX_LOD_HIGH_BULLETS))
 	var n := get_active_bullet_count()
 	var lod := 0
-	if n > VFX_LOD_HIGH_BULLETS:
+	if n > _lod2_bullets:
 		lod = 2
-	elif n > VFX_LOD_MED_BULLETS:
+	elif n > _lod1_bullets:
 		lod = 1
 	if lod != _vfx_lod_level:
 		_vfx_lod_level = lod

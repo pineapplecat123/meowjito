@@ -31,6 +31,9 @@ var _expanded_key: String = ""
 var _cloud_slider: HSlider
 var _cloud_value_label: Label
 var _preset_buttons: Dictionary = {}
+var _quality_buttons: Dictionary = {}
+var _quality_hint_label: Label
+var _quality_cb: Callable = Callable()
 var _reset_button: Button
 var _copy_button: Button
 var _copy_timer: Timer
@@ -70,11 +73,15 @@ func _ready() -> void:
 	_build_panel()
 	_palette_cb = _on_palette_changed
 	ThemePalette.connect_changed(_palette_cb)
+	_quality_cb = _on_quality_changed
+	GameSettings.connect_quality_changed(_quality_cb)
 
 
 func _exit_tree() -> void:
 	if _palette_cb.is_valid():
 		ThemePalette.disconnect_changed(_palette_cb)
+	if _quality_cb.is_valid():
+		GameSettings.disconnect_quality_changed(_quality_cb)
 
 
 # ---------------------------------------------------------------- 样式小工具
@@ -226,6 +233,9 @@ func _build_palette_page(vbox: VBoxContainer) -> void:
 	_palette_page.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	vbox.add_child(_palette_page)
 
+	# 画质档位选择（高 / 标准 / 流畅）
+	_build_quality_bar(_palette_page)
+
 	# 顶部常驻实时预览条
 	var preview_frame := PanelContainer.new()
 	preview_frame.name = "PalettePreviewFrame"
@@ -264,6 +274,58 @@ func _build_palette_page(vbox: VBoxContainer) -> void:
 			_rows_box.add_child(_make_cloud_row())
 
 	_build_action_bar()
+
+
+func _build_quality_bar(parent: VBoxContainer) -> void:
+	var wrap := VBoxContainer.new()
+	wrap.name = "QualitySection"
+	wrap.add_theme_constant_override("separation", 4)
+	parent.add_child(wrap)
+
+	var row := HBoxContainer.new()
+	row.name = "QualityRow"
+	row.add_theme_constant_override("separation", 8)
+	wrap.add_child(row)
+
+	var lbl := _make_label("画质", 22, _ink(), true)
+	lbl.name = "QualityLabel"
+	lbl.custom_minimum_size = Vector2(56, 0)
+	row.add_child(lbl)
+
+	for qid in GameSettings.QUALITY_IDS:
+		var b := _make_button(str(GameSettings.QUALITY_NAMES[qid]), 22)
+		b.name = "Quality_%s" % qid
+		b.custom_minimum_size = Vector2(0, 48)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var id := str(qid)
+		b.pressed.connect(func() -> void: GameSettings.set_quality(id))
+		row.add_child(b)
+		_quality_buttons[id] = b
+
+	_quality_hint_label = _make_label("", 17, _muted(), true)
+	_quality_hint_label.name = "QualityHintLabel"
+	_quality_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	wrap.add_child(_quality_hint_label)
+
+
+func _on_quality_changed(_profile: Dictionary) -> void:
+	_style_quality_buttons()
+
+
+func _style_quality_buttons() -> void:
+	var cur := GameSettings.get_quality()
+	for qid in _quality_buttons:
+		var b: Button = _quality_buttons[qid]
+		if str(qid) == cur:
+			_style_accent_button(b)
+		else:
+			_style_ink_button(b)
+	if _quality_hint_label != null:
+		_quality_hint_label.text = str(GameSettings.QUALITY_HINTS.get(cur, ""))
+		_quality_hint_label.add_theme_color_override("font_color", _muted())
+	var qlbl := _palette_page.get_node_or_null("QualitySection/QualityRow/QualityLabel") as Label if _palette_page != null else null
+	if qlbl != null:
+		qlbl.add_theme_color_override("font_color", _ink())
 
 
 func _make_color_row(key: String) -> Control:
@@ -909,6 +971,7 @@ func _apply_panel_style() -> void:
 		V.set_shadow_color(_button, ThemePalette.get_color("shadow"))
 	if _close != null:
 		_style_accent_button(_close)
+	_style_quality_buttons()
 	var frame := _palette_page.get_node_or_null("PalettePreviewFrame") as PanelContainer if _palette_page != null else null
 	if frame != null:
 		frame.add_theme_stylebox_override("panel", _flat(_paper(), ink, 2, Vector2(4, 4)))

@@ -133,6 +133,40 @@ body {
 
 		<button type="button" id="meow-clear-cache" aria-label="清理缓存">清理缓存</button>
 
+		<script>
+(function () {
+	const nativeDpr = Math.max(1, Number(window.devicePixelRatio) || 1);
+	let currentCap = 1.5;
+	try {
+		const saved = Number(localStorage.getItem('meowjito_dpr_cap'));
+		if (saved >= 0.75 && saved <= 3.0) {
+			currentCap = saved;
+		}
+	} catch (e) {}
+
+	function effectiveDpr() {
+		return Math.min(nativeDpr, currentCap);
+	}
+
+	try {
+		Object.defineProperty(window, 'devicePixelRatio', {
+			configurable: true,
+			get: effectiveDpr,
+		});
+	} catch (e) {}
+
+	window.__meowApplyDprCap = function (cap) {
+		const v = Number(cap);
+		if (!(v >= 0.75 && v <= 3.0)) return;
+		const changed = Math.abs(v - currentCap) > 0.01;
+		currentCap = v;
+		try { localStorage.setItem('meowjito_dpr_cap', String(v)); } catch (e) {}
+		if (changed) {
+			try { window.dispatchEvent(new Event('resize')); } catch (e) {}
+		}
+	};
+}());
+		</script>
 		<script src="$GODOT_URL"></script>
 		<script>
 const GODOT_CONFIG = $GODOT_CONFIG;
