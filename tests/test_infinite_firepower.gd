@@ -26,10 +26,8 @@ func test_catalog_has_95_cards_exact_rarities_and_zero_old_items() -> void:
 		assert_false(cat.has_item(old_id), "旧道具 %s 不得出现在 95 卡目录" % old_id)
 
 	var starter := cat.starter_backpack_ids()
-	assert_eq(starter.size(), 5)
-	assert_eq(starter.count("car_linear"), 3)
-	assert_eq(starter.count("geo_fan"), 1)
-	assert_eq(starter.count("elem_fire"), 1)
+	assert_eq(starter.size(), 1)
+	assert_eq(starter.count("car_linear"), 1)
 
 
 func test_level_up_3_pick_1_no_duplicates_pity_and_carrier_guarantee() -> void:
@@ -67,7 +65,7 @@ func test_shaker_10_slot_random_draw_refresh_floor_empty_fallback_and_finisher_c
 	# 1. 无上限背包可自由塞入 30 张重复卡，但单杯最多抽 10 张
 	for _i in range(25):
 		rt.add_card_to_backpack("elem_fire")
-	assert_eq(rt.backpack_count(), 30)
+	assert_eq(rt.backpack_count(), 26)
 	var cup: Array[Dictionary] = rt.draw_new_cup()
 	assert_eq(cup.size(), 10, "单杯随机抽取上限为 10 张")
 
@@ -651,3 +649,25 @@ func test_whole_cup_qa_7_fixes_pointers_reverse_low_hp_and_per_cup() -> void:
 	var dealt_low := hp_before_low - low_enemy.hp
 	assert_gt(dealt_full, 0.0, "满血冲击波应造成基础伤害")
 	assert_gt(dealt_low, dealt_full * 1.5, "cond_low_hp_boost 应仅在玩家自身血量 <50% 时注入 geo_overload 翻倍伤害，不被残血敌人误触发")
+
+func test_single_starter_car_linear_full_chain_compile_fire_and_ui() -> void:
+	var run := CombatRun.new()
+	add_child_autofree(run)
+	run.enter_infinite_firepower(42)
+	run.if_runtime.animated_transitions = false
+	assert_eq(run.if_runtime.backpack_count(), 1, "开局背包仅 1 个基础直射")
+	assert_eq(run.if_runtime.current_cup.size(), 1, "首杯仅装入 1 个基础直射")
+	assert_eq(str(run.if_runtime.current_cup[0].get("card_id", "")), "car_linear")
+	assert_false(run.if_runtime.get_cocktail_logic_summary().is_empty(), "单卡配方文案非空")
+
+	run.if_engine.cast_now()
+	run.if_engine._physics_process(1.0 / 60.0)
+	assert_gt(run.if_engine.get_active_bullet_count(), 0, "单基础直射正常发射出子弹")
+
+	if run.if_ui != null:
+		run.if_ui._process(1.0 / 60.0)
+		run.if_ui.refresh_hud(1, 0, 10, 100.0, 100.0, 0, 0, [])
+		var chips: Array = run.if_ui.get_slot_chips()
+		assert_eq(chips.size(), 10, "顶栏仍保持 10 槽显示")
+		assert_eq(str(chips[0].get_meta("card_id", "")), "car_linear", "第 1 槽显示基础直射")
+		assert_eq(str(chips[1].get_meta("card_id", "")), "", "第 2 槽为空")

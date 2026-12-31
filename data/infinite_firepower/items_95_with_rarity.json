@@ -35,18 +35,10 @@
   "starter_backpack": [
     {
       "id": "car_linear",
-      "count": 3
-    },
-    {
-      "id": "geo_fan",
-      "count": 1
-    },
-    {
-      "id": "elem_fire",
       "count": 1
     }
   ],
-  "starter_note": "5 张全部为 v3.5 卡，无 base_spirit 等旧道具；直线弹 18 伤害，Lv1 基础怪 5–10 HP，1 发即秒；5 发扇形让首杯就有散射爽感，火元素提供灼烧与后续元素反应入口。",
+  "starter_note": "开局背包仅包含 1 张基础直射载体（car_linear），后续通过升级三选一逐步搭配调酒配方。",
   "items": [
     {
       "id": "car_linear",

@@ -251,7 +251,7 @@ func starter_backpack_ids() -> Array[String]:
 			if has_item(cid):
 				out.append(cid)
 	if out.is_empty() and has_item("car_linear"):
-		out = ["car_linear", "car_linear", "car_linear"]
+		out = ["car_linear"]
 	return out
 
 
