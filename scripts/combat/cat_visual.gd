@@ -1168,17 +1168,15 @@ static func _ticket_color(c: Color, alpha: float) -> Color:
 static func _build_ticket_geometry() -> void:
 	var w := TICKET_W
 	var h := TICKET_H
-	var tab := 7.0
-	var tabw := 31.0
+	var tab := 6.0
 	var c := 2.0
 	var chamfer := 4.0
 	var split := 35.0
 	var notch := 2.2
 	var o := Vector2(-w * 0.5, -h * 0.5)
 	var pts := PackedVector2Array([
-		Vector2(0, c), Vector2(c, 0), Vector2(tabw - c, 0),
-		Vector2(tabw, c), Vector2(tabw, tab), Vector2(w, tab),
-		Vector2(w, split - notch),
+		Vector2(0, c), Vector2(c, 0), Vector2(w - c, 0),
+		Vector2(w, c), Vector2(w, split - notch),
 	])
 	for i in range(1, 6):
 		var a := -PI * 0.5 - PI * float(i) / 6.0
@@ -1194,8 +1192,8 @@ static func _build_ticket_geometry() -> void:
 	pts.append(Vector2(0, split - notch))
 
 	var tab_pts := PackedVector2Array([
-		Vector2(0, c), Vector2(c, 0), Vector2(tabw - c, 0),
-		Vector2(tabw, c), Vector2(tabw, tab), Vector2(0, tab),
+		Vector2(0, c), Vector2(c, 0), Vector2(w - c, 0),
+		Vector2(w, c), Vector2(w, tab), Vector2(0, tab),
 	])
 	var foot_pts := PackedVector2Array([
 		Vector2(0, 41.0), Vector2(w, 41.0), Vector2(w, h - chamfer),
@@ -1239,7 +1237,7 @@ static func draw_toss_ticket(ci: CanvasItem, pos: Vector2, ticket_scale: float, 
 	var top := -TICKET_H * 0.5
 	if (st["tab"] as Color) != (st["base"] as Color):
 		ci.draw_colored_polygon(_ticket_geometry["tab"], tab_c)
-		ci.draw_line(Vector2(l, top + 7.0), Vector2(l + 31.0, top + 7.0), border, bw)
+		ci.draw_line(Vector2(l, top + 6.0), Vector2(-l, top + 6.0), border, bw)
 	ci.draw_colored_polygon(_ticket_geometry["foot"], btn)
 	if rar == "common":
 		ci.draw_line(Vector2(l, top + 41.0), Vector2(-l, top + 41.0), border, 0.8)
