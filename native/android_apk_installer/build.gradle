@@ -4,11 +4,11 @@ plugins {
 
 android {
     namespace 'com.pineapplecat123.meowjito.apkinstaller'
-    compileSdk 35
+    compileSdk 36
 
     defaultConfig {
         minSdk 24
-        targetSdk 35
+        targetSdk 36
     }
 
     compileOptions {
@@ -18,6 +18,14 @@ android {
 }
 
 dependencies {
-    compileOnly "org.godotengine:godot:4.7.2.stable"
-    implementation "androidx.core:core:1.13.1"
+    def godotLibAarProp = project.findProperty('godotLibAar')?.toString()?.trim()
+    def defaultGodotAar = file('../../android/build/libs/release/godot-lib.template_release.aar')
+    if (godotLibAarProp) {
+        compileOnly files(godotLibAarProp)
+    } else if (defaultGodotAar.isFile()) {
+        compileOnly files(defaultGodotAar)
+    } else {
+        compileOnly 'org.godotengine:godot:4.7.2.stable'
+    }
+    implementation 'androidx.core:core:1.13.1'
 }

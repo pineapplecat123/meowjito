@@ -5,6 +5,14 @@
 .import/
 export_credentials.cfg
 
+# Android signing secrets & native plugin build outputs
+*.keystore
+*.jks
+*.p12
+native/android_apk_installer/build/
+native/android_apk_installer/.gradle/
+addons/apk_installer/bin/
+
 # Export output
 build/
 

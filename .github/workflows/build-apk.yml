@@ -1,0 +1,266 @@
+name: Build Android APK (Gradle + ApkInstaller)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_code:
+        description: "Android versionCode (integer, must increment for overwrite-install; e.g. 4)"
+        required: false
+        default: "4"
+        type: string
+      release_tag:
+        description: "GitHub Release tag (optional; defaults to v<version>-apk-<short_sha>)"
+        required: false
+        default: ""
+        type: string
+      publish_release:
+        description: "Create/update a GitHub Release and attach the built .apk"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-android-apk
+  cancel-in-progress: false
+
+env:
+  GODOT_VERSION: 4.7.2
+  ANDROID_COMPILE_SDK: 36
+  ANDROID_BUILD_TOOLS: 36.1.0
+  ANDROID_NDK_VERSION: 29.0.14206865
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Resolve build metadata
+        id: meta
+        run: |
+          set -euo pipefail
+          SHORT_SHA="$(git rev-parse --short HEAD)"
+          VER="$(sed -n 's/.*STRING := "\([^"]*\)".*/\1/p' scripts/game_version.gd | head -n1)"
+          VCODE="${{ inputs.version_code }}"
+          if ! [[ "$VCODE" =~ ^[0-9]+$ ]] || [ "$VCODE" -lt 1 ]; then
+            echo "::error::Invalid version_code: $VCODE (must be a positive integer)"
+            exit 1
+          fi
+          TAG="${{ inputs.release_tag }}"
+          if [ -z "$TAG" ]; then
+            TAG="v${VER}-apk-${SHORT_SHA}"
+          fi
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VER}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VCODE}" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "apk_filename=meowjito-${SHORT_SHA}-v${VCODE}-arm64.apk" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Android SDK packages (SDK 36 / Build-Tools 36.1.0 / NDK 29)
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
+          SDKMANAGER="$(command -v sdkmanager || find "${SDK_ROOT}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found under ${SDK_ROOT}"
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+            "platform-tools" \
+            "platforms;android-${ANDROID_COMPILE_SDK}" \
+            "build-tools;${ANDROID_BUILD_TOOLS}" \
+            "ndk;${ANDROID_NDK_VERSION}"
+
+      - name: Cache Gradle caches
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-android-${{ env.GODOT_VERSION }}-${{ hashFiles('native/android_apk_installer/*.gradle') }}
+          restore-keys: |
+            gradle-android-${{ env.GODOT_VERSION }}-
+
+      - name: Cache Godot + Android export templates
+        id: cache-godot
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/godot-bin
+            ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable
+          key: godot-android-${{ env.GODOT_VERSION }}-stable
+
+      - name: Download Godot + Android export templates
+        if: steps.cache-godot.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          base="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable"
+          mkdir -p ~/godot-bin
+          curl -fsSL -o /tmp/godot.zip "$base/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          unzip -q /tmp/godot.zip -d ~/godot-bin
+          mv ~/godot-bin/Godot_v${GODOT_VERSION}-stable_linux.x86_64 ~/godot-bin/godot
+          curl -fsSL -o /tmp/templates.tpz "$base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          tdir=~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
+          mkdir -p "$tdir"
+          unzip -q -j /tmp/templates.tpz 'templates/android_*' 'templates/version.txt' -d "$tdir"
+          rm -f /tmp/godot.zip /tmp/templates.tpz
+
+      - name: Install Godot and unpack android_source.zip
+        run: |
+          set -euo pipefail
+          chmod +x ~/godot-bin/godot
+          sudo ln -sf ~/godot-bin/godot /usr/local/bin/godot
+          godot --version
+          rm -rf android/build
+          mkdir -p android/build
+          unzip -q ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/android_source.zip -d android/build
+          printf "%s\n" "${GODOT_VERSION}.stable" > android/.build_version
+          touch android/build/.gdignore
+          chmod +x android/build/gradlew
+
+      - name: Build native ApkInstaller Android v2 plugin (.aar)
+        run: |
+          set -euo pipefail
+          GODOT_AAR="$PWD/android/build/libs/release/godot-lib.template_release.aar"
+          test -f "$GODOT_AAR"
+          ./android/build/gradlew \
+            -p native/android_apk_installer \
+            --no-daemon \
+            -PgodotLibAar="$GODOT_AAR" \
+            assembleRelease assembleDebug
+          mkdir -p addons/apk_installer/bin/release addons/apk_installer/bin/debug
+          cp native/android_apk_installer/build/outputs/aar/apk_installer-release.aar addons/apk_installer/bin/release/apk_installer-release.aar
+          cp native/android_apk_installer/build/outputs/aar/apk_installer-debug.aar addons/apk_installer/bin/debug/apk_installer-debug.aar
+          ls -lh addons/apk_installer/bin/release/ addons/apk_installer/bin/debug/
+
+      - name: Configure Android signing & export presets
+        id: signing
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          SETTINGS_PATH="$HOME/.config/godot/editor_settings-4.7.tres"
+          if [ -n "${ANDROID_KEYSTORE_B64:-}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ] && [ -n "${ANDROID_KEY_ALIAS:-}" ] && [ -n "${ANDROID_KEY_PASSWORD:-}" ]; then
+            printf "%s" "$ANDROID_KEYSTORE_B64" | base64 -d > /tmp/meowjito-release.keystore
+            chmod 600 /tmp/meowjito-release.keystore
+            python3 tools/ci_android_build_helper.py configure-editor-settings \
+              --settings-path "$SETTINGS_PATH" \
+              --android-sdk "$ANDROID_HOME" \
+              --java-sdk "$JAVA_HOME"
+            python3 tools/ci_android_build_helper.py patch-export-presets \
+              --presets-path export_presets.cfg \
+              --version-code "${{ steps.meta.outputs.version_code }}" \
+              --version-name "${{ steps.meta.outputs.version_name }}" \
+              --release-keystore /tmp/meowjito-release.keystore \
+              --release-alias "$ANDROID_KEY_ALIAS" \
+              --release-password-env ANDROID_KEYSTORE_PASSWORD
+            python3 tools/ci_android_build_helper.py patch-gradle-key-password \
+              --build-gradle android/build/build.gradle
+            echo "mode=release" >> "$GITHUB_OUTPUT"
+            echo "export_flag=--export-release" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Release signing secrets (ANDROID_KEYSTORE_B64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD) are not fully configured. Falling back to temporary debug signing. Debug-signed APKs CANNOT overwrite-install a release-signed APK without uninstalling first."
+            keytool -genkeypair -v \
+              -keystore /tmp/meowjito-debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -dname "CN=Android Debug,O=Android,C=US" \
+              -keyalg RSA -keysize 2048 -validity 10000
+            python3 tools/ci_android_build_helper.py configure-editor-settings \
+              --settings-path "$SETTINGS_PATH" \
+              --android-sdk "$ANDROID_HOME" \
+              --java-sdk "$JAVA_HOME" \
+              --debug-keystore /tmp/meowjito-debug.keystore \
+              --debug-keystore-pass android
+            python3 tools/ci_android_build_helper.py patch-export-presets \
+              --presets-path export_presets.cfg \
+              --version-code "${{ steps.meta.outputs.version_code }}" \
+              --version-name "${{ steps.meta.outputs.version_name }}"
+            echo "mode=debug" >> "$GITHUB_OUTPUT"
+            echo "export_flag=--export-debug" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Import project and export Android APK via Gradle
+        env:
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          godot --headless --path . --import
+          mkdir -p build/android
+          APK_OUT="build/android/${{ steps.meta.outputs.apk_filename }}"
+          godot --headless --path . ${{ steps.signing.outputs.export_flag }} "Android" "$APK_OUT"
+          rm -f "${APK_OUT}.idsig"
+          test -s "$APK_OUT"
+          ls -lh "$APK_OUT"
+
+      - name: Verify APK signature and merged ApkInstaller manifest
+        run: |
+          set -euo pipefail
+          APK_OUT="build/android/${{ steps.meta.outputs.apk_filename }}"
+          BT_DIR="${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS}"
+          "${BT_DIR}/apksigner" verify --verbose "$APK_OUT"
+          MANIFEST_DUMP="$("${BT_DIR}/aapt2" dump xmltree "$APK_OUT" --file AndroidManifest.xml)"
+          echo "$MANIFEST_DUMP" | grep -q "android.permission.REQUEST_INSTALL_PACKAGES"
+          echo "$MANIFEST_DUMP" | grep -q "apk_installer.fileprovider"
+          echo "$MANIFEST_DUMP" | grep -q "org.godotengine.plugin.v2.ApkInstaller"
+          echo "OK: Verified APK signature, REQUEST_INSTALL_PACKAGES, FileProvider, and v2 ApkInstaller plugin metadata."
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.meta.outputs.apk_filename }}
+          path: build/android/${{ steps.meta.outputs.apk_filename }}
+          if-no-files-found: error
+
+      - name: Publish GitHub Release (APK only)
+        if: inputs.publish_release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.meta.outputs.release_tag }}"
+          APK_OUT="build/android/${{ steps.meta.outputs.apk_filename }}"
+          NOTES="Automated Android ARM64 Gradle build (v${{ steps.meta.outputs.version_name }}, versionCode=${{ steps.meta.outputs.version_code }}, signing=${{ steps.signing.outputs.mode }}) with native ApkInstaller v2 plugin."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_OUT" --clobber
+          else
+            gh release create "$TAG" "$APK_OUT" \
+              --target "${{ github.sha }}" \
+              --title "meowjito ${TAG} (v${{ steps.meta.outputs.version_name }}, code ${{ steps.meta.outputs.version_code }})" \
+              --notes "$NOTES"
+          fi
+
+      - name: Write build summary & apk_release_meta.json snippet
+        id: summary
+        run: |
+          set -euo pipefail
+          python3 tools/ci_android_build_helper.py write-summary \
+            --apk-path "build/android/${{ steps.meta.outputs.apk_filename }}" \
+            --version-code "${{ steps.meta.outputs.version_code }}" \
+            --version-name "${{ steps.meta.outputs.version_name }}" \
+            --release-tag "${{ steps.meta.outputs.release_tag }}" \
+            --repo "${{ github.repository }}" \
+            --signing-mode "${{ steps.signing.outputs.mode }}" \
+            --published "${{ inputs.publish_release }}"
+
+      - name: Cleanup temporary keystore
+        if: always()
+        run: rm -f /tmp/meowjito-release.keystore /tmp/meowjito-debug.keystore

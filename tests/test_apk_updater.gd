@@ -244,3 +244,16 @@ func test_modal_ui_and_browser_fallback_click() -> void:
 	patcher._start_download()
 	assert_eq(opened_urls.size(), 1, "clicking update without native plugin opens browser URL")
 	assert_eq(opened_urls[0], "https://example.com/meowjito-v4.apk")
+
+func test_android_v2_plugin_and_cloud_build_wiring() -> void:
+	assert_true(FileAccess.file_exists("res://addons/apk_installer/plugin.cfg"), "addons/apk_installer/plugin.cfg exists")
+	assert_true(FileAccess.file_exists("res://addons/apk_installer/plugin.gd"), "addons/apk_installer/plugin.gd exists")
+	assert_true(FileAccess.file_exists("res://addons/apk_installer/export_plugin.gd"), "addons/apk_installer/export_plugin.gd exists")
+	assert_true(FileAccess.file_exists("res://native/android_apk_installer/build.gradle"), "native build.gradle exists")
+	assert_true(FileAccess.file_exists("res://native/android_apk_installer/settings.gradle"), "native settings.gradle exists")
+	assert_true(FileAccess.file_exists("res://.github/workflows/build-apk.yml"), "build-apk.yml exists")
+	var gradle_txt := FileAccess.get_file_as_string("res://native/android_apk_installer/build.gradle")
+	assert_true(gradle_txt.contains("compileSdk 36"), "native plugin targets Godot 4.7.2 compileSdk 36")
+	assert_true(gradle_txt.contains("godot-lib.template_release.aar"), "native plugin links local godot-lib AAR")
+	var export_plugin_script := load("res://addons/apk_installer/export_plugin.gd")
+	assert_not_null(export_plugin_script, "export_plugin.gd loads cleanly in headless runtime")
