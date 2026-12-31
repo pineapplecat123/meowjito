@@ -86,3 +86,13 @@ func test_hot_patcher_verifies_sha256_and_cleans_corrupt_patch() -> void:
 	var mount_res := HotPatcher.mount_local_patch_if_valid(true)
 	assert_false(bool(mount_res.get("mounted", true)), "corrupt patch is rejected")
 	assert_false(FileAccess.file_exists(TEST_PCK), "corrupt patch is auto-removed")
+
+
+func test_max_fps_cap_is_120() -> void:
+	assert_eq(int(ProjectSettings.get_setting("application/run/max_fps", 0)), 120, "project.godot max_fps 应为 120")
+	for qid in GameSettings.QUALITY_IDS:
+		var prof := GameSettings.get_quality_profile(qid)
+		assert_eq(int(prof.get("max_fps", 0)), 120, "画质档 %s 不锁 60fps" % qid)
+	GameSettings.apply_frame_rate_cap()
+	if not OS.has_feature("web"):
+		assert_eq(Engine.max_fps, 120, "原生端 Engine.max_fps 应为 120")

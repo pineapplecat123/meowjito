@@ -8,6 +8,7 @@ const DEFAULT_PATH := "user://settings.cfg"
 const VIDEO_SECTION := "video"
 const KEY_QUALITY := "quality"
 const QUALITY_REV_META := "game_settings_quality_revision"
+const TARGET_MAX_FPS := 120
 
 const QUALITY_IDS: Array[String] = ["high", "standard", "smooth"]
 const QUALITY_NAMES := {
@@ -34,6 +35,7 @@ const QUALITY_PROFILES := {
 		"max_hit_fx": 36,
 		"cloud_detail": 2,
 		"wire_idle_hz": 30.0,
+		"max_fps": TARGET_MAX_FPS,
 	},
 	"standard": {
 		"id": "standard",
@@ -47,6 +49,7 @@ const QUALITY_PROFILES := {
 		"max_hit_fx": 24,
 		"cloud_detail": 1,
 		"wire_idle_hz": 12.0,
+		"max_fps": TARGET_MAX_FPS,
 	},
 	"smooth": {
 		"id": "smooth",
@@ -60,6 +63,7 @@ const QUALITY_PROFILES := {
 		"max_hit_fx": 14,
 		"cloud_detail": 0,
 		"wire_idle_hz": 0.0,
+		"max_fps": TARGET_MAX_FPS,
 	},
 }
 
@@ -167,3 +171,12 @@ static func _sync_web_dpr_cap() -> void:
 	var cap := float((QUALITY_PROFILES[_quality] as Dictionary).get("dpr_cap", 1.5))
 	if Engine.has_singleton("JavaScriptBridge"):
 		JavaScriptBridge.eval("if(window.__meowApplyDprCap){window.__meowApplyDprCap(%s);}" % str(cap), false)
+
+
+static func apply_frame_rate_cap() -> void:
+	# Web 端交由浏览器 requestAnimationFrame 自然跟随屏幕刷新率（60/90/120Hz）；
+	# 原生端（Android/iOS/PC）统一上限 120fps，释放高刷屏流畅度。
+	if OS.has_feature("web"):
+		Engine.max_fps = 0
+	else:
+		Engine.max_fps = TARGET_MAX_FPS

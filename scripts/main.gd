@@ -4,6 +4,7 @@ extends Node2D
 
 
 func _ready() -> void:
+	GameSettings.apply_frame_rate_cap()
 	if HotPatcher.is_hot_patch_platform():
 		HotPatcher.mount_local_patch_if_valid()
 	var run_script := load("res://scripts/combat/combat_run.gd") as Script
