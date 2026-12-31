@@ -1,8 +1,10 @@
 extends CanvasLayer
 class_name BootLoadingOverlay
 
-## 原生/Android 启动过渡层：与静态 boot_splash_v2_720x1280.png 及 Web 加载页完全一致的
+## 原生/Android/Web 启动过渡层：与静态 boot_splash_v2_720x1280.png 及 Web 加载页完全一致的
 ## -20° 倾斜 95 图标交替滚动墙（无前景卡片与文字），layer 30 位于 HotPatcher（layer 40）之下。
+
+signal dismissed
 
 const ATLAS_PATH := "res://assets/ui/loading/icons_95_atlas.png"
 const LAYOUT_PATH := "res://assets/ui/loading/layout_v2.json"
@@ -12,6 +14,8 @@ const COLOR_ICON := Color(0.6588, 0.6588, 0.6588, 1.0) # #A8A8A8
 const COLOR_LOCKED := Color(0.0, 0.0, 0.0, 1.0)
 const COLOR_RED := Color(1.0, 0.102, 0.220, 1.0) # #FF1A38
 const COLOR_MINT := Color(0.5647, 0.9765, 0.8941, 1.0) # #90F9E4
+const MAX_ANIM_DELTA := 0.05
+const FADE_OUT_DURATION := 0.22
 
 var _canvas: Control
 var _atlas: Texture2D
@@ -31,6 +35,8 @@ var _elapsed: float = 0.0
 var _next_gen_time: float = 5.0
 var _rng := RandomNumberGenerator.new()
 var _dismissing: bool = false
+var _dismissed_emitted: bool = false
+var rendered_frames: int = 0
 
 
 func _ready() -> void:
@@ -90,10 +96,39 @@ func _load_assets() -> void:
 
 
 func _process(delta: float) -> void:
-	_elapsed += delta
+	# 单帧增量上限 50ms，避免单次卡顿瞬间吃掉最短展示时长或让滚动跳变。
+	_elapsed += minf(maxf(delta, 0.0), MAX_ANIM_DELTA)
+	rendered_frames += 1
 	_ensure_locks_until(_elapsed)
 	if _canvas != null:
 		_canvas.queue_redraw()
+
+
+func get_elapsed_time() -> float:
+	return _elapsed
+
+
+func get_rendered_frames() -> int:
+	return rendered_frames
+
+
+func is_dismissing() -> bool:
+	return _dismissing
+
+
+func get_scroll_offset(row: int = 0) -> float:
+	var dir := 1.0 if (absi(row) % 2 == 0) else -1.0
+	return float(absi(row) % 2) * (_pitch_x * 0.5) + dir * _speed * _elapsed
+
+
+func get_active_lock_count() -> int:
+	var count := 0
+	for lk_v in _locks:
+		var lk: Dictionary = lk_v
+		var lt := float(lk.get("time", 0.0))
+		if _elapsed >= lt and _elapsed <= lt + _lock_dur:
+			count += 1
+	return count
 
 
 func dismiss() -> void:
@@ -101,12 +136,21 @@ func dismiss() -> void:
 		return
 	_dismissing = true
 	if _canvas == null or not is_inside_tree():
-		queue_free()
+		_finish_dismiss()
 		return
 	_canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var tw := create_tween()
-	tw.tween_property(_canvas, "modulate:a", 0.0, 0.16)
-	tw.tween_callback(queue_free)
+	tw.set_trans(Tween.TRANS_QUAD)
+	tw.set_ease(Tween.EASE_OUT)
+	tw.tween_property(_canvas, "modulate:a", 0.0, FADE_OUT_DURATION)
+	tw.tween_callback(_finish_dismiss)
+
+
+func _finish_dismiss() -> void:
+	if not _dismissed_emitted:
+		_dismissed_emitted = true
+		dismissed.emit()
+	queue_free()
 
 
 func _pmod(a: int, m: int) -> int:

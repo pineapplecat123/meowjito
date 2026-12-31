@@ -104,7 +104,29 @@ var _if_rng := RandomNumberGenerator.new()
 var _if_hud_accum: float = 0.0
 
 
+## 两段式异步启动用：由 main.gd 在 add_child 前置为 true，按帧切片构建避免主线程单帧长卡顿。
+var defer_boot_slices: bool = false
+var boot_slices_completed: bool = false
+var _boot_reveal_pending: bool = false
+var _pre_reveal_spawner_enabled: bool = false
+var _pre_reveal_if_spawner_enabled: bool = false
+var _pre_reveal_if_engine_enabled: bool = false
+
+
 func _ready() -> void:
+	if defer_boot_slices:
+		set_physics_process(false)
+		set_process_unhandled_input(false)
+		return
+	_boot_slice_data()
+	_boot_slice_world()
+	_boot_slice_ui()
+	_boot_slice_day_night()
+	_boot_slice_start_mode()
+	boot_slices_completed = true
+
+
+func _boot_slice_data() -> void:
 	balance = CombatBalance.load_defaults()
 	inventory = Inventory.new(ItemCatalog, balance.player_base_stats())
 	design = DesignCatalog.new()
@@ -114,14 +136,89 @@ func _ready() -> void:
 	deck = AmmoDeck.new(load_max, -1, bag_max)
 	_drop_rng.randomize()
 	_give_starting_ammo()
+
+
+func _boot_slice_world() -> void:
 	_build_world()
 	_build_player()
 	_build_spawner()
+
+
+func _boot_slice_ui() -> void:
 	_build_ui()
 	_build_settings_ui()
+
+
+func _boot_slice_day_night() -> void:
 	_init_day_night_systems()
+
+
+func _boot_slice_start_mode() -> void:
 	_begin_start_pick_if_needed()
 	_refresh_hud()
+
+
+## 分帧构建战斗场景与 3D 场景：每切片间交还主线程一帧，确保加载动效持续 60–120fps。
+## 切片完成后暂不激活刷怪/扣血，待加载页开始淡出时由 finish_boot_reveal() 正式恢复。
+func run_deferred_boot_slices() -> void:
+	if boot_slices_completed or not is_inside_tree():
+		return
+	_boot_slice_data()
+	await get_tree().process_frame
+	if not is_inside_tree() or is_queued_for_deletion():
+		return
+	_build_world()
+	await get_tree().process_frame
+	if not is_inside_tree() or is_queued_for_deletion():
+		return
+	_build_player()
+	await get_tree().process_frame
+	if not is_inside_tree() or is_queued_for_deletion():
+		return
+	_build_spawner()
+	await get_tree().process_frame
+	if not is_inside_tree() or is_queued_for_deletion():
+		return
+	_build_ui()
+	await get_tree().process_frame
+	if not is_inside_tree() or is_queued_for_deletion():
+		return
+	_build_settings_ui()
+	await get_tree().process_frame
+	if not is_inside_tree() or is_queued_for_deletion():
+		return
+	_boot_slice_day_night()
+	await get_tree().process_frame
+	if not is_inside_tree() or is_queued_for_deletion():
+		return
+	_boot_slice_start_mode()
+	# 加载页还未淡出期间先挂起刷怪与引擎推进，保留 3D 场景首帧预热渲染
+	_pre_reveal_spawner_enabled = _spawner.enabled if _spawner != null else false
+	_pre_reveal_if_spawner_enabled = if_spawner.enabled if if_spawner != null else false
+	_pre_reveal_if_engine_enabled = if_engine.enabled if if_engine != null else false
+	if _spawner != null:
+		_spawner.enabled = false
+	if if_spawner != null:
+		if_spawner.enabled = false
+	if if_engine != null:
+		if_engine.enabled = false
+	_boot_reveal_pending = true
+	boot_slices_completed = true
+	await get_tree().process_frame
+
+
+func finish_boot_reveal() -> void:
+	if not _boot_reveal_pending:
+		return
+	_boot_reveal_pending = false
+	if _spawner != null:
+		_spawner.enabled = _pre_reveal_spawner_enabled
+	if if_spawner != null:
+		if_spawner.enabled = _pre_reveal_if_spawner_enabled
+	if if_engine != null:
+		if_engine.enabled = _pre_reveal_if_engine_enabled
+	set_physics_process(true)
+	set_process_unhandled_input(true)
 
 
 func _give_starting_ammo() -> void:
