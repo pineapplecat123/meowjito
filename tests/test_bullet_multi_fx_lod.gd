@@ -381,3 +381,50 @@ func test_bomb_explosion_leaves_pooled_ground_scorch_marks() -> void:
 		batch.spawn_hit_fx(Vector2(50 + i * 25, 100 + (i % 5) * 30), FxBatch.FX_BOMB, Vector2.RIGHT)
 	assert_lte(int(batch.last_draw_stats.get("scorch_marks_active", 0)), FxBatch.MAX_SCORCH_MARKS, "scorch pool stays bounded")
 
+
+func test_quality_profiles_drive_3d_scale_vfx_lod_pools_and_wire_idle() -> void:
+	var prev_path := GameSettings.path_override
+	GameSettings.path_override = "user://test_render_quality_profiles.cfg"
+	GameSettings.reload_quality()
+	GameSettings.set_quality("high")
+
+	var stage := PerspectiveStage3D.new()
+	add_child_autofree(stage)
+	var wire := IFSlotWireOverlay.new()
+	add_child_autofree(wire)
+	wire.set_slot_anchors([30.0, 100.0, 170.0, 240.0], 30.0)
+	wire.set_logic_graph({"main_slots": [0, 1, 2], "triggers": [{"from_slot": 1, "to_slots": [3], "kind": "hit"}]})
+	var batch := BulletFxBatchLayer.new()
+	add_child_autofree(batch)
+
+	# High tier: native 3D size, 40/80 LOD, idle wire active
+	stage._sync_viewport_size()
+	var vp_high := (stage.get("_viewport") as SubViewport).size
+	assert_eq(BulletLiquidField.compute_auto_vfx_lod(30), 0, "high tier: 30 bullets stays LOD0")
+	assert_true(wire.is_processing(), "high tier: idle wire ambient flow active")
+
+	# Standard tier: 0.80x 3D scale, tighter 28/52 LOD, 22 scorch cap
+	GameSettings.set_quality("standard")
+	var vp_std := (stage.get("_viewport") as SubViewport).size
+	assert_lt(vp_std.x * vp_std.y, vp_high.x * vp_high.y, "standard tier shrinks 3D SubViewport fill-rate")
+	assert_eq(BulletLiquidField.compute_auto_vfx_lod(30), 1, "standard tier: 30 bullets enters LOD1 (>28)")
+	assert_eq(int(stage.get("_quality_cloud_detail")), 1, "standard tier uses fast 1-tile cloud detail")
+	for i in 30:
+		batch.spawn_hit_fx(Vector2(float(i) * 40.0, 100.0), BulletFxBatchLayer.FX_BOMB, Vector2.RIGHT, 1.0)
+	assert_lte((batch.get("_scorch_marks") as Array).size(), 22, "standard tier caps scorch marks at 22")
+
+	# Smooth tier: 0.65x 3D scale, 18/32 LOD, 12 scorch cap, 0 idle wire processing
+	GameSettings.set_quality("smooth")
+	var vp_smooth := (stage.get("_viewport") as SubViewport).size
+	assert_lt(vp_smooth.x * vp_smooth.y, vp_std.x * vp_std.y, "smooth tier shrinks 3D SubViewport further")
+	assert_eq(BulletLiquidField.compute_auto_vfx_lod(35), 2, "smooth tier: 35 bullets enters LOD2 (>32)")
+	assert_eq(int(stage.get("_quality_cloud_detail")), 0, "smooth tier skips cloud tile texture lookups")
+	assert_false(wire.is_processing(), "smooth tier disables idle wire processing")
+	wire.pulse_main_fire()
+	assert_true(wire.is_processing(), "smooth tier still animates active fire pulses at full speed")
+	batch.spawn_hit_fx(Vector2(2000.0, 100.0), BulletFxBatchLayer.FX_BOMB, Vector2.RIGHT, 1.0)
+	assert_lte((batch.get("_scorch_marks") as Array).size(), 12, "smooth tier caps scorch marks at 12")
+
+	GameSettings.set_quality("high")
+	GameSettings.path_override = prev_path
+	GameSettings.reload_quality()

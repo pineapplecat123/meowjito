@@ -56,6 +56,9 @@ var _skin_revision: int = -1
 ## Active traveling current beams (hard cap MAX_CURRENT_PULSES, oldest overwritten).
 var _current_pulses: Array[Dictionary] = []
 var _ambient_phase: float = 0.0
+var _wire_idle_hz: float = 30.0
+var _idle_redraw_accum: float = 0.0
+var _quality_cb: Callable
 
 
 func _init() -> void:
@@ -70,6 +73,21 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	IFUITheme.watch(self)
 	refresh_skin()
+	_quality_cb = _apply_quality_profile
+	GameSettings.connect_quality_changed(_quality_cb)
+	_apply_quality_profile()
+
+
+func _exit_tree() -> void:
+	if _quality_cb.is_valid():
+		GameSettings.disconnect_quality_changed(_quality_cb)
+
+
+func _apply_quality_profile(_prof: Variant = null) -> void:
+	var prof := GameSettings.get_quality_profile()
+	_wire_idle_hz = float(prof.get("wire_idle_hz", 30.0))
+	_idle_redraw_accum = 0.0
+	_update_processing()
 
 
 func _notification(what: int) -> void:
@@ -334,7 +352,15 @@ func advance(delta: float) -> void:
 		_clear_energize_currents()
 	_advance_currents(dt)
 	_ambient_phase = fmod(_ambient_phase + dt, AMBIENT_PERIOD * 64.0)
-	queue_redraw()
+	if is_animating():
+		_idle_redraw_accum = 0.0
+		queue_redraw()
+	elif _wire_idle_hz > 0.0:
+		_idle_redraw_accum += dt
+		var interval := 1.0 / _wire_idle_hz
+		if _idle_redraw_accum >= interval:
+			_idle_redraw_accum = fmod(_idle_redraw_accum, interval)
+			queue_redraw()
 	_update_processing()
 
 
@@ -343,13 +369,14 @@ func _process(delta: float) -> void:
 
 
 func _wake() -> void:
+	_idle_redraw_accum = 0.0
 	set_process(true)
 	queue_redraw()
 
 
-## Keep processing while active animations run, or (low cost) while live wires show the ambient flow.
+## Keep processing while active animations run, or while live wires have ambient flow enabled.
 func _update_processing() -> void:
-	set_process(is_animating() or has_live_wires())
+	set_process(is_animating() or (has_live_wires() and _wire_idle_hz > 0.0))
 
 
 # ---------------------------------------------------------------- parsing / layout

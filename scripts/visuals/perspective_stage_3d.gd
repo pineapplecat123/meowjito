@@ -70,8 +70,17 @@ var sandbox_mode: bool = false
 
 var cloud_effect_enabled: bool = false
 
-var _container: SubViewportContainer
+var _container: TextureRect
 var _viewport: SubViewport
+var _quality_cb: Callable
+var _quality_scale_3d: float = 1.0
+var _quality_max_blood_decals: int = 48
+var _quality_cloud_detail: int = 2
+var _prev_enemy_idx: int = 0
+var _prev_pickup_idx: int = 0
+var _prev_bullet_idx: int = 0
+var _flash_active_count: int = 0
+var _dead_scanned_frame: int = -1
 var _world_root: Node3D
 var _camera_3d: Camera3D
 var _world_env: WorldEnvironment
@@ -165,10 +174,17 @@ class EnemyVis3D:
 	var sprite: Sprite3D
 	var flash_mat: ShaderMaterial
 	var shadow: MeshInstance3D
+	var shadow_mat: StandardMaterial3D
 	var elite_ring: MeshInstance3D
 	var hp_bg: MeshInstance3D
 	var hp_fill: MeshInstance3D
 	var bottle: Sprite3D
+	var last_tex: Texture2D = null
+	var last_mod: Color = Color(-1.0, -1.0, -1.0, -1.0)
+	var last_flash_amt: float = -1.0
+	var last_flash_col: Color = Color(-1.0, -1.0, -1.0, -1.0)
+	var last_shadow_alpha: float = -1.0
+	var last_invert_init: bool = false
 
 
 class BulletVis3D:
@@ -187,6 +203,9 @@ func _ready() -> void:
 	_build_camp_nodes()
 	_build_cat_mirror()
 	_build_dynamic_roots()
+	_quality_cb = _apply_quality_profile
+	GameSettings.connect_quality_changed(_quality_cb)
+	_apply_quality_profile()
 
 
 func setup(
@@ -288,10 +307,12 @@ func camera_depth_of_world_2d(pos_2d: Vector2, height_y: float = 0.0) -> float:
 # ---------------------------------------------------------------- Setup builders
 
 func _build_viewport() -> void:
-	_container = SubViewportContainer.new()
+	_container = TextureRect.new()
 	_container.name = "PerspectiveViewportContainer"
 	_container.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_container.stretch = true
+	_container.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_container.stretch_mode = TextureRect.STRETCH_SCALE
+	_container.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	_container.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_container)
 
@@ -304,6 +325,7 @@ func _build_viewport() -> void:
 	_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	_viewport.size = Vector2i(720, 1280)
 	_container.add_child(_viewport)
+	_container.texture = _viewport.get_texture()
 
 	_world_root = Node3D.new()
 	_world_root.name = "World3D"
@@ -372,6 +394,34 @@ func _build_ground() -> void:
 func _exit_tree() -> void:
 	if _palette_cb.is_valid():
 		ThemePalette.disconnect_changed(_palette_cb)
+	if _quality_cb.is_valid():
+		GameSettings.disconnect_quality_changed(_quality_cb)
+
+
+func _apply_quality_profile(_prof: Variant = null) -> void:
+	var prof := GameSettings.get_quality_profile()
+	_quality_scale_3d = clampf(float(prof.get("scale_3d", 1.0)), 0.5, 1.0)
+	var q_id := str(prof.get("id", "high"))
+	var prof_decals := maxi(4, int(prof.get("max_blood_decals", 48)))
+	_quality_max_blood_decals = maxi(96, prof_decals) if q_id == "high" else prof_decals
+	_quality_cloud_detail = clampi(int(prof.get("cloud_detail", 2)), 0, 2)
+	if _cloud_tile_mat != null:
+		_cloud_tile_mat.set_shader_parameter("cloud_detail", _quality_cloud_detail)
+	_trim_decals_to_cap()
+	_sync_viewport_size()
+
+
+func _trim_decals_to_cap() -> void:
+	while _decal_active_count > _quality_max_blood_decals:
+		var oldest: DecalSlot = null
+		for dc in _decal_pool:
+			if dc.active and (oldest == null or dc.born < oldest.born):
+				oldest = dc
+		if oldest == null:
+			break
+		oldest.active = false
+		oldest.node.visible = false
+		_decal_active_count -= 1
 
 
 func _apply_palette_to_ground() -> void:
@@ -386,6 +436,7 @@ func _apply_palette_to_ground() -> void:
 	_cloud_tile_mat.set_shader_parameter("paper_color", Vector3(paper.r, paper.g, paper.b))
 	_cloud_tile_mat.set_shader_parameter("cross_color", Vector3(cross.r, cross.g, cross.b))
 	_cloud_tile_mat.set_shader_parameter("cloud_opacity", opacity)
+	_cloud_tile_mat.set_shader_parameter("cloud_detail", _quality_cloud_detail)
 
 
 func _build_cloud_tile_material() -> void:
@@ -576,9 +627,15 @@ func _sync_viewport_size() -> void:
 	var root_vp := get_viewport()
 	if root_vp == null or _viewport == null:
 		return
-	var sz := Vector2i(root_vp.get_visible_rect().size)
-	if sz.x > 0 and sz.y > 0 and _viewport.size != sz:
-		_viewport.size = sz
+	var sz := root_vp.get_visible_rect().size
+	if sz.x <= 0.0 or sz.y <= 0.0:
+		return
+	var target := Vector2i(
+		maxi(64, int(round(sz.x * _quality_scale_3d))),
+		maxi(64, int(round(sz.y * _quality_scale_3d)))
+	)
+	if _viewport.size != target:
+		_viewport.size = target
 
 
 func _sync_palette() -> void:
@@ -917,10 +974,12 @@ func _sync_enemies(delta: float = 0.0) -> void:
 			var mod := Color.WHITE
 			if not eid.is_empty():
 				var is_asleep := bool(e.get("asleep"))
-				vis.sprite.texture = EnemyStageVisuals.get_texture(eid, is_elite, is_asleep)
-				var s := EnemyStageVisuals.sprite_scale_for(r, vis.sprite.texture)
+				var desired_tex := EnemyStageVisuals.get_texture(eid, is_elite, is_asleep)
+				if vis.sprite.texture != desired_tex:
+					vis.sprite.texture = desired_tex
+				var s := EnemyStageVisuals.sprite_scale_for(r, desired_tex)
 				vis.sprite.scale = Vector3(s, s, 1.0)
-				vis.sprite.offset = EnemyStageVisuals.sprite_offset_for(vis.sprite.texture)
+				vis.sprite.offset = EnemyStageVisuals.sprite_offset_for(desired_tex)
 				var face_v: Variant = e.get("facing_dir")
 				if face_v is Vector2 and (face_v as Vector2).x < -0.15:
 					vis.sprite.flip_h = true
@@ -971,7 +1030,7 @@ func _sync_enemies(delta: float = 0.0) -> void:
 			if carrying:
 				vis.bottle.global_position = Vector3(pos.x, r * 2.1 * WORLD_SCALE + 0.05, pos.z)
 
-	for i in range(idx, _enemy_pool.size()):
+	for i in range(idx, mini(_prev_enemy_idx, _enemy_pool.size())):
 		var vis := _enemy_pool[i]
 		vis.sprite.visible = false
 		vis.shadow.visible = false
@@ -979,8 +1038,10 @@ func _sync_enemies(delta: float = 0.0) -> void:
 		vis.hp_bg.visible = false
 		vis.hp_fill.visible = false
 		vis.bottle.visible = false
+	_prev_enemy_idx = idx
 	_prune_enemy_anim()
 	_scan_dead_enemies_for_burst()
+	_dead_scanned_frame = Engine.get_process_frames()
 
 
 ## ---------------------------------------------------------------- Enemy locomotion & hit feedback
@@ -1034,10 +1095,12 @@ func _apply_enemy_locomotion(vis: EnemyVis3D, e: Enemy, eid: String, is_elite: b
 	vis.sprite.offset = Vector2(off.x + sway_px, off.y)
 	var ss := sh_s * float(pose["shadow_scale"])
 	vis.shadow.scale = Vector3(ss, 1.0, ss)
-	var smat := vis.shadow.material_override as StandardMaterial3D
+	var smat := vis.shadow_mat
 	if smat != null:
-		var base_a := 0.55
-		smat.albedo_color = Color(0.180, 0.180, 0.180, base_a * float(pose["shadow_alpha"]))
+		var sa := 0.55 * float(pose["shadow_alpha"])
+		if absf(sa - vis.last_shadow_alpha) > 0.01:
+			vis.last_shadow_alpha = sa
+			smat.albedo_color = Color(0.180, 0.180, 0.180, sa)
 	_watch_enemy_death(e)
 
 
@@ -1072,11 +1135,21 @@ func _apply_enemy_hit_feedback(vis: EnemyVis3D, e: Enemy, mod: Color, delta: flo
 		else:
 			_enemy_hit_fx.erase(id)
 	if vis.flash_mat != null:
-		vis.flash_mat.set_shader_parameter("sprite_tex", vis.sprite.texture)
-		vis.flash_mat.set_shader_parameter("modulate_color", mod)
-		vis.flash_mat.set_shader_parameter("flash_amount", flash_amt)
-		vis.flash_mat.set_shader_parameter("flash_color", flash_col)
-		vis.flash_mat.set_shader_parameter("invert_amount", 0.0)
+		if vis.last_tex != vis.sprite.texture:
+			vis.last_tex = vis.sprite.texture
+			vis.flash_mat.set_shader_parameter("sprite_tex", vis.sprite.texture)
+		if vis.last_mod != mod:
+			vis.last_mod = mod
+			vis.flash_mat.set_shader_parameter("modulate_color", mod)
+		if absf(vis.last_flash_amt - flash_amt) > 0.001:
+			vis.last_flash_amt = flash_amt
+			vis.flash_mat.set_shader_parameter("flash_amount", flash_amt)
+		if flash_amt > 0.001 and vis.last_flash_col != flash_col:
+			vis.last_flash_col = flash_col
+			vis.flash_mat.set_shader_parameter("flash_color", flash_col)
+		if not vis.last_invert_init:
+			vis.last_invert_init = true
+			vis.flash_mat.set_shader_parameter("invert_amount", 0.0)
 
 
 func _prune_enemy_anim() -> void:
@@ -1774,15 +1847,21 @@ func _acquire_ray() -> RaySlot:
 
 func _acquire_decal() -> DecalSlot:
 	var oldest: DecalSlot = null
+	var free_slot: DecalSlot = null
 	for dc in _decal_pool:
 		if not dc.active:
-			return dc
-		if oldest == null or dc.born < oldest.born:
+			if free_slot == null:
+				free_slot = dc
+		elif oldest == null or dc.born < oldest.born:
 			oldest = dc
-	oldest.active = false
-	oldest.node.visible = false
-	_decal_active_count -= 1
-	return oldest
+	if free_slot != null and _decal_active_count < _quality_max_blood_decals:
+		return free_slot
+	if oldest != null:
+		oldest.active = false
+		oldest.node.visible = false
+		_decal_active_count -= 1
+		return oldest
+	return free_slot if free_slot != null else _decal_pool[0]
 
 
 func _spawn_death_flash(center: Vector3, r: float) -> void:
@@ -1796,6 +1875,8 @@ func _spawn_death_flash(center: Vector3, r: float) -> void:
 		for f in _flash_pool:
 			if f.age > pick.age:
 				pick = f
+	if not pick.active:
+		_flash_active_count += 1
 	pick.active = true
 	pick.age = 0.0
 	pick.size = r * 3.5 * WORLD_SCALE
@@ -2271,8 +2352,12 @@ func _place_ray(ry: RaySlot) -> void:
 
 
 func _step_death_fx(delta: float) -> void:
-	_scan_dead_enemies_for_burst()
+	if _dead_scanned_frame != Engine.get_process_frames():
+		_scan_dead_enemies_for_burst()
+		_dead_scanned_frame = Engine.get_process_frames()
 	if _shard_pool.is_empty():
+		return
+	if _telegraph_active_count == 0 and _spark_active_count == 0 and _blood_active_count == 0 and _shard_active_count == 0 and _flash_active_count == 0 and _ring_active_count == 0 and _ray_active_count == 0 and _decal_active_count == 0:
 		return
 
 	# 1. Pre-burst death telegraphs (0.07s swell to 1.25x + solid white / 1-frame invert)
@@ -2389,6 +2474,7 @@ func _step_death_fx(delta: float) -> void:
 		if f.age >= EnemyMotionFx.FLASH_LIFE:
 			f.active = false
 			f.node.visible = false
+			_flash_active_count = maxi(0, _flash_active_count - 1)
 			continue
 		var k := 1.0 + f.age / EnemyMotionFx.FLASH_LIFE * 0.78
 		var b := _camera_basis()
@@ -2460,6 +2546,7 @@ func _get_enemy_vis(idx: int) -> EnemyVis3D:
 		_entity_root.add_child(v.sprite)
 
 		v.shadow = _make_shadow_disc(1.0)
+		v.shadow_mat = v.shadow.material_override as StandardMaterial3D
 		_entity_root.add_child(v.shadow)
 
 		v.elite_ring = _make_elite_ring_disc(1.0)
@@ -2569,8 +2656,9 @@ func _sync_pickups_and_drops() -> void:
 			spr.global_position = Vector3(p2.x * WORLD_SCALE, 0.02 + bob, p2.y * WORLD_SCALE)
 			spr.modulate = Color.WHITE
 
-	for i in range(idx, _pickup_pool.size()):
+	for i in range(idx, mini(_prev_pickup_idx, _pickup_pool.size())):
 		_pickup_pool[i].visible = false
+	_prev_pickup_idx = idx
 
 
 func _sync_bullets() -> void:
@@ -2597,9 +2685,10 @@ func _sync_bullets() -> void:
 			var sh_s := (r * 1.8) * WORLD_SCALE
 			bv.shadow.scale = Vector3(sh_s, 1.0, sh_s)
 
-	for i in range(idx, _bullet_pool.size()):
+	for i in range(idx, mini(_prev_bullet_idx, _bullet_pool.size())):
 		_bullet_pool[i].sprite.visible = false
 		_bullet_pool[i].shadow.visible = false
+	_prev_bullet_idx = idx
 
 
 func _get_bullet_vis(idx: int) -> BulletVis3D:

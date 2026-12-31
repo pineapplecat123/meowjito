@@ -12,6 +12,7 @@ uniform sampler2D tile3 : source_color, filter_linear, repeat_enable;
 uniform float tile_world_size = 16.0; // 3D units per tile
 uniform vec3 tint = vec3(1.0); // Legacy day/night tint; v5 paper stays consistent.
 uniform float cloud_opacity : hint_range(0.0, 1.0, 0.01) = 0.50;
+uniform int cloud_detail = 2; // 2=full 4-tile textureGrad, 1=fast 1-tile texture, 0=flat paper
 uniform float coordinate_cross_spacing = 280.0; // 2D world pixels
 uniform float coordinate_cross_opacity : hint_range(0.0, 1.0, 0.01) = 0.25;
 // 运行时色板（ThemePalette）：纸底主色与坐标十字色，默认 v5 值。
@@ -41,35 +42,42 @@ void vertex() {
 }
 
 void fragment() {
-	vec2 wuv = world_pos.xz / max(tile_world_size, 0.01);
-	vec2 cell = floor(wuv);
-	vec2 f = fract(wuv);
-	// Explicit derivatives of the continuous world uv (not of fract) -> correct LOD,
-	// and no spike at cell borders.
-	vec2 dx = dFdx(wuv);
-	vec2 dy = dFdy(wuv);
-	float h = hash21(cell + vec2(0.37, 0.71));
-	int idx = int(floor(h * 4.0));
-	vec3 col;
-	if (idx == 0) {
-		col = textureGrad(tile0, f, dx, dy).rgb;
-	} else if (idx == 1) {
-		col = textureGrad(tile1, f, dx, dy).rgb;
-	} else if (idx == 2) {
-		col = textureGrad(tile2, f, dx, dy).rgb;
-	} else {
-		col = textureGrad(tile3, f, dx, dy).rgb;
-	}
-	// Blend in display space so 10% reads as a subtle warm-paper texture.
 	vec3 paper = paper_color;
-	// GL Compatibility shades in sRGB; Forward+/Mobile shade in linear space.
-	vec3 display_col = col;
+	vec3 ground = paper;
+	float c_op = clamp(cloud_opacity, 0.0, 1.0);
+	if (cloud_detail > 0 && c_op > 0.005) {
+		vec2 wuv = world_pos.xz / max(tile_world_size, 0.01);
+		vec3 col;
+		if (cloud_detail == 1) {
+			// Standard quality: single seamless tile lookup without dFdx/dFdy or 4-way branch
+			col = texture(tile0, wuv).rgb;
+		} else {
+			vec2 cell = floor(wuv);
+			vec2 f = fract(wuv);
+			// Explicit derivatives of the continuous world uv (not of fract) -> correct LOD,
+			// and no spike at cell borders.
+			vec2 dx = dFdx(wuv);
+			vec2 dy = dFdy(wuv);
+			float h = hash21(cell + vec2(0.37, 0.71));
+			int idx = int(floor(h * 4.0));
+			if (idx == 0) {
+				col = textureGrad(tile0, f, dx, dy).rgb;
+			} else if (idx == 1) {
+				col = textureGrad(tile1, f, dx, dy).rgb;
+			} else if (idx == 2) {
+				col = textureGrad(tile2, f, dx, dy).rgb;
+			} else {
+				col = textureGrad(tile3, f, dx, dy).rgb;
+			}
+		}
+		vec3 display_col = col;
 #if CURRENT_RENDERER != RENDERER_COMPATIBILITY
-	display_col = linear_to_srgb(col);
+		display_col = linear_to_srgb(col);
 #endif
-	float lum = dot(display_col, vec3(0.2126, 0.7152, 0.0722));
-	vec3 warm_cloud = paper * lum;
-	vec3 ground = mix(paper, warm_cloud, clamp(cloud_opacity, 0.0, 1.0));
+		float lum = dot(display_col, vec3(0.2126, 0.7152, 0.0722));
+		vec3 warm_cloud = paper * lum;
+		ground = mix(paper, warm_cloud, c_op);
+	}
 
 	// Sparse crosses anchored to world coordinates, with crisp 1-2 screen-pixel arms.
 	vec2 world_px = world_pos.xz * 100.0;

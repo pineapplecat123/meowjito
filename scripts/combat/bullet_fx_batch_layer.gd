@@ -139,6 +139,10 @@ var _scorch_marks: Array = []
 var _scorch_spawned_total: int = 0
 var _oil_drips_spawned_total: int = 0
 var _rng := RandomNumberGenerator.new()
+var _quality_rev: int = -1
+var _max_scorch_marks: int = MAX_SCORCH_MARKS
+var _max_hit_fx: int = MAX_HIT_FX
+var _max_oil_drips: int = MAX_OIL_DRIPS
 
 var last_draw_stats: Dictionary = {
 	"entry_count": 0,
@@ -158,6 +162,25 @@ var last_draw_stats: Dictionary = {
 
 func _init() -> void:
 	_rng.seed = 20261230
+	_sync_quality_caps()
+
+
+func _sync_quality_caps() -> void:
+	var rev := GameSettings.get_quality_revision()
+	if rev == _quality_rev:
+		return
+	_quality_rev = rev
+	var prof := GameSettings.get_quality_profile()
+	_max_scorch_marks = maxi(4, int(prof.get("max_scorch_marks", MAX_SCORCH_MARKS)))
+	_max_hit_fx = maxi(6, int(prof.get("max_hit_fx", MAX_HIT_FX)))
+	var q := str(prof.get("id", "high"))
+	_max_oil_drips = MAX_OIL_DRIPS if q == "high" else (32 if q == "standard" else 18)
+	while _scorch_marks.size() > _max_scorch_marks:
+		_scorch_marks.pop_front()
+	while _hit_fx.size() > _max_hit_fx:
+		_hit_fx.pop_front()
+	while _oil_drips.size() > _max_oil_drips:
+		_oil_drips.pop_front()
 
 
 ## Keep effect colors vivid and readable on both light paper (#F2EFE6) and dark themes.
@@ -363,7 +386,7 @@ func step_pools(dt: float) -> void:
 		last_draw_stats["oil_drips_active"] = _oil_drips.size()
 		last_draw_stats["hit_fx_active"] = _hit_fx.size()
 		last_draw_stats["scorch_marks_active"] = _scorch_marks.size()
-		visible = (not _entries.is_empty()) or (not _oil_drips.is_empty()) or (not _hit_fx.is_empty()) or (not _scorch_marks.is_empty())
+		visible = (not _entries.is_empty()) or (not _oil_drips.is_empty()) or (not _hit_fx.is_empty()) or (not _scorch_marks.is_empty()) or (not _scorch_marks.is_empty())
 		if visible:
 			queue_redraw()
 
@@ -379,8 +402,9 @@ func spawn_hit_fx(pos: Vector2, fx_flags: int, bullet_dir: Vector2 = Vector2.RIG
 		if float(h["age"]) < 0.04 and (int(h["flags"]) & masked) == masked:
 			if (h["pos"] as Vector2).distance_squared_to(pos) < 400.0:
 				return
+	_sync_quality_caps()
 	var dir := bullet_dir.normalized() if bullet_dir.length_squared() > 0.0001 else Vector2.RIGHT
-	var cap := LOD2_MAX_HIT_FX if _lod_level >= 2 else MAX_HIT_FX
+	var cap := mini(_max_hit_fx, LOD2_MAX_HIT_FX) if _lod_level >= 2 else _max_hit_fx
 	while _hit_fx.size() >= cap:
 		_hit_fx.pop_front()
 	var life := 0.56
@@ -413,7 +437,8 @@ func spawn_hit_fx(pos: Vector2, fx_flags: int, bullet_dir: Vector2 = Vector2.RIG
 
 
 func _spawn_scorch_mark(pos: Vector2, scale_mul: float) -> void:
-	var cap := LOD2_MAX_SCORCH_MARKS if _lod_level >= 2 else MAX_SCORCH_MARKS
+	_sync_quality_caps()
+	var cap := mini(_max_scorch_marks, LOD2_MAX_SCORCH_MARKS) if _lod_level >= 2 else _max_scorch_marks
 	while _scorch_marks.size() >= cap:
 		_scorch_marks.pop_front()
 	_scorch_marks.append({
@@ -432,7 +457,7 @@ func _maybe_emit_oil_drip(seed_i: int, pos: Vector2, r: float, dir: Vector2) -> 
 	if _anim_time - last_t < interval:
 		return
 	_oil_emit_timers[seed_i] = _anim_time
-	while _oil_drips.size() >= MAX_OIL_DRIPS:
+	while _oil_drips.size() >= _max_oil_drips:
 		_oil_drips.pop_front()
 	var jx := sin(float(seed_i % 53) + _anim_time * 17.0) * (r * 0.32)
 	var start_p := pos + Vector2(jx, r * 0.72)
@@ -448,6 +473,7 @@ func _maybe_emit_oil_drip(seed_i: int, pos: Vector2, r: float, dir: Vector2) -> 
 
 
 func set_entries(entries: Array, lod_level: int, anim_time: float) -> void:
+	_sync_quality_caps()
 	_entries = entries
 	_lod_level = clampi(lod_level, 0, 2)
 	_anim_time = anim_time
@@ -782,29 +808,28 @@ func _draw_field_channel(pos: Vector2, r: float, mask: int, alpha: float, phase:
 			var a0 := float(i) * step + _anim_time * 0.8
 			draw_arc(pos, rr, a0, a0 + step * 0.48, 3, gc, 1.8, false)
 
-	# FIELD_REPEL (10 force_repel): smooth outward pulse ring with soft radial alpha gradient
+	# FIELD_REPEL (10 force_repel): smooth radial gradient pulse ring (WebGL2-batched, zero AA overhead)
 	if (mask & FIELD_REPEL) != 0:
-		var segs := 32 if _lod_level == 0 else (24 if _lod_level == 1 else 16)
-		var wave_count := 2 if _lod_level < 2 else 1
+		var wave_count := 2 if _lod_level == 0 else 1
+		var segs := 18 if _lod_level == 0 else (14 if _lod_level == 1 else 10)
 		var hi_col := REPEL_CYAN.lerp(PAPER, 0.56)
 		for w_idx in wave_count:
 			var t2 := fposmod(_anim_time * 1.35 + phase * 0.33 + float(w_idx) * 0.5, 1.0)
 			var ease_t := 1.0 - pow(1.0 - t2, 1.65)
 			var rr2 := r * lerpf(1.22, 2.52, ease_t)
-			# Smooth fade-in from bullet edge and soft fade-out at outer rim
 			var env := smoothstep(0.0, 0.16, t2) * (1.0 - smoothstep(0.32, 1.0, t2))
 			var fa2 := env * alpha
 			if fa2 <= 0.02:
 				continue
-			# Soft outer & inner radial gradient bands (feathered edges, no harsh blocky squares)
-			draw_arc(pos, rr2 * 1.08, 0.0, TAU, segs, Color(REPEL_CYAN.r, REPEL_CYAN.g, REPEL_CYAN.b, fa2 * 0.14), maxf(3.6, r * 0.44), true)
-			draw_arc(pos, rr2 * 0.92, 0.0, TAU, segs, Color(REPEL_CYAN.r, REPEL_CYAN.g, REPEL_CYAN.b, fa2 * 0.16), maxf(3.0, r * 0.36), true)
+			# Merged soft radial aura band (replaces 2 separate AA bands with 1 wider soft halo)
+			draw_arc(pos, rr2, 0.0, TAU, segs, Color(REPEL_CYAN.r, REPEL_CYAN.g, REPEL_CYAN.b, fa2 * 0.22), maxf(5.2, r * 0.64), false)
 			# Smooth main force-field ring
-			draw_arc(pos, rr2, 0.0, TAU, segs, Color(REPEL_CYAN.r, REPEL_CYAN.g, REPEL_CYAN.b, fa2 * 0.72), maxf(2.0, r * 0.21), true)
-			# Bright translucent leading-edge highlight
-			draw_arc(pos, rr2 * 1.02, 0.0, TAU, segs, Color(hi_col.r, hi_col.g, hi_col.b, fa2 * 0.62), maxf(1.0, r * 0.09), true)
+			draw_arc(pos, rr2, 0.0, TAU, segs, Color(REPEL_CYAN.r, REPEL_CYAN.g, REPEL_CYAN.b, fa2 * 0.74), maxf(2.0, r * 0.21), false)
+			# Bright translucent leading-edge highlight (LOD0/1)
+			if _lod_level < 2:
+				draw_arc(pos, rr2 * 1.02, 0.0, TAU, segs, Color(hi_col.r, hi_col.g, hi_col.b, fa2 * 0.62), maxf(1.0, r * 0.09), false)
 
-	# FIELD_VORTEX (11 force_vortex): smooth gradient spiral ribbons + gravitational-lens space warp
+	# FIELD_VORTEX (11 force_vortex): batched gradient spiral ribbons + gravitational-lens space warp
 	if (mask & FIELD_VORTEX) != 0:
 		var base_a := _anim_time * 4.6 + phase
 		var warp_dark := Color(0.20, 0.08, 0.42, 0.16 * alpha)
@@ -813,11 +838,12 @@ func _draw_field_channel(pos: Vector2, r: float, mask: int, alpha: float, phase:
 
 		# 1. Soft dark-violet gravitational-lens warp field
 		draw_circle(pos, r * 2.38, warp_dark)
-		draw_circle(pos, r * 1.56, warp_core)
+		if _lod_level < 2:
+			draw_circle(pos, r * 1.56, warp_core)
 
 		# 2. Inward-pulling space-distortion refraction ripples (gently warped closed rings)
-		var ripple_count := 2 if _lod_level < 2 else 1
-		var ring_pts := 24 if _lod_level == 0 else (18 if _lod_level == 1 else 14)
+		var ripple_count := 2 if _lod_level == 0 else 1
+		var ring_pts := 18 if _lod_level == 0 else (14 if _lod_level == 1 else 10)
 		for rw in ripple_count:
 			var rt := fposmod(_anim_time * 1.45 + phase * 0.29 + float(rw) * 0.5, 1.0)
 			var pull_r := r * lerpf(2.58, 1.12, pow(rt, 0.85))
@@ -826,45 +852,49 @@ func _draw_field_channel(pos: Vector2, r: float, mask: int, alpha: float, phase:
 			if ra <= 0.02:
 				continue
 			var poly := PackedVector2Array()
+			poly.resize(ring_pts + 1)
+			var inv_pts := TAU / float(ring_pts)
 			for pi in ring_pts + 1:
-				var a := float(pi) * (TAU / float(ring_pts))
-				# Tri-lobe lensing warp bends the ring like refracted space
+				var a := float(pi) * inv_pts
 				var lens_mod := 1.0 + 0.095 * sin(a * 3.0 - base_a * 1.35) + 0.045 * cos(a * 2.0 + base_a * 0.9)
-				poly.append(pos + Vector2.from_angle(a) * (pull_r * lens_mod))
-			draw_polyline(poly, Color(VORTEX_PLUM.r, VORTEX_PLUM.g, VORTEX_PLUM.b, ra * 0.24), maxf(3.0, r * 0.34), true)
-			draw_polyline(poly, Color(refract_hi.r, refract_hi.g, refract_hi.b, ra * 0.48), maxf(1.1, r * 0.11), true)
+				poly[pi] = pos + Vector2.from_angle(a) * (pull_r * lens_mod)
+			draw_polyline(poly, Color(VORTEX_PLUM.r, VORTEX_PLUM.g, VORTEX_PLUM.b, ra * 0.24), maxf(3.0, r * 0.34), false)
+			draw_polyline(poly, Color(refract_hi.r, refract_hi.g, refract_hi.b, ra * 0.48), maxf(1.1, r * 0.11), false)
 
 		# 3. Inner micro-refraction lensing ring hugging the vortex core
 		var lens_pulse := 1.0 + 0.06 * sin(_anim_time * 7.5 + phase)
-		draw_arc(pos, r * 1.14 * lens_pulse, 0.0, TAU, ring_pts, Color(refract_hi.r, refract_hi.g, refract_hi.b, 0.54 * alpha), maxf(1.2, r * 0.12), true)
+		draw_arc(pos, r * 1.14 * lens_pulse, 0.0, TAU, ring_pts, Color(refract_hi.r, refract_hi.g, refract_hi.b, 0.54 * alpha), maxf(1.2, r * 0.12), false)
 
-		# 4. Smooth tapered gradient spiral flow ribbons (no harsh chunky blocks)
+		# 4. Batched smooth gradient spiral flow ribbons (draw_polyline_colors: ~12x fewer draw calls)
 		var arm_count := 3 if _lod_level < 2 else 2
-		var steps_per_arm := 12 if _lod_level == 0 else (9 if _lod_level == 1 else 6)
+		var steps_per_arm := 10 if _lod_level == 0 else (8 if _lod_level == 1 else 6)
 		var fil_col := VORTEX_LIGHT.lerp(PAPER, 0.46)
+		var aura_w := maxf(3.0, r * 0.42)
+		var rib_w := maxf(1.6, r * 0.22)
+		var fil_w := maxf(0.9, r * 0.10)
 		for arm in arm_count:
 			var arm_off := float(arm) * (TAU / float(arm_count))
-			var prev_pt := Vector2.ZERO
+			var pts := PackedVector2Array()
+			var aura_cols := PackedColorArray()
+			var rib_cols := PackedColorArray()
+			pts.resize(steps_per_arm)
+			aura_cols.resize(steps_per_arm)
+			rib_cols.resize(steps_per_arm)
 			for k in steps_per_arm:
 				var u := float(k) / float(steps_per_arm - 1)
-				# u=0 outer tail -> u=1 tight inner pull
 				var ang := base_a + arm_off - u * 2.55
 				var sr := r * lerpf(2.44, 1.10, pow(u, 0.92))
-				var pt := pos + Vector2.from_angle(ang) * sr
-				if k > 0:
-					var seg_env := smoothstep(0.0, 0.25, u) * (1.0 - smoothstep(0.86, 1.0, u) * 0.35)
-					var seg_a := seg_env * alpha
-					var seg_w := maxf(1.4, r * lerpf(0.12, 0.28, u))
-					# Soft outer aura ribbon
-					draw_line(prev_pt, pt, Color(VORTEX_PLUM.r, VORTEX_PLUM.g, VORTEX_PLUM.b, seg_a * 0.26), seg_w * 2.1, true)
-					# Main smooth violet flow ribbon
-					var rib_c := VORTEX_PLUM.lerp(VORTEX_LIGHT, u * 0.65)
-					draw_line(prev_pt, pt, Color(rib_c.r, rib_c.g, rib_c.b, seg_a * 0.78), seg_w, true)
-					# Bright refractive inner filament
-					if _lod_level < 2 and u > 0.28:
-						draw_line(prev_pt, pt, Color(fil_col.r, fil_col.g, fil_col.b, seg_a * 0.62), maxf(0.9, seg_w * 0.42), true)
-				prev_pt = pt
-
+				pts[k] = pos + Vector2.from_angle(ang) * sr
+				var seg_env := smoothstep(0.0, 0.25, u) * (1.0 - smoothstep(0.86, 1.0, u) * 0.35)
+				var seg_a := seg_env * alpha
+				aura_cols[k] = Color(VORTEX_PLUM.r, VORTEX_PLUM.g, VORTEX_PLUM.b, seg_a * 0.26)
+				var rib_c := VORTEX_PLUM.lerp(VORTEX_LIGHT, u * 0.65)
+				rib_cols[k] = Color(rib_c.r, rib_c.g, rib_c.b, seg_a * 0.80)
+			draw_polyline_colors(pts, aura_cols, aura_w, false)
+			draw_polyline_colors(pts, rib_cols, rib_w, false)
+			if _lod_level == 0 and steps_per_arm >= 4:
+				var fil_pts := pts.slice(steps_per_arm / 3)
+				draw_polyline(fil_pts, Color(fil_col.r, fil_col.g, fil_col.b, 0.56 * alpha), fil_w, false)
 
 func _draw_shape_channel(pos: Vector2, dir: Vector2, r: float, mask: int, alpha: float, phase: float, primary: Color, urgency: float, fuse_ratio: float, ink: Color) -> void:
 	var ink_a := Color(ink.r, ink.g, ink.b, 0.92 * alpha)
@@ -1088,7 +1118,7 @@ func _draw_hit_fx_pool(ink: Color) -> void:
 					# High-speed glowing orange/white spark streak
 					var tail := dp - d_dir * (maxf(4.0, (9.5 + 5.0 * absf(dh)) * sc * (1.0 - t * 0.55)))
 					var sp_c := BOMB_SPARK if di % 2 == 0 else FIRE_CORE
-					draw_line(tail, dp, Color(sp_c.r, sp_c.g, sp_c.b, 0.96 * fade), maxf(1.5, 2.4 * sc * (1.0 - t * 0.45)), true)
+					draw_line(tail, dp, Color(sp_c.r, sp_c.g, sp_c.b, 0.96 * fade), maxf(1.5, 2.4 * sc * (1.0 - t * 0.45)), false)
 
 
 func _draw_scorch_marks() -> void:
@@ -1118,7 +1148,8 @@ func _draw_scorch_marks() -> void:
 			var off := Vector2(cos(ang), sin(ang) * y_sq) * (r * (0.28 + 0.22 * absf(lh)))
 			var lr := r * (0.58 + 0.20 * absf(cos(sd + float(i) * 3.1)))
 			draw_circle(pos + off, lr, outer_soot)
-			draw_circle(pos + off * 0.65, lr * 0.66, mid_char)
+			if _lod_level < 2:
+				draw_circle(pos + off * 0.65, lr * 0.66, mid_char)
 
 		# Charred pitch-black crater center
 		draw_circle(pos, r * 0.44, core_char)
@@ -1133,7 +1164,7 @@ func _draw_scorch_marks() -> void:
 			var sr := maxf(1.8, r * (0.11 + 0.08 * absf(cos(sd + float(si) * 4.3))))
 			draw_circle(sp, sr, mid_char)
 			if _lod_level == 0 and si % 2 == 0:
-				draw_line(pos + sdir * (r * 0.42), sp, Color(0.06, 0.05, 0.07, 0.42 * a), maxf(1.4, sr * 0.75), true)
+				draw_line(pos + sdir * (r * 0.42), sp, Color(0.06, 0.05, 0.07, 0.42 * a), maxf(1.4, sr * 0.75), false)
 
 ## Deterministic-per-flicker-step jagged lightning bolt + 1-2 branching sub-forks between two points.
 ## Shared by BulletLiquidField (3D perspective overlay) and IFCombatEngine (2D fallback) for volt chain arcs.

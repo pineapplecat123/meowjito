@@ -1786,9 +1786,12 @@ var lod2_sampled_skips: int = 0
 
 
 static func compute_auto_vfx_lod(bullet_count: int) -> int:
-	if bullet_count > VFX_LOD2_THRESHOLD:
+	var prof := GameSettings.get_quality_profile()
+	var lod1 := int(prof.get("lod1_bullets", VFX_LOD1_THRESHOLD))
+	var lod2 := int(prof.get("lod2_bullets", VFX_LOD2_THRESHOLD))
+	if bullet_count > lod2:
 		return 2
-	if bullet_count > VFX_LOD1_THRESHOLD:
+	if bullet_count > lod1:
 		return 1
 	return 0
 
@@ -2350,11 +2353,11 @@ class _SplashFx extends Node2D:
 			if bool(r["wall"]):
 				var wn: Vector2 = r["wn"]
 				var a0 := wn.angle()
-				draw_arc(p, rad, a0 - PI * 0.5, a0 + PI * 0.5, 28, bright, wdt, true)
-				draw_arc(p, rad * 0.82, a0 - PI * 0.42, a0 + PI * 0.42, 24, Color(col.r, col.g, col.b, a * 0.45), wdt * 0.8, true)
+				draw_arc(p, rad, a0 - PI * 0.5, a0 + PI * 0.5, 16, bright, wdt, false)
+				draw_arc(p, rad * 0.82, a0 - PI * 0.42, a0 + PI * 0.42, 14, Color(col.r, col.g, col.b, a * 0.45), wdt * 0.8, false)
 			else:
-				draw_arc(p, rad, 0.0, TAU, 40, bright, wdt, true)
-				draw_arc(p, rad * 0.84, 0.0, TAU, 36, Color(col.r, col.g, col.b, a * 0.4), wdt * 0.8, true)
+				draw_arc(p, rad, 0.0, TAU, 22, bright, wdt, false)
+				draw_arc(p, rad * 0.84, 0.0, TAU, 18, Color(col.r, col.g, col.b, a * 0.4), wdt * 0.8, false)
 
 
 # ---------------------------------------------------------------- 3D perspective overlay
@@ -3054,7 +3057,7 @@ class _OverlaySplashFx extends Node2D:
 				return
 			pts.append(pr["screen"])
 		if pts.size() >= 2:
-			draw_polyline(pts, col, maxf(wdt, 0.5), true)
+			draw_polyline(pts, col, maxf(wdt, 0.5), false)
 
 	func _draw_fx_tethers() -> void:
 		var fx_alpha: float = float(field._last_density_lod.get("fx_alpha", 1.0))
@@ -3076,8 +3079,8 @@ class _OverlaySplashFx extends Node2D:
 					var jag := sin(t_now * 26.0 + float(i) * 2.7 + a.x * 0.05) * 5.5 * frac
 					p += perp * jag
 				pts.append(p)
-			draw_polyline(pts, Color(col.r, col.g, col.b, 0.55 * frac * fx_alpha), 4.2, true)
-			draw_polyline(pts, Color(core.r, core.g, core.b, 0.90 * frac * fx_alpha), 1.6, true)
+			draw_polyline(pts, Color(col.r, col.g, col.b, 0.55 * frac * fx_alpha), 4.2, false)
+			draw_polyline(pts, Color(core.r, core.g, core.b, 0.90 * frac * fx_alpha), 1.6, false)
 
 	func _draw_fx_auras() -> void:
 		var fx_alpha: float = float(field._last_density_lod.get("fx_alpha", 1.0))
@@ -3098,7 +3101,7 @@ class _OverlaySplashFx extends Node2D:
 			match style:
 				"void":
 					draw_circle(sp, sr * 0.54, Color(core.r, core.g, core.b, 0.84 * fx_alpha))
-					draw_arc(sp, sr * 0.72, 0.0, TAU, 20, Color(rim.r, rim.g, rim.b, 0.72 * fx_alpha), 1.8, true)
+					draw_arc(sp, sr * 0.72, 0.0, TAU, 14, Color(rim.r, rim.g, rim.b, 0.72 * fx_alpha), 1.8, false)
 				"boiling":
 					for k in 3:
 						var ang := t_now * 4.5 + seed_f + float(k) * (TAU / 3.0)
@@ -3113,7 +3116,7 @@ class _OverlaySplashFx extends Node2D:
 					for k in 2:
 						var ang := -t_now * 3.2 + seed_f + float(k) * PI
 						var bp := sp + Vector2.from_angle(ang) * (sr * 0.78)
-						draw_arc(bp, maxf(2.0, sr * 0.18), 0.0, TAU, 10, Color(core.r, core.g, core.b, 0.75 * fx_alpha), 1.3, true)
+						draw_arc(bp, maxf(2.0, sr * 0.18), 0.0, TAU, 8, Color(core.r, core.g, core.b, 0.75 * fx_alpha), 1.3, false)
 
 			# Vortex (blackhole / gravity pull) 3D-projected ring + 3 rotating suction arcs
 			if sfx.has("vortex"):
@@ -3287,7 +3290,7 @@ class _OverlaySplashFx extends Node2D:
 						draw_rect(Rect2(Vector2(x, y), Vector2(grain, grain)), ink)
 				y += grain
 			x += grain
-		draw_arc(c, r, 0.0, TAU, 48, ink, 3.5, false)
+		draw_arc(c, r, 0.0, TAU, 24, ink, 3.5, false)
 		var sc := c + Vector2(r + band * 0.35, band * 0.15)
 		var sr := 11.0 * (1.0 - 0.4 * t)
 		var star := PackedVector2Array()
