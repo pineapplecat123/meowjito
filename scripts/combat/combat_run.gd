@@ -13,8 +13,10 @@ var _entities: Node2D
 var _bullets: Node2D
 var _player: Player
 var _spawner: EnemySpawner
+var _hud_root: Control
 var _hud_label: Label
 var _overlay: Label
+var _joystick_anchor: Vector2 = Vector2(0.5, 0.88)
 var _joystick: HudJoystick
 ## 右下角「背包」按钮 + 只读背包面板
 var _bag_button: Button
@@ -563,9 +565,11 @@ func _build_ui() -> void:
 	UiFont.apply_to_control(_overlay, 36)
 	root.add_child(_overlay)
 
+	_hud_root = root
 	_joystick = HudJoystick.new()
 	var jx := balance.get_float("joystick", "anchor_x", 0.5)
 	var jy := balance.get_float("joystick", "anchor_y", 0.88)
+	_joystick_anchor = Vector2(jx, jy)
 	_joystick.configure(
 		balance.get_float("joystick", "base_radius", 96.0),
 		balance.get_float("joystick", "knob_radius", 42.0),
@@ -573,13 +577,14 @@ func _build_ui() -> void:
 	)
 	root.add_child(_joystick)
 	_joystick.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	_joystick.position = Vector2(
-		720.0 * jx - _joystick.size.x * 0.5,
-		1280.0 * jy - _joystick.size.y * 0.5
-	)
 	_joystick.direction_changed.connect(_on_joystick_dir)
 	_build_backpack_ui(root)
 	_build_day_night_ui(root)
+	root.resized.connect(_layout_hud_controls)
+	var vp := get_viewport()
+	if vp != null and not vp.size_changed.is_connected(_layout_hud_controls):
+		vp.size_changed.connect(_layout_hud_controls)
+	_layout_hud_controls()
 
 
 ## Backpack panel: slides in from the right, shows only the draw pile.
@@ -590,6 +595,65 @@ const BAG_SLIDE_SECONDS := 0.28
 var _bag_open: bool = false
 var _bag_tween: Tween
 var _bag_box: BagPhysicsBox
+
+
+func _layout_hud_controls() -> void:
+	var vp_sz := ViewportLayout.get_viewport_size(self)
+	var safe := ViewportLayout.get_safe_rect(self)
+	var safe_left := safe.position.x
+	var safe_top := safe.position.y
+	var safe_right := maxf(0.0, vp_sz.x - safe.end.x)
+	var safe_bottom := maxf(0.0, vp_sz.y - safe.end.y)
+
+	if _hud_backdrop != null:
+		_hud_backdrop.offset_left = safe_left + 8.0
+		_hud_backdrop.offset_top = safe_top + 6.0
+		_hud_backdrop.offset_right = -(safe_right + 8.0)
+		_hud_backdrop.offset_bottom = safe_top + 248.0
+	if _hud_label != null:
+		_hud_label.offset_left = safe_left + 20.0
+		_hud_label.offset_top = safe_top + 16.0
+		_hud_label.offset_right = -(safe_right + 20.0)
+		_hud_label.offset_bottom = safe_top + 280.0
+	if _overlay != null:
+		var ov_rect := ViewportLayout.clamped_modal_rect(safe, Vector2(600.0, 180.0), Vector2(20.0, 20.0))
+		ViewportLayout.apply_rect_offsets(_overlay, ov_rect)
+	if _joystick != null:
+		var jsz := _joystick.size
+		var max_x := maxf(safe.position.x + 8.0, safe.end.x - jsz.x - 8.0)
+		var max_y := maxf(safe.position.y + 8.0, safe.end.y - jsz.y - 16.0)
+		var jx_px := clampf(safe.position.x + safe.size.x * _joystick_anchor.x - jsz.x * 0.5, safe.position.x + 8.0, max_x)
+		var jy_px := clampf(safe.position.y + safe.size.y * _joystick_anchor.y - jsz.y * 0.5, safe.position.y + 8.0, max_y)
+		_joystick.position = Vector2(jx_px, jy_px)
+	if _bag_button != null:
+		_bag_button.offset_left = -(safe_right + 156.0)
+		_bag_button.offset_right = -(safe_right + 16.0)
+		_bag_button.offset_top = -(safe_bottom + 110.0)
+		_bag_button.offset_bottom = -(safe_bottom + 24.0)
+	if _sandbox_button != null:
+		_sandbox_button.offset_left = safe_left + 16.0
+		_sandbox_button.offset_right = safe_left + 156.0
+		_sandbox_button.offset_top = -(safe_bottom + 110.0)
+		_sandbox_button.offset_bottom = -(safe_bottom + 24.0)
+	if _bar_panel_button != null:
+		_bar_panel_button.offset_left = safe_left + 170.0
+		_bar_panel_button.offset_right = safe_left + 310.0
+		_bar_panel_button.offset_top = -(safe_bottom + 110.0)
+		_bar_panel_button.offset_bottom = -(safe_bottom + 24.0)
+	if _bag_panel != null:
+		_bag_panel.offset_top = minf(safe_top + 280.0, safe.position.y + safe.size.y * 0.35)
+		_bag_panel.offset_bottom = -(safe_bottom + 124.0)
+	if _start_business_button != null:
+		var sb_top := minf(safe_top + 280.0, safe.position.y + safe.size.y * 0.35)
+		_start_business_button.offset_top = sb_top
+		_start_business_button.offset_bottom = sb_top + 70.0
+	if _bar_panel != null:
+		var bp_h := minf(500.0, maxf(260.0, safe.size.y - 40.0))
+		var bp_w := minf(360.0, maxf(240.0, safe.size.x - 24.0))
+		_bar_panel.offset_right = -(safe_right + 12.0)
+		_bar_panel.offset_left = _bar_panel.offset_right - bp_w
+		_bar_panel.offset_top = -bp_h * 0.5
+		_bar_panel.offset_bottom = bp_h * 0.5
 
 
 func _build_backpack_ui(root: Control) -> void:
@@ -1051,11 +1115,8 @@ func _build_start_pick_ui(choices: PackedStringArray) -> void:
 	root.add_child(dim)
 
 	var box := VBoxContainer.new()
-	box.set_anchors_preset(Control.PRESET_CENTER)
-	box.offset_left = -300
-	box.offset_right = 300
-	box.offset_top = -420
-	box.offset_bottom = 420
+	var sp_rect := ViewportLayout.clamped_modal_rect(ViewportLayout.get_safe_rect(self), Vector2(600.0, 840.0), Vector2(20.0, 20.0))
+	ViewportLayout.apply_rect_offsets(box, sp_rect)
 	box.add_theme_constant_override("separation", 26)
 	box.alignment = BoxContainer.ALIGNMENT_CENTER
 	root.add_child(box)

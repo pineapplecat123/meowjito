@@ -61,6 +61,9 @@ var _standalone_paused: bool = false
 var _palette_cb: Callable = Callable()
 
 var _level_up_overlay: Control
+var _level_up_header: Control
+var _level_up_header_inner: Control
+var _level_up_detail_panel: PanelContainer
 var _level_up_title_label: Label
 var _level_up_cards_box: Control
 var _level_up_slots: Array[Dictionary] = []
@@ -306,7 +309,6 @@ func open_level_up_choices(level: int, choices: Array[String]) -> void:
 	if _level_up_detail_label != null:
 		_level_up_detail_label.text = "点选卡片加入背包 · 长按查看完整效果"
 	var total_c := maxi(1, current_choices.size())
-	var xs := [26.0, 253.0, 480.0]
 	for idx in range(_level_up_slots.size()):
 		var slot: Dictionary = _level_up_slots[idx]
 		var card: IFLevelUpTicketCard = slot["card"]
@@ -316,10 +318,7 @@ func open_level_up_choices(level: int, choices: Array[String]) -> void:
 			continue
 		card.visible = true
 		_bind_level_up_slot(slot, current_choices[idx], idx, total_c)
-		var rar := catalog.item_rarity(current_choices[idx])
-		var lvl := int(IFLevelUpTicketCard.RARITY_LEVEL.get(rar, 1))
-		var stagger_y := 248.0 - float(lvl - 1) * 11.0
-		card.position = Vector2(xs[mini(idx, xs.size() - 1)], stagger_y)
+	_layout_level_up_modal()
 
 
 func close_level_up_choices() -> void:
@@ -387,8 +386,11 @@ func _build_all() -> void:
 	_root.add_child(_energy)
 	_build_level_up_modal()
 	_build_backpack_modal()
-	_root.resized.connect(_layout_hud)
-	_layout_hud()
+	_root.resized.connect(_on_viewport_resized)
+	var vp := get_viewport()
+	if vp != null and not vp.size_changed.is_connected(_on_viewport_resized):
+		vp.size_changed.connect(_on_viewport_resized)
+	_on_viewport_resized()
 
 
 func _build_hud() -> void:
@@ -620,18 +622,99 @@ func _mount_chip(holder: Control, chip: Control) -> void:
 	holder.add_child(chip)
 
 
+func _on_viewport_resized() -> void:
+	_layout_hud()
+	_layout_level_up_modal()
+	if _bag_overlay != null and _bag_overlay.has_method("apply_responsive_layout"):
+		_bag_overlay.call("apply_responsive_layout")
+	call_deferred("_sync_wire_geometry")
+
+
 func _layout_hud() -> void:
 	if _hud == null or _root == null:
 		return
-	var sz := _root.size
-	var side := 18.0
-	if sz.x > sz.y:
-		side = maxf(18.0, (sz.x - minf(sz.x - 36.0, 1000.0)) * .5)
-	_hud.offset_left = side
-	_hud.offset_right = -side
-	_hud.offset_top = 24.0 if sz.y >= sz.x else 10.0
+	var safe := ViewportLayout.get_safe_rect(self)
+	var band := ViewportLayout.centered_band_x(safe, ViewportLayout.MAX_HUD_WIDTH, 18.0)
+	_hud.anchor_left = 0.0
+	_hud.anchor_right = 0.0
+	_hud.offset_left = band.x
+	_hud.offset_right = band.y
+	_hud.offset_top = safe.position.y + (16.0 if not ViewportLayout.is_landscape(self) else 8.0)
 	_hud.offset_bottom = _hud.offset_top + _hud.get_combined_minimum_size().y
 	_position_toast()
+
+
+func _layout_level_up_modal() -> void:
+	if _level_up_overlay == null:
+		return
+	var vp_sz := ViewportLayout.get_viewport_size(self)
+	var safe := ViewportLayout.get_safe_rect(self)
+	var safe_bottom := maxf(0.0, vp_sz.y - safe.end.y)
+	var landscape := safe.size.y < 820.0
+	var hud_h := maxf(_hud.size.y, _hud.get_combined_minimum_size().y) if _hud != null else 0.0
+	var hud_bottom := (_hud.offset_top + hud_h + 8.0) if (_hud != null and hud_h > 40.0) else (safe.position.y + (304.0 if not landscape else 210.0))
+	var overlay_top := clampf(hud_bottom, safe.position.y + 284.0, safe.position.y + safe.size.y * 0.35) if not landscape else clampf(hud_bottom, safe.position.y + 180.0, safe.position.y + 230.0)
+	_level_up_overlay.offset_top = overlay_top
+	_level_up_overlay.offset_bottom = 0.0
+
+	var avail_h := maxf(240.0, vp_sz.y - overlay_top - safe_bottom)
+	var hdr_scale := minf(1.0, minf(safe.size.x / 720.0, 0.66 if landscape else 1.0))
+	var hdr_h := 172.0 * hdr_scale
+	if _level_up_header != null:
+		_level_up_header.offset_top = 0.0
+		_level_up_header.offset_bottom = hdr_h
+	if _level_up_header_inner != null:
+		_level_up_header_inner.scale = Vector2(hdr_scale, hdr_scale)
+		_level_up_header_inner.position = Vector2(safe.position.x + (safe.size.x - 720.0 * hdr_scale) * 0.5, 0.0)
+
+	var footer_h := 56.0 if landscape else 62.0
+	var footer_pad := 14.0 if landscape else 24.0
+	if _level_up_detail_panel != null:
+		var band := ViewportLayout.centered_band_x(safe, 720.0, 26.0)
+		_level_up_detail_panel.anchor_left = 0.0
+		_level_up_detail_panel.anchor_right = 0.0
+		_level_up_detail_panel.anchor_top = 1.0
+		_level_up_detail_panel.anchor_bottom = 1.0
+		_level_up_detail_panel.offset_left = band.x
+		_level_up_detail_panel.offset_right = band.y
+		_level_up_detail_panel.offset_bottom = -(safe_bottom + footer_pad)
+		_level_up_detail_panel.offset_top = _level_up_detail_panel.offset_bottom - footer_h
+
+	var visible_slots: Array[Dictionary] = []
+	for s_v in _level_up_slots:
+		var s: Dictionary = s_v
+		var c: IFLevelUpTicketCard = s["card"]
+		if c != null and c.visible:
+			visible_slots.append(s)
+	var n := visible_slots.size()
+	if n == 0:
+		return
+
+	var card_w := 214.0
+	var card_h := 608.0
+	var gap := 13.0
+	var stage_top := hdr_h + (10.0 if landscape else 22.0)
+	var stage_bottom := avail_h - footer_h - footer_pad - (10.0 if landscape else 18.0)
+	var stage_h := maxf(160.0, stage_bottom - stage_top)
+	var total_raw_w := float(n) * card_w + float(maxi(0, n - 1)) * gap
+	var scale_w := (safe.size.x - 36.0) / maxf(1.0, total_raw_w)
+	var scale_h := stage_h / (card_h + 44.0)
+	var card_scale := clampf(minf(1.0, minf(scale_w, scale_h)), 0.38, 1.0)
+	var scaled_w := card_w * card_scale
+	var scaled_h := card_h * card_scale
+	var scaled_gap := gap * card_scale
+	var row_w := float(n) * scaled_w + float(maxi(0, n - 1)) * scaled_gap
+	var start_x := safe.position.x + (safe.size.x - row_w) * 0.5
+	var base_y := stage_top + maxf(0.0, (stage_h - scaled_h) * 0.5) + 16.0 * card_scale
+	for i in range(n):
+		var s: Dictionary = visible_slots[i]
+		var c: IFLevelUpTicketCard = s["card"]
+		var cid := str(s.get("cid", ""))
+		var rar := catalog.item_rarity(cid) if (catalog != null and not cid.is_empty()) else "common"
+		var lvl := int(IFLevelUpTicketCard.RARITY_LEVEL.get(rar, 1))
+		var stagger_y := base_y - float(lvl - 1) * 11.0 * card_scale
+		c.scale = Vector2(card_scale, card_scale)
+		c.position = Vector2(start_x + float(i) * (scaled_w + scaled_gap), maxf(stage_top, stagger_y))
 
 
 func _position_toast() -> void:
@@ -1019,7 +1102,7 @@ func _build_level_up_modal() -> void:
 	dim.mouse_filter = Control.MOUSE_FILTER_STOP
 	_level_up_overlay.add_child(dim)
 
-	# Top poster header band (keeps top 10-slot HUD visible above offset_top=304)
+	# Top poster header band (keeps top 10-slot HUD visible above)
 	var header := Control.new()
 	header.name = "LevelUpPosterHeader"
 	header.anchor_left = 0.0
@@ -1028,6 +1111,7 @@ func _build_level_up_modal() -> void:
 	header.offset_bottom = 172.0
 	header.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_level_up_overlay.add_child(header)
+	_level_up_header = header
 
 	var hdr_bg := ColorRect.new()
 	hdr_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -1047,11 +1131,20 @@ func _build_level_up_modal() -> void:
 	var bot_rule := ColorRect.new()
 	bot_rule.anchor_left = 0.0
 	bot_rule.anchor_right = 1.0
-	bot_rule.offset_top = 170.0
-	bot_rule.offset_bottom = 172.0
+	bot_rule.anchor_top = 1.0
+	bot_rule.anchor_bottom = 1.0
+	bot_rule.offset_top = -2.0
+	bot_rule.offset_bottom = 0.0
 	bot_rule.color = Color.BLACK
 	bot_rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	header.add_child(bot_rule)
+
+	var header_inner := Control.new()
+	header_inner.name = "LevelUpPosterHeaderInner"
+	header_inner.size = Vector2(720, 172)
+	header_inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header.add_child(header_inner)
+	_level_up_header_inner = header_inner
 
 	# Left "+1" crimson block + bold black "LV"
 	var plus_box := ColorRect.new()
@@ -1059,7 +1152,7 @@ func _build_level_up_modal() -> void:
 	plus_box.size = Vector2(146, 92)
 	plus_box.color = Color("#FF1A38")
 	plus_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	header.add_child(plus_box)
+	header_inner.add_child(plus_box)
 
 	var plus_lbl := Label.new()
 	plus_lbl.text = "+1"
@@ -1081,7 +1174,7 @@ func _build_level_up_modal() -> void:
 	lv_big.add_theme_color_override("font_color", Color.BLACK)
 	lv_big.add_theme_font_override("font", V.bold_font())
 	lv_big.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	header.add_child(lv_big)
+	header_inner.add_child(lv_big)
 
 	# Right black plaque: "三选一组件" / "LV.xx" / "01 / 03"
 	var plaque := ColorRect.new()
@@ -1089,7 +1182,7 @@ func _build_level_up_modal() -> void:
 	plaque.size = Vector2(184, 92)
 	plaque.color = Color.BLACK
 	plaque.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	header.add_child(plaque)
+	header_inner.add_child(plaque)
 
 	_level_up_title_label = Label.new()
 	_level_up_title_label.name = "LevelUpTitle"
@@ -1137,14 +1230,14 @@ func _build_level_up_modal() -> void:
 	UiFont.apply_to_control(sub_l, 17)
 	sub_l.add_theme_color_override("font_color", Color.BLACK)
 	sub_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	header.add_child(sub_l)
+	header_inner.add_child(sub_l)
 
 	var heal_sq := Panel.new()
 	heal_sq.position = Vector2(594, 138)
 	heal_sq.size = Vector2(12, 12)
 	heal_sq.add_theme_stylebox_override("panel", V.ink_box(Color("#A5FF75"), Color.BLACK, 1, Vector2.ZERO))
 	heal_sq.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	header.add_child(heal_sq)
+	header_inner.add_child(heal_sq)
 
 	var heal_l := Label.new()
 	heal_l.text = "生命已回满"
@@ -1153,7 +1246,7 @@ func _build_level_up_modal() -> void:
 	UiFont.apply_to_control(heal_l, 16)
 	heal_l.add_theme_color_override("font_color", Color.BLACK)
 	heal_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	header.add_child(heal_l)
+	header_inner.add_child(heal_l)
 
 	# Staggered 3-ticket card stage
 	_level_up_cards_box = Control.new()
@@ -1181,6 +1274,7 @@ func _build_level_up_modal() -> void:
 	var dsb := V.ink_box(Color.WHITE, Color.BLACK, 2, Vector2(14, 10))
 	detail_panel.add_theme_stylebox_override("panel", dsb)
 	_level_up_overlay.add_child(detail_panel)
+	_level_up_detail_panel = detail_panel
 
 	_level_up_detail_label = Label.new()
 	_level_up_detail_label.name = "LevelUpDetail"
@@ -1272,6 +1366,9 @@ func _format_card_meta(item: Dictionary) -> String:
 func _exit_tree() -> void:
 	if _palette_cb.is_valid():
 		ThemePalette.disconnect_changed(_palette_cb)
+	var vp := get_viewport()
+	if vp != null and vp.size_changed.is_connected(_on_viewport_resized):
+		vp.size_changed.disconnect(_on_viewport_resized)
 
 
 func _on_palette_changed() -> void:

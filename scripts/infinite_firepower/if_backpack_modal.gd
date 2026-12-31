@@ -60,10 +60,11 @@ func build(p_ui: CanvasLayer) -> void:
 
 	panel = PanelContainer.new()
 	panel.name = "BackpackPanel"
-	panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var ps := V.ink_box(V.PAPER, Color.TRANSPARENT, 0, Vector2(18, 16))
 	panel.add_theme_stylebox_override("panel", ps)
 	add_child(panel)
+	resized.connect(apply_responsive_layout)
+	apply_responsive_layout()
 
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 12)
@@ -246,19 +247,28 @@ func _build_detail(col: VBoxContainer) -> void:
 func _layout() -> void:
 	if panel == null:
 		return
-	var w := size.x
-	var h := size.y
-	var side := 16.0
-	if w > h and h > 0:
-		side = maxf(16.0, (w - minf(w - 32.0, 1100.0)) * 0.5)
-	panel.offset_left = side
-	panel.offset_right = -side
-	panel.offset_top = 18 if h >= w else 8
-	panel.offset_bottom = -18 if h >= w else -8
+	var vp_sz := ViewportLayout.get_viewport_size(self)
+	var safe := ViewportLayout.get_safe_rect(self)
+	var portrait := safe.size.y >= safe.size.x
+	var pad_y := 14.0 if portrait else 8.0
+	var pad_x := 14.0 if portrait else 20.0
+	var rect := ViewportLayout.clamped_modal_rect(
+		safe,
+		Vector2(ViewportLayout.MAX_MODAL_WIDTH, safe.size.y - pad_y * 2.0),
+		Vector2(pad_x, pad_y)
+	)
+	panel.anchor_left = 0.0
+	panel.anchor_top = 0.0
+	panel.anchor_right = 1.0
+	panel.anchor_bottom = 1.0
+	panel.offset_left = rect.position.x
+	panel.offset_top = rect.position.y
+	panel.offset_right = rect.end.x - vp_sz.x
+	panel.offset_bottom = rect.end.y - vp_sz.y
 	if detail_panel != null:
-		detail_panel.custom_minimum_size.y = 238 if h >= w else 190
+		detail_panel.custom_minimum_size.y = 238 if portrait else 170
 	if resume_button != null:
-		resume_button.custom_minimum_size.y = 76 if h >= w else 52
+		resume_button.custom_minimum_size.y = 76 if portrait else 52
 
 
 func show_modal() -> void:
@@ -645,3 +655,7 @@ func _exit_tree() -> void:
 func _on_palette_changed() -> void:
 	V.sync_palette()
 	V.refresh_palette_tree(self)
+
+
+func apply_responsive_layout() -> void:
+	_layout()

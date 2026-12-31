@@ -78,6 +78,10 @@ func _ready() -> void:
 	ThemePalette.connect_changed(_palette_cb)
 	_quality_cb = _on_quality_changed
 	GameSettings.connect_quality_changed(_quality_cb)
+	var vp := get_viewport()
+	if vp != null and not vp.size_changed.is_connected(_layout_responsive):
+		vp.size_changed.connect(_layout_responsive)
+	_layout_responsive()
 
 
 func _exit_tree() -> void:
@@ -85,6 +89,9 @@ func _exit_tree() -> void:
 		ThemePalette.disconnect_changed(_palette_cb)
 	if _quality_cb.is_valid():
 		GameSettings.disconnect_quality_changed(_quality_cb)
+	var vp := get_viewport()
+	if vp != null and vp.size_changed.is_connected(_layout_responsive):
+		vp.size_changed.disconnect(_layout_responsive)
 
 
 # ---------------------------------------------------------------- 样式小工具
@@ -227,6 +234,20 @@ func _build_panel() -> void:
 	vbox.add_child(_close)
 
 	_apply_panel_style()
+	_root.resized.connect(_layout_responsive)
+
+
+func _layout_responsive() -> void:
+	var safe := ViewportLayout.get_safe_rect(self)
+	if _button != null:
+		_button.offset_left = safe.position.x + 16.0
+		_button.offset_top = safe.position.y + 260.0
+		_button.offset_right = _button.offset_left + 120.0
+		_button.offset_bottom = _button.offset_top + 66.0
+	if _panel != null:
+		var pref := Vector2(PANEL_HALF_W * 2.0, PANEL_HALF_H * 2.0)
+		var rect := ViewportLayout.clamped_modal_rect(safe, pref, Vector2(18.0, 18.0))
+		ViewportLayout.apply_rect_offsets(_panel, rect)
 
 
 func _build_palette_page(vbox: VBoxContainer) -> void:

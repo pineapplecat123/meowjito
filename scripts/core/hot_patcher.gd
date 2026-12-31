@@ -274,6 +274,14 @@ func _on_version_checked(result: int, response_code: int, _headers: PackedString
 	_show_update_modal(info)
 
 
+func _layout_dialog() -> void:
+	if _panel == null:
+		return
+	var safe := ViewportLayout.get_safe_rect(self)
+	var rect := ViewportLayout.clamped_modal_rect(safe, Vector2(560.0, 370.0), Vector2(20.0, 20.0))
+	ViewportLayout.apply_rect_offsets(_panel, rect)
+
+
 func _show_update_modal(info: Dictionary) -> void:
 	if _root == null:
 		return
@@ -351,11 +359,7 @@ func _build_modal() -> void:
 	_root.add_child(_dim)
 
 	_panel = PanelContainer.new()
-	_panel.set_anchors_preset(Control.PRESET_CENTER)
-	_panel.offset_left = -280.0
-	_panel.offset_top = -185.0
-	_panel.offset_right = 280.0
-	_panel.offset_bottom = 185.0
+	_panel.name = "HotPatchDialogPanel"
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = ThemePalette.get_color("paper")
 	sb.border_color = ThemePalette.get_color("ink")
@@ -366,6 +370,11 @@ func _build_modal() -> void:
 	sb.content_margin_bottom = 20
 	_panel.add_theme_stylebox_override("panel", sb)
 	_root.add_child(_panel)
+	_root.resized.connect(_layout_dialog)
+	var vp := get_viewport()
+	if vp != null and not vp.size_changed.is_connected(_layout_dialog):
+		vp.size_changed.connect(_layout_dialog)
+	_layout_dialog()
 
 	var vbox := VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 12)

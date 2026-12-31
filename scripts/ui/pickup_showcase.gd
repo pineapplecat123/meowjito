@@ -54,7 +54,8 @@ func setup(id: String, item_name: String, effect: String) -> void:
 	_icon = _IconView.new()
 	_icon.name = "Icon"
 	(_icon as _IconView).item_id = id
-	_icon.custom_minimum_size = Vector2(640, 380)
+	var safe := ViewportLayout.get_safe_rect(self)
+	_icon.custom_minimum_size = Vector2(minf(640.0, maxf(240.0, safe.size.x - 80.0)), minf(380.0, maxf(180.0, safe.size.y * 0.35)))
 	_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_child(_icon)
 

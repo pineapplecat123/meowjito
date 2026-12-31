@@ -2,15 +2,18 @@
 <html lang="en">
 	<head>
 		<meta charset="utf-8">
-		<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
+		<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 		<title>$GODOT_PROJECT_NAME</title>
 		<link rel="icon" type="image/png" sizes="64x64" href="favicon_64.png">
 		<link rel="apple-touch-icon" sizes="180x180" href="apple_touch_180.png">
 		<style>
-html, body, #canvas {
+html, body {
 	margin: 0;
 	padding: 0;
 	border: 0;
+	width: 100%;
+	height: 100%;
+	height: 100dvh;
 	background-color: #FFFFFF;
 }
 
@@ -22,7 +25,13 @@ body {
 }
 
 #canvas {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background-color: #FFFFFF;
 	display: block;
+	width: 100vw;
+	height: 100dvh;
 }
 
 #canvas:focus {
@@ -48,8 +57,8 @@ body {
 
 #meow-loader {
 	display: block;
-	width: min(100vw, calc(100dvh * 720 / 1280));
-	aspect-ratio: 720 / 1280;
+	width: 100vw;
+	height: 100dvh;
 	image-rendering: pixelated;
 	background-color: #FFFFFF;
 }
@@ -73,8 +82,8 @@ body {
 
 #meow-clear-cache {
 	position: fixed;
-	right: 12px;
-	bottom: 12px;
+	right: max(12px, env(safe-area-inset-right));
+	bottom: max(12px, env(safe-area-inset-bottom));
 	z-index: 10000;
 	min-height: 36px;
 	padding: 8px 12px;
@@ -155,7 +164,25 @@ body {
 	const canvas = document.getElementById('meow-loader');
 	if (!canvas) return;
 	const ctx = canvas.getContext('2d');
-	const W = 720, H = 1280, CX = W * 0.5, CY = H * 0.5;
+	let W = 720, H = 1280, CX = 360, CY = 640;
+	function syncLoaderSize() {
+		const vw = Math.max(1, window.innerWidth || 720);
+		const vh = Math.max(1, window.innerHeight || 1280);
+		const shortSide = Math.min(vw, vh);
+		const scale = 720 / shortSide;
+		const nw = Math.max(360, Math.round(vw * scale));
+		const nh = Math.max(360, Math.round(vh * scale));
+		if (canvas.width !== nw || canvas.height !== nh) {
+			canvas.width = nw;
+			canvas.height = nh;
+		}
+		W = nw;
+		H = nh;
+		CX = W * 0.5;
+		CY = H * 0.5;
+	}
+	syncLoaderSize();
+	window.addEventListener('resize', syncLoaderSize);
 	const ANG = LAYOUT.angle_degrees * Math.PI / 180;
 	const COS = Math.cos(ANG), SIN = Math.sin(ANG);
 	const PX = LAYOUT.pitch_x, PY = LAYOUT.pitch_y, SPD = LAYOUT.speed_px_per_sec;
@@ -398,16 +425,3 @@ const engine = new Engine(GODOT_CONFIG);
 					})));
 				} catch (e) {}
 			}
-			try { localStorage.clear(); } catch (e) {}
-			try { sessionStorage.clear(); } catch (e) {}
-		} catch (e) {
-			console.warn('clear cache failed', e);
-		}
-		const url = new URL(window.location.href);
-		url.searchParams.set('nocache', String(Date.now()));
-		window.location.replace(url.toString());
-	});
-}());
-		</script>
-	</body>
-</html>

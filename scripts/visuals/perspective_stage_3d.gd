@@ -206,6 +206,10 @@ func _ready() -> void:
 	_quality_cb = _apply_quality_profile
 	GameSettings.connect_quality_changed(_quality_cb)
 	_apply_quality_profile()
+	var vp := get_viewport()
+	if vp != null and not vp.size_changed.is_connected(_sync_viewport_size):
+		vp.size_changed.connect(_sync_viewport_size)
+	_sync_viewport_size()
 
 
 func setup(
@@ -396,6 +400,9 @@ func _exit_tree() -> void:
 		ThemePalette.disconnect_changed(_palette_cb)
 	if _quality_cb.is_valid():
 		GameSettings.disconnect_quality_changed(_quality_cb)
+	var vp := get_viewport()
+	if vp != null and vp.size_changed.is_connected(_sync_viewport_size):
+		vp.size_changed.disconnect(_sync_viewport_size)
 
 
 func _apply_quality_profile(_prof: Variant = null) -> void:
@@ -636,6 +643,14 @@ func _sync_viewport_size() -> void:
 	)
 	if _viewport.size != target:
 		_viewport.size = target
+	if _camera_3d != null:
+		var aspect := sz.x / sz.y
+		var base_aspect := ViewportLayout.BASE_SIZE.x / ViewportLayout.BASE_SIZE.y
+		if aspect < base_aspect - 0.001:
+			var half_v := atan(tan(deg_to_rad(CAMERA_FOV * 0.5)) * (base_aspect / maxf(0.25, aspect)))
+			_camera_3d.fov = clampf(rad_to_deg(half_v * 2.0), CAMERA_FOV, 64.0)
+		else:
+			_camera_3d.fov = CAMERA_FOV
 
 
 func _sync_palette() -> void:
@@ -2733,15 +2748,17 @@ func _sync_clouds(delta: float) -> void:
 			return
 
 	# Compute generous 3D camera frustum footprint on the y = 0 ground plane (trapezoid!).
-	var z_min := _cam_world.y - 1300.0
-	var z_max := _cam_world.y + 720.0
+	var fov_deg := _camera_3d.fov if _camera_3d != null else CAMERA_FOV
+	var fov_scale := maxf(1.0, tan(deg_to_rad(fov_deg * 0.5)) / tan(deg_to_rad(CAMERA_FOV * 0.5)))
+	var z_min := _cam_world.y - 1300.0 * fov_scale
+	var z_max := _cam_world.y + 720.0 * fov_scale
 	var row_min := int(floor(z_min / CLOUD_ROW_SPACING)) - 1
 	var row_max := int(ceil(z_max / CLOUD_ROW_SPACING)) + 1
 
 	var vp_size := Vector2(_viewport.size)
 	if vp_size.x <= 1.0 or vp_size.y <= 1.0:
-		vp_size = Vector2(720.0, 1280.0)
-	var half_tan_v := tan(deg_to_rad(CAMERA_FOV * 0.5))
+		vp_size = ViewportLayout.BASE_SIZE
+	var half_tan_v := tan(deg_to_rad(fov_deg * 0.5))
 	var aspect := vp_size.x / vp_size.y
 	var cam_pos := _camera_3d.global_position
 	var cam_fwd := -_camera_3d.global_transform.basis.z

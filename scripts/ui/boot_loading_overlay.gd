@@ -46,7 +46,22 @@ func _ready() -> void:
 	_canvas.mouse_filter = Control.MOUSE_FILTER_STOP
 	_canvas.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_canvas.draw.connect(_on_canvas_draw)
+	_canvas.resized.connect(_canvas.queue_redraw)
 	add_child(_canvas)
+	var vp := get_viewport()
+	if vp != null and not vp.size_changed.is_connected(_on_viewport_size_changed):
+		vp.size_changed.connect(_on_viewport_size_changed)
+
+
+func _exit_tree() -> void:
+	var vp := get_viewport()
+	if vp != null and vp.size_changed.is_connected(_on_viewport_size_changed):
+		vp.size_changed.disconnect(_on_viewport_size_changed)
+
+
+func _on_viewport_size_changed() -> void:
+	if _canvas != null:
+		_canvas.queue_redraw()
 
 
 func _load_assets() -> void:
@@ -99,23 +114,28 @@ func _pmod(a: int, m: int) -> int:
 
 
 func _ensure_locks_until(t: float) -> void:
+	var sz := _canvas.size if (_canvas != null and _canvas.size.x > 1.0 and _canvas.size.y > 1.0) else ViewportLayout.get_viewport_size(self)
+	var cx := sz.x * 0.5
+	var cy := sz.y * 0.5
 	var cos_a := cos(_angle_rad)
 	var sin_a := sin(_angle_rad)
+	var max_r := maxi(6, int(ceil((absf(cx * sin_a) + absf(cy * cos_a)) / _pitch_y)))
+	var max_c := maxi(4, int(ceil((absf(cx * cos_a) + absf(cy * sin_a)) / _pitch_x)))
 	while _next_gen_time <= t + 0.5:
 		var cnt := 2 if (int(floor(_next_gen_time / _lock_period)) % 2 == 0) else 3
 		var used_rows: Dictionary = {}
 		for k in range(cnt):
 			for _try in range(24):
-				var r := _rng.randi_range(-6, 6)
+				var r := _rng.randi_range(-max_r, max_r)
 				if used_rows.has(r):
 					continue
 				var dir := 1.0 if (absi(r) % 2 == 0) else -1.0
-				var col := int(floor(float(_rng.randi_range(-4, 4)) - (dir * _speed * _next_gen_time) / _pitch_x))
+				var col := int(floor(float(_rng.randi_range(-max_c, max_c)) - (dir * _speed * _next_gen_time) / _pitch_x))
 				var u := float(col) * _pitch_x + float(absi(r) % 2) * (_pitch_x * 0.5) + dir * _speed * _next_gen_time
 				var v := float(r) * _pitch_y
-				var x := 360.0 + u * cos_a - v * sin_a
-				var y := 640.0 + u * sin_a + v * cos_a
-				if x > 52.0 and x < 668.0 and y > 52.0 and y < 1228.0:
+				var x := cx + u * cos_a - v * sin_a
+				var y := cy + u * sin_a + v * cos_a
+				if x > 52.0 and x < sz.x - 52.0 and y > 52.0 and y < sz.y - 52.0:
 					used_rows[r] = true
 					var col_hex := "#FF1A38" if ((k + int(floor(_next_gen_time * 4.0))) % 2 == 0) else "#90F9E4"
 					_locks.append({"time": _next_gen_time, "row": r, "col": col, "color": col_hex})
