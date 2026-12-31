@@ -1588,7 +1588,7 @@ func _apply_element_to_enemy(e: Enemy, elem: String, source: Dictionary, enemies
 		"poison":
 			e.apply_poison(10.0, 3.5)
 		"volt":
-			_trigger_chain_jump(e.global_position, 2, 160.0, 14.0, source, enemies)
+			_trigger_chain_jump(e.global_position, 2, 160.0, 14.0, source, enemies, e)
 		"oil":
 			e.apply_slow(0.7, 3.5)
 		"acid":
@@ -1730,11 +1730,13 @@ func _trigger_aoe_damage(center: Vector2, radius: float, damage: float, knockbac
 			_deal_damage_to_enemy(e, damage, source, enemies)
 
 
-func _trigger_chain_jump(origin: Vector2, jumps: int, max_range: float, damage: float, source: Dictionary, enemies: Array) -> void:
+func _trigger_chain_jump(origin: Vector2, jumps: int, max_range: float, damage: float, source: Dictionary, enemies: Array, exclude_enemy: Enemy = null) -> void:
 	if _chain_calls_this_frame >= MAX_CHAIN_CALLS_PER_FRAME:
 		return
 	_chain_calls_this_frame += 1
 	var visited: Dictionary = {}
+	if exclude_enemy != null and is_instance_valid(exclude_enemy):
+		visited[exclude_enemy.get_instance_id()] = true
 	var cur := origin
 	var max_r2 := max_range * max_range
 	for _j in range(jumps):

@@ -216,16 +216,25 @@ func test_volt_chain_jump_emits_electric_yellow_lightning_fx() -> void:
 	e2.max_hp = 500.0
 	e2.hp = 500.0
 	run._entities.add_child(e2)
+	var e3 := Enemy.new()
+	e3.setup(run.balance, run._player, run._player.global_position + Vector2(240, -10))
+	e3.max_hp = 500.0
+	e3.hp = 500.0
+	run._entities.add_child(e3)
 	run.if_engine._fx_list.clear()
-	run.if_engine._rebuild_enemy_grid([e1, e2])
-	run.if_engine._trigger_chain_jump(e1.global_position, 2, 180.0, 14.0, {}, [e1, e2])
-	var found_bolt := false
+	run.if_engine._rebuild_enemy_grid([e1, e2, e3])
+	run.if_engine._trigger_chain_jump(e1.global_position, 2, 180.0, 14.0, {}, [e1, e2, e3], e1)
+	var bolt_count := 0
 	for fx in run.if_engine.get_active_fx():
 		if str(fx.get("kind", "")) == "lightning":
-			found_bolt = true
+			bolt_count += 1
 			var col: Color = fx["color"]
 			assert_gt(col.r, 0.9, "lightning arc is electric yellow, not blue")
 			assert_gt(col.g, 0.8, "lightning arc has high yellow-green channel")
 			assert_lt(col.b, 0.4, "lightning arc has low blue channel")
 			assert_true(fx.has("seed"), "lightning arc carries deterministic flicker seed")
-	assert_true(found_bolt, "chain jump emits lightning FX kind")
+			assert_gt((fx["pos"] as Vector2).distance_to(fx["pos2"] as Vector2), 1.0, "lightning arc does not waste jump on self")
+	assert_eq(bolt_count, 2, "excluding initial hit enemy lets 2 jumps hit both neighbors")
+	assert_eq(e1.hp, 500.0, "initial hit enemy is excluded from chain jump damage")
+	assert_lt(e2.hp, 500.0, "first neighbor takes chain jump damage")
+	assert_lt(e3.hp, 500.0, "second neighbor takes chain jump damage")
