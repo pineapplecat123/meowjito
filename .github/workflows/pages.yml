@@ -81,6 +81,7 @@ jobs:
           python3 tools/gen_patch_manifest.py "$VER" "$HASH"
           mkdir -p build/web/props
           cp companion/props-table/index.html companion/props-table/data.json build/web/props/
+          cp assets/icons/app/favicon_64.png assets/icons/app/apple_touch_180.png build/web/
           touch build/web/.nojekyll
 
       - name: Publish to gh-pages
