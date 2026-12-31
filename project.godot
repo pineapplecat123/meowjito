@@ -15,6 +15,12 @@ run/main_scene="res://scenes/main.tscn"
 run/max_fps=120
 config/features=PackedStringArray("4.7", "GL Compatibility")
 config/icon="res://assets/icons/app/icon_512.png"
+boot_splash/show_image=true
+boot_splash/image="res://assets/ui/loading/boot_splash_v2_720x1280.png"
+boot_splash/bg_color=Color(1, 1, 1, 1)
+boot_splash/stretch_mode=1
+boot_splash/use_filter=false
+boot_splash/minimum_display_time=0
 
 [autoload]
 
@@ -42,3 +48,4 @@ anti_aliasing/quality/msaa_2d=0
 anti_aliasing/quality/msaa_3d=0
 anti_aliasing/quality/screen_space_aa=0
 anti_aliasing/quality/use_taa=false
+environment/defaults/default_clear_color=Color(1, 1, 1, 1)
