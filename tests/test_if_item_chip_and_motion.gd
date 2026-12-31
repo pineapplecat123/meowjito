@@ -437,3 +437,169 @@ func test_slot_activation_uses_pixel_lockon_red_black_flash_and_inverts_icon() -
 	assert_eq(chip.get_activation_phase(), "", "activation phase resets to idle")
 	assert_eq(chip.get_icon_texture(), ItemIconLibrary.get_icon("elem_fire", false))
 
+
+class TicketCatRecorder extends Node2D:
+	var calls: Array = []
+
+	func play_ingredient_toss(slot_idx: int, item_color: Color = Color.WHITE, item_id: String = "", rarity: String = "") -> void:
+		calls.append([slot_idx, item_color, item_id, rarity])
+
+
+class LegacyTossCat extends Node2D:
+	var calls: Array = []
+
+	func play_ingredient_toss(slot_idx: int, item_color: Color = Color.WHITE) -> void:
+		calls.append([slot_idx, item_color])
+
+
+func test_cat_toss_tickets_support_legacy_and_all_five_rarities() -> void:
+	var c := _cat()
+	var items := _items()
+	var rarities := ["common", "uncommon", "rare", "epic", "legendary"]
+	c.call("play_ingredient_toss", 2, Color.CYAN)
+	assert_eq(c._tosses[-1]["item_id"], "")
+	assert_eq(c._tosses[-1]["rarity"], "common")
+	assert_eq(c._tosses[-1]["color"], Color.CYAN)
+	assert_false(c._tosses[-1]["inverted"])
+	assert_null(CatVisual.get_toss_ticket_icon(c._tosses[-1]))
+
+	c.call("play_ingredient_toss", 1)
+	assert_eq(c._tosses[-1]["color"], CatVisual.ORANGE)
+	c.call("play_ingredient_toss")
+	assert_eq(int(c._tosses[-1]["slot"]), 0)
+	c._tosses.clear()
+
+	for i in rarities.size():
+		var rar: String = rarities[i]
+		var chosen := ""
+		for raw in items:
+			if str(raw["rarity"]) == rar:
+				chosen = str(raw["id"])
+				break
+		assert_false(chosen.is_empty(), rar)
+		c.play_ingredient_toss(i, Color.WHITE, chosen, rar)
+		var toss: Dictionary = c._tosses[-1]
+		var inverted := rar == "epic" or rar == "legendary"
+		assert_eq(toss["item_id"], chosen)
+		assert_eq(toss["rarity"], rar)
+		assert_eq(toss["inverted"], inverted)
+		var icon := CatVisual.get_toss_ticket_icon(toss)
+		assert_not_null(icon, rar)
+		assert_eq(icon, ItemIconLibrary.get_icon(chosen, inverted))
+
+		# Missing or invalid rarity resolves from the catalog.
+		c.play_ingredient_toss(i, Color.WHITE, chosen, "")
+		assert_eq(c._tosses[-1]["rarity"], rar)
+		# Avoid exceeding the ten-entry toss limit.
+		var saved: Dictionary = c._tosses[-1]
+		c.play_ingredient_toss(i, Color.WHITE, chosen, "not-a-rarity")
+		assert_eq(c._tosses[-1]["rarity"], rar)
+		c._tosses = [saved]
+
+	c._tosses.clear()
+	c.play_ingredient_toss(0, Color.RED, "fin_super_nuke", "  LEGENDARY ")
+	assert_eq(c._tosses[-1]["rarity"], "legendary")
+	c.play_ingredient_toss(0, Color.RED, "car_linear", "epic")
+	assert_eq(c._tosses[-1]["rarity"], "epic", "explicit rarity takes precedence")
+	c.play_ingredient_toss(0, Color.RED, "missing_ticket_item", "unknown")
+	assert_eq(c._tosses[-1]["rarity"], "common")
+	assert_null(CatVisual.get_toss_ticket_icon(c._tosses[-1]))
+	assert_eq(c._show_layer.texture_filter, CanvasItem.TEXTURE_FILTER_NEAREST)
+
+	var mirror := _cat()
+	mirror.sync_brew_motion_from(c)
+	assert_eq(mirror._tosses, c._tosses)
+	await get_tree().process_frame
+	for j in rarities.size():
+		c._tosses.clear()
+		c.play_ingredient_toss(0, Color.CYAN, "car_linear", rarities[j])
+		c._process(0.10)
+		await get_tree().process_frame
+	c.begin_show_ammo("elem_fire", Color.RED, 0)
+	c.show_progress = 0.3
+	await get_tree().process_frame
+
+
+func test_cat_toss_ticket_animation_showcases_then_shrinks() -> void:
+	assert_gt(CatVisual.toss_ticket_scale(0.22), CatVisual.toss_ticket_scale(0.0))
+	assert_gt(CatVisual.toss_ticket_scale(0.22), 1.0)
+	assert_lt(CatVisual.toss_ticket_scale(0.85), CatVisual.toss_ticket_scale(0.62))
+	assert_lt(CatVisual.toss_ticket_scale(1.0), CatVisual.toss_ticket_scale(0.85))
+	assert_lt(CatVisual.toss_ticket_rotation(0.1), CatVisual.toss_ticket_rotation(0.9))
+
+
+func test_hud_motion_forwards_toss_item_and_rarity() -> void:
+	var m := _motion()
+	var cat := _cat()
+	var ids := ["car_linear", "car_ground", "car_clone", "host_all_projs", "fin_super_nuke"]
+	var rarities := ["common", "uncommon", "rare", "epic", "legendary"]
+	var slots: Array = []
+	for id in ids:
+		slots.append(_chip(id))
+	m.bind_controls(slots, [], null, null, null, cat)
+	for i in ids.size():
+		m._on_ingredient_tossed(i, ids[i])
+		assert_eq(int(cat._tosses[-1]["slot"]), i)
+		assert_eq(cat._tosses[-1]["item_id"], ids[i])
+		assert_eq(cat._tosses[-1]["rarity"], rarities[i])
+
+	cat._tosses.clear()
+	m._on_ingredient_tossed(0)
+	assert_eq(cat._tosses[-1]["item_id"], "car_linear")
+	assert_eq(cat._tosses[-1]["rarity"], "common")
+
+	# A stale slot must not override the item actually emitted by the runtime.
+	m._on_ingredient_tossed(0, "fin_super_nuke")
+	assert_eq(cat._tosses[-1]["item_id"], "fin_super_nuke")
+	assert_eq(cat._tosses[-1]["rarity"], "legendary")
+
+	(slots[0] as IFItemChip).item["rarity"] = "epic"
+	m._on_ingredient_tossed(0, "car_linear")
+	assert_eq(cat._tosses[-1]["rarity"], "epic")
+
+	m._on_ingredient_tossed(99, {"item_id": "custom", "rarity": "rare"})
+	assert_eq(cat._tosses[-1]["item_id"], "custom")
+	assert_eq(cat._tosses[-1]["rarity"], "rare")
+	m._on_ingredient_tossed(-1, "unknown_item")
+	assert_eq(cat._tosses[-1]["item_id"], "unknown_item")
+	assert_eq(cat._tosses[-1]["rarity"], "common")
+	m._on_ingredient_tossed(99)
+	assert_eq(cat._tosses[-1]["item_id"], "")
+	assert_eq(cat._tosses[-1]["rarity"], "common")
+
+	var recorder := TicketCatRecorder.new()
+	add_child_autofree(recorder)
+	m.bind_controls(slots, [], null, null, null, recorder)
+	m._on_ingredient_tossed(2, "car_clone")
+	assert_eq(recorder.calls.size(), 1)
+	assert_eq(recorder.calls[0][0], 2)
+	assert_eq(recorder.calls[0][2], "car_clone")
+	assert_eq(recorder.calls[0][3], "rare")
+
+	var legacy := LegacyTossCat.new()
+	add_child_autofree(legacy)
+	m.bind_controls(slots, [], null, null, null, legacy)
+	m._on_ingredient_tossed(1, "car_ground")
+	assert_eq(legacy.calls.size(), 1)
+	assert_eq(legacy.calls[0][0], 1)
+
+
+func test_hud_motion_uses_matching_runtime_cup_rarity() -> void:
+	var m := _motion()
+	var recorder := TicketCatRecorder.new()
+	add_child_autofree(recorder)
+	m.bind_controls([_chip("car_linear")], [], null, null, null, recorder)
+	var rt := InfiniteFirepowerShakerRuntime.new()
+	var runtime: Object = rt
+	runtime.set("animated_transitions", true)
+	var cup: Array = runtime.get("current_cup")
+	cup.append({"card_id": "car_linear", "rarity": "legendary"})
+	m.connect_runtime(runtime)
+	runtime.emit_signal("ingredient_tossed", 0, "car_linear")
+	assert_eq(recorder.calls.size(), 1)
+	if recorder.calls.size() == 1:
+		assert_eq(recorder.calls[0][2], "car_linear")
+		assert_eq(recorder.calls[0][3], "legendary")
+	m.connect_runtime(null)
+	if runtime is Node:
+		(runtime as Node).free()

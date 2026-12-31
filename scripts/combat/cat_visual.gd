@@ -657,6 +657,9 @@ func _place_sec(key: String, authored_pos: Vector2, authored_rot: float, sec_pos
 class ShowAmmoLayer extends Node2D:
 	var host: CatVisual
 
+	func _init() -> void:
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+
 	func _process(_delta: float) -> void:
 		queue_redraw()
 
@@ -695,7 +698,12 @@ func _draw_show_ammo(ci: CanvasItem) -> void:
 	radius = lerpf(radius, 6.0, toss * toss)
 	var col := show_ammo_color
 	col.a = lerpf(1.0, 0.4, toss * toss)
-	PropShapes.draw(ci, show_ammo_visual, pos, radius, col.a)
+	if _show_ticket_id != show_ammo_visual or _show_ticket_rarity.is_empty():
+		_show_ticket_id = show_ammo_visual
+		_show_ticket_rarity = resolve_toss_rarity(show_ammo_visual)
+	var ticket_angle := lerpf(-12.0, 12.0, smoothstep(0.42, 1.0, t))
+	draw_toss_ticket(ci, pos, radius / 28.0 * 1.16, deg_to_rad(ticket_angle),
+		show_ammo_visual, _show_ticket_rarity, show_ammo_color, col.a)
 	# 入杯瞬间：更大溅点 + 杯口亮圈 + 当前槽写入缩略图
 	if toss > 0.72:
 		var splash_a := clampf((toss - 0.72) / 0.28, 0.0, 1.0)
@@ -780,11 +788,18 @@ var _cup_shake_liquid: Color = ORANGE
 var _brew_texture_owned: bool = false
 
 
-func play_ingredient_toss(slot_idx: int, item_color: Color = ORANGE) -> void:
+func play_ingredient_toss(slot_idx: int = 0, item_color: Color = ORANGE, item_id: String = "", rarity: String = "") -> void:
 	_cup_shake_time = -1.0
 	if _tosses.size() >= 10:
 		_tosses.pop_front()
-	_tosses.append({"slot": slot_idx, "color": item_color, "t": 0.0})
+	var resolved := resolve_toss_rarity(item_id, rarity)
+	var inverted := bool(IFLevelUpTicketCard.STYLE[resolved]["inverted"])
+	ItemIconLibrary.get_icon(item_id, inverted)
+	# Only plain data: the 3D mirror deep-copies these entries every frame.
+	_tosses.append({
+		"slot": slot_idx, "color": item_color, "t": 0.0,
+		"item_id": item_id, "rarity": resolved, "inverted": inverted,
+	})
 	_cup_shake_liquid = item_color
 	_brew_texture_owned = true
 	_apply_shaker_tex(true)
@@ -1025,21 +1040,9 @@ func _draw_brew_effects(ci: CanvasItem) -> void:
 				if tv >= 0.0:
 					var tc := Color(col, (1.0 - float(k) / 5.0) * 0.65 * minf(1.0, u * 5.0))
 					ci.draw_circle(_toss_point(toss, tv), (9.0 - float(k) * 1.3) * 0.35, tc, true, -1.0, true)
-			var sc := 1.0
-			if u < 0.22:
-				sc = lerpf(0.25, 1.18, 1.0 - pow(1.0 - u / 0.22, 3.0))
-			elif u > 0.78:
-				sc = lerpf(1.05, 0.55, (u - 0.78) / 0.22)
-			else:
-				sc = lerpf(1.18, 1.05, (u - 0.22) / 0.56)
 			var pos := _toss_point(toss, u)
-			var radius := 10.5 * sc
-			ci.draw_circle(pos, radius * 1.65, Color(col, 0.16), true, -1.0, true)
-			ci.draw_circle(pos, radius * 1.30, Color(col, 0.28), true, -1.0, true)
-			ci.draw_circle(pos, radius, col.darkened(0.18), true, -1.0, true)
-			ci.draw_circle(pos + Vector2(-radius * 0.12, -radius * 0.12), radius * 0.78, col, true, -1.0, true)
-			ci.draw_circle(pos + Vector2(-radius * 0.35, -radius * 0.38), radius * 0.30, Color(1, 1, 1, 0.85), true, -1.0, true)
-			ci.draw_arc(pos, radius, 0.0, TAU, 32, Color(1, 1, 1, 0.95), 1.5, true)
+			draw_toss_ticket(ci, pos, toss_ticket_scale(u), toss_ticket_rotation(u),
+				str(toss.get("item_id", "")), str(toss.get("rarity", "common")), col)
 		else:
 			var v2 := clampf((t - TOSS_FLIGHT_DURATION) / TOSS_SPLASH_DURATION, 0.0, 1.0)
 			var e := 1.0 - pow(1.0 - v2, 3.0)
@@ -1085,3 +1088,215 @@ func _draw_brew_effects(ci: CanvasItem) -> void:
 				_brew_star(ci, dp2, 5.0, Color(Color("#ffe078"), (1.0 - u2) * 0.95))
 			else:
 				ci.draw_circle(dp2, 2.5, dc2, true, -1.0, true)
+
+## ---- Mini blueprint tickets (same 5-rarity palette as the 3-pick cards) ----
+const TICKET_W := 36.0
+const TICKET_H := 47.0
+
+static var _ticket_catalog_rarity: Dictionary = {}
+static var _ticket_geometry: Dictionary = {}
+var _show_ticket_id: String = ""
+var _show_ticket_rarity: String = ""
+
+
+static func known_ticket_rarity(value: Variant) -> String:
+	if not (value is String or value is StringName):
+		return ""
+	var key := str(value).strip_edges().to_lower()
+	if IFLevelUpTicketCard.STYLE.has(key):
+		return key
+	match key:
+		"普通":
+			return "common"
+		"优秀":
+			return "uncommon"
+		"稀有":
+			return "rare"
+		"史诗":
+			return "epic"
+		"传说":
+			return "legendary"
+	return ""
+
+
+static func catalog_ticket_rarity(item_id: String) -> String:
+	if item_id.is_empty():
+		return ""
+	if _ticket_catalog_rarity.is_empty() and FileAccess.file_exists(InfiniteFirepowerCatalog.ITEMS_PATH):
+		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(InfiniteFirepowerCatalog.ITEMS_PATH))
+		if parsed is Dictionary:
+			var entries: Variant = (parsed as Dictionary).get("items", [])
+			if entries is Array:
+				for entry in entries:
+					if entry is Dictionary:
+						_ticket_catalog_rarity[str(entry.get("id", ""))] = known_ticket_rarity(entry.get("rarity", ""))
+	return str(_ticket_catalog_rarity.get(item_id, ""))
+
+
+static func resolve_toss_rarity(item_id: String, rarity: Variant = "") -> String:
+	var explicit := known_ticket_rarity(rarity)
+	if not explicit.is_empty():
+		return explicit
+	var from_catalog := catalog_ticket_rarity(item_id)
+	return from_catalog if not from_catalog.is_empty() else "common"
+
+
+static func get_toss_ticket_icon(toss: Dictionary) -> Texture2D:
+	var id := str(toss.get("item_id", ""))
+	var rarity := resolve_toss_rarity(id, toss.get("rarity", ""))
+	return ItemIconLibrary.get_icon(id, bool(IFLevelUpTicketCard.STYLE[rarity]["inverted"]))
+
+
+static func toss_ticket_scale(u: float) -> float:
+	var v := clampf(u, 0.0, 1.0)
+	if v < 0.22:
+		return lerpf(0.32, 1.18, 1.0 - pow(1.0 - v / 0.22, 3.0))
+	if v < 0.62:
+		return lerpf(1.18, 1.08, smoothstep(0.22, 0.62, v))
+	return lerpf(1.08, 0.20, smoothstep(0.62, 1.0, v))
+
+
+static func toss_ticket_rotation(u: float) -> float:
+	var v := clampf(u, 0.0, 1.0)
+	return deg_to_rad(lerpf(-15.0, 13.0, smoothstep(0.0, 1.0, v)) - 4.0 * sin(TAU * v))
+
+
+static func _ticket_color(c: Color, alpha: float) -> Color:
+	return c if alpha >= 0.999 else Color(c.r, c.g, c.b, c.a * alpha)
+
+
+static func _build_ticket_geometry() -> void:
+	var w := TICKET_W
+	var h := TICKET_H
+	var tab := 7.0
+	var tabw := 31.0
+	var c := 2.0
+	var chamfer := 4.0
+	var split := 35.0
+	var notch := 2.2
+	var o := Vector2(-w * 0.5, -h * 0.5)
+	var pts := PackedVector2Array([
+		Vector2(0, c), Vector2(c, 0), Vector2(tabw - c, 0),
+		Vector2(tabw, c), Vector2(tabw, tab), Vector2(w, tab),
+		Vector2(w, split - notch),
+	])
+	for i in range(1, 6):
+		var a := -PI * 0.5 - PI * float(i) / 6.0
+		pts.append(Vector2(w + cos(a) * notch, split + sin(a) * notch))
+	pts.append_array(PackedVector2Array([
+		Vector2(w, split + notch), Vector2(w, h - chamfer),
+		Vector2(w - chamfer, h), Vector2(chamfer, h),
+		Vector2(0, h - chamfer), Vector2(0, split + notch),
+	]))
+	for i in range(1, 6):
+		var a := PI * 0.5 - PI * float(i) / 6.0
+		pts.append(Vector2(cos(a) * notch, split + sin(a) * notch))
+	pts.append(Vector2(0, split - notch))
+
+	var tab_pts := PackedVector2Array([
+		Vector2(0, c), Vector2(c, 0), Vector2(tabw - c, 0),
+		Vector2(tabw, c), Vector2(tabw, tab), Vector2(0, tab),
+	])
+	var foot_pts := PackedVector2Array([
+		Vector2(0, 41.0), Vector2(w, 41.0), Vector2(w, h - chamfer),
+		Vector2(w - chamfer, h), Vector2(chamfer, h), Vector2(0, h - chamfer),
+	])
+	for i in pts.size():
+		pts[i] += o
+	for i in tab_pts.size():
+		tab_pts[i] += o
+	for i in foot_pts.size():
+		foot_pts[i] += o
+	var loop := pts.duplicate()
+	loop.append(pts[0])
+	_ticket_geometry = {"body": pts, "loop": loop, "tab": tab_pts, "foot": foot_pts}
+
+
+static func draw_toss_ticket(ci: CanvasItem, pos: Vector2, ticket_scale: float, angle: float,
+		item_id: String, rarity: String, fallback_color: Color = ORANGE, alpha: float = 1.0) -> void:
+	if ticket_scale <= 0.001 or alpha <= 0.001:
+		return
+	if _ticket_geometry.is_empty():
+		_build_ticket_geometry()
+	var rar := rarity if IFLevelUpTicketCard.STYLE.has(rarity) else resolve_toss_rarity(item_id, rarity)
+	var st: Dictionary = IFLevelUpTicketCard.STYLE[rar]
+	var base_c := _ticket_color(st["base"], alpha)
+	var fg := _ticket_color(st["fg"], alpha)
+	var tab_c := _ticket_color(st["tab"], alpha)
+	var tabfg := _ticket_color(st["tabfg"], alpha)
+	var border := _ticket_color(st["border"], alpha)
+	var shadow := _ticket_color(st["shadow"], alpha)
+	var btn := _ticket_color(st["btn"], alpha)
+	var btnfg := _ticket_color(st["btnfg"], alpha)
+	var bw := 1.0 if rar != "legendary" else 1.3
+	var off := 2.2 if rar in ["epic", "legendary"] else 1.8
+
+	ci.draw_set_transform(pos + Vector2(off, off).rotated(angle) * ticket_scale, angle, Vector2.ONE * ticket_scale)
+	ci.draw_colored_polygon(_ticket_geometry["body"], shadow)
+	ci.draw_set_transform(pos, angle, Vector2.ONE * ticket_scale)
+	ci.draw_colored_polygon(_ticket_geometry["body"], base_c)
+
+	var l := -TICKET_W * 0.5
+	var top := -TICKET_H * 0.5
+	if (st["tab"] as Color) != (st["base"] as Color):
+		ci.draw_colored_polygon(_ticket_geometry["tab"], tab_c)
+		ci.draw_line(Vector2(l, top + 7.0), Vector2(l + 31.0, top + 7.0), border, bw)
+	ci.draw_colored_polygon(_ticket_geometry["foot"], btn)
+	if rar == "common":
+		ci.draw_line(Vector2(l, top + 41.0), Vector2(-l, top + 41.0), border, 0.8)
+
+	# Five rarity pips on the raised tab.
+	var level := int(IFLevelUpTicketCard.RARITY_LEVEL[rar])
+	var pip := 2.8
+	var gap := 1.8
+	var px := l + (31.0 - (5.0 * pip + 4.0 * gap)) * 0.5
+	for j in 5:
+		ci.draw_rect(Rect2(Vector2(px + float(j) * (pip + gap), top + 2.2), Vector2(pip, pip)),
+			tabfg, j < level, -1.0 if j < level else 0.6)
+
+	# Blueprint corner brackets around the printed icon.
+	var bl := l + 3.2
+	var br := -l - 3.2
+	var bt := top + 9.2
+	var bb := top + 32.8
+	for corner in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
+		var cp := Vector2(bl if corner.x < 0 else br, bt if corner.y < 0 else bb)
+		ci.draw_line(cp, cp + Vector2(-corner.x * 3.0, 0), fg, 0.75)
+		ci.draw_line(cp, cp + Vector2(0, -corner.y * 3.0), fg, 0.75)
+
+	var bounds := Rect2(Vector2(l + 4.5, top + 9.0), Vector2(TICKET_W - 9.0, 24.0))
+	var tex := ItemIconLibrary.get_icon(item_id, bool(st["inverted"]))
+	if tex != null:
+		ci.draw_texture_rect(tex, ItemIconLibrary.icon_rect_in(bounds, tex, 0.0), false, Color(1, 1, 1, alpha))
+	else:
+		var center := bounds.get_center()
+		var mark := fg if fallback_color.a <= 0.01 else Color(
+			lerpf(fg.r, fallback_color.r, 0.55),
+			lerpf(fg.g, fallback_color.g, 0.55),
+			lerpf(fg.b, fallback_color.b, 0.55), alpha)
+		var diamond := PackedVector2Array([
+			center + Vector2(0, -8), center + Vector2(8, 0),
+			center + Vector2(0, 8), center + Vector2(-8, 0),
+		])
+		ci.draw_colored_polygon(diamond, mark)
+		var closed := diamond.duplicate()
+		closed.append(diamond[0])
+		ci.draw_polyline(closed, fg, 1.0, false)
+		ci.draw_rect(Rect2(center - Vector2(2, 2), Vector2(4, 4)), base_c)
+
+	# Dashed tear line between the two side notches.
+	var xx := l + 4.0
+	while xx < -l - 4.0:
+		ci.draw_line(Vector2(xx, top + 35.0), Vector2(minf(xx + 2.6, -l - 4.0), top + 35.0), fg, 0.75)
+		xx += 4.4
+
+	# Small printed spec lines and barcode below the perforation.
+	ci.draw_line(Vector2(l + 4.0, top + 38.0), Vector2(l + 17.0, top + 38.0), fg, 0.8)
+	for j in 4:
+		var bx := -l - 11.0 + float(j) * 2.0
+		ci.draw_line(Vector2(bx, top + 36.7), Vector2(bx, top + 39.3), fg, 1.0 if j % 2 == 0 else 0.6)
+	ci.draw_line(Vector2(-3.0, top + 44.0), Vector2(3.0, top + 44.0), btnfg, 0.8)
+	ci.draw_line(Vector2(0.0, top + 42.5), Vector2(0.0, top + 45.5), btnfg, 0.8)
+
+	ci.draw_polyline(_ticket_geometry["loop"], border, bw, false)
+	ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)

@@ -447,7 +447,96 @@ func _on_ingredient_tossed(...args: Array) -> void:
 				if fx is Dictionary and Color.html_is_valid(str(fx.get("tint_hex", ""))):
 					col = Color.html(str(fx.get("tint_hex")))
 	if _valid_node(bound_cat) and bound_cat.has_method("play_ingredient_toss"):
-		bound_cat.call("play_ingredient_toss", idx, col)
+		if _bound_cat_supports_ticket_toss():
+			var ticket := _resolve_toss_ticket(idx, args)
+			bound_cat.call("play_ingredient_toss", idx, col, str(ticket["item_id"]), str(ticket["rarity"]))
+		else:
+			bound_cat.call("play_ingredient_toss", idx, col)
+
+
+func _bound_cat_supports_ticket_toss() -> bool:
+	var scr: Script = bound_cat.get_script() as Script
+	while scr != null:
+		for method in scr.get_script_method_list():
+			if str(method.get("name", "")) == "play_ingredient_toss":
+				if (int(method.get("flags", 0)) & METHOD_FLAG_VARARG) != 0:
+					return true
+				return (method.get("args", []) as Array).size() >= 4
+		scr = scr.get_base_script()
+	return false
+
+
+static func _ticket_dict_id(d: Dictionary) -> String:
+	for key in ["item_id", "card_id", "id"]:
+		var v: Variant = d.get(key, null)
+		if (v is String or v is StringName) and not str(v).is_empty():
+			return str(v)
+	return ""
+
+
+func _resolve_toss_ticket(idx: int, args: Array) -> Dictionary:
+	var slot_chip: IFItemChip = null
+	if idx >= 0 and idx < bound_slots.size():
+		var slot: Variant = bound_slots[idx]
+		if _valid(slot) and slot is IFItemChip:
+			slot_chip = slot as IFItemChip
+
+	var sources: Array = []
+	var staged := _staged()
+	if staged != null:
+		sources.append(staged)
+	for connection in _connections:
+		var source: Variant = (connection["source"] as WeakRef).get_ref()
+		if source != null and is_instance_valid(source) and not sources.has(source):
+			sources.append(source)
+
+	var cups: Array = []
+	if idx >= 0:
+		for source in sources:
+			var cup: Variant = (source as Object).get("current_cup")
+			if cup is Array and idx < (cup as Array).size() and cup[idx] is Dictionary:
+				cups.append(cup[idx])
+
+	var id := ""
+	var explicit_rarity := ""
+	var payload: Variant = args[1] if args.size() > 1 else null
+	if payload is String or payload is StringName:
+		id = str(payload)
+	elif payload is Dictionary:
+		id = _ticket_dict_id(payload as Dictionary)
+		explicit_rarity = CatVisual.known_ticket_rarity((payload as Dictionary).get("rarity", ""))
+	else:
+		# Legacy slot-only events: recover the item from its runtime or bound slot.
+		for cup_entry in cups:
+			id = _ticket_dict_id(cup_entry as Dictionary)
+			if not id.is_empty():
+				break
+		if id.is_empty() and slot_chip != null:
+			id = slot_chip.item_id
+	if args.size() > 2:
+		var supplied := CatVisual.known_ticket_rarity(args[2])
+		if not supplied.is_empty():
+			explicit_rarity = supplied
+
+	var rarity := explicit_rarity
+	if rarity.is_empty() and not id.is_empty():
+		for cup_entry in cups:
+			if _ticket_dict_id(cup_entry as Dictionary) == id:
+				rarity = CatVisual.known_ticket_rarity((cup_entry as Dictionary).get("rarity", ""))
+				if not rarity.is_empty():
+					break
+	if rarity.is_empty() and not id.is_empty() and slot_chip != null and slot_chip.item_id == id:
+		rarity = CatVisual.known_ticket_rarity(slot_chip.item.get("rarity", ""))
+	if rarity.is_empty() and not id.is_empty():
+		for source in sources:
+			var cat_data: Variant = (source as Object).get("catalog")
+			if cat_data is InfiniteFirepowerCatalog and (cat_data as InfiniteFirepowerCatalog).has_item(id):
+				rarity = CatVisual.known_ticket_rarity((cat_data as InfiniteFirepowerCatalog).item_rarity(id))
+				if not rarity.is_empty():
+					break
+	if rarity.is_empty():
+		rarity = CatVisual.resolve_toss_rarity(id)
+	return {"item_id": id, "rarity": rarity}
 
 
 func _on_cup_shaken(compiled_product: Variant = null, cocktail_name: Variant = "", cup_index: Variant = -1) -> void:
