@@ -34,6 +34,9 @@ var _preset_buttons: Dictionary = {}
 var _quality_buttons: Dictionary = {}
 var _quality_hint_label: Label
 var _quality_cb: Callable = Callable()
+var _patch_row: HBoxContainer
+var _check_update_btn: Button
+var _clear_patch_btn: Button
 var _reset_button: Button
 var _copy_button: Button
 var _copy_timer: Timer
@@ -310,6 +313,10 @@ func _build_quality_bar(parent: VBoxContainer) -> void:
 
 func _on_quality_changed(_profile: Dictionary) -> void:
 	_style_quality_buttons()
+	if _check_update_btn != null:
+		_style_ink_button(_check_update_btn)
+	if _clear_patch_btn != null:
+		_style_ink_button(_clear_patch_btn)
 
 
 func _style_quality_buttons() -> void:
@@ -542,6 +549,24 @@ func _build_action_bar() -> void:
 	_copy_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_copy_button.pressed.connect(copy_palette)
 	actions.add_child(_copy_button)
+	_patch_row = HBoxContainer.new()
+	_patch_row.name = "HotPatchRow"
+	_patch_row.add_theme_constant_override("separation", 8)
+	_patch_row.visible = HotPatcher.is_hot_patch_platform() or HotPatcher.has_local_patch()
+	bar.add_child(_patch_row)
+	_check_update_btn = _make_button("检查更新", 21)
+	_check_update_btn.name = "CheckUpdateButton"
+	_check_update_btn.custom_minimum_size = Vector2(0, 52)
+	_check_update_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_check_update_btn.pressed.connect(_on_check_update_pressed)
+	_patch_row.add_child(_check_update_btn)
+	_clear_patch_btn = _make_button("清除热更", 21)
+	_clear_patch_btn.name = "ClearPatchButton"
+	_clear_patch_btn.custom_minimum_size = Vector2(0, 52)
+	_clear_patch_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_clear_patch_btn.pressed.connect(_on_clear_patch_pressed)
+	_patch_row.add_child(_clear_patch_btn)
+
 	_paste_status = _make_label("", 19, _muted(), true)
 	_paste_status.name = "PasteStatusLabel"
 	_paste_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1234,3 +1259,37 @@ func _handle_palette_drag(event: InputEvent) -> void:
 		if _drag_move(sd.position):
 			get_viewport().set_input_as_handled()
 		return
+
+func _on_check_update_pressed() -> void:
+	var tree := get_tree()
+	var patcher: HotPatcher = null
+	if tree != null and tree.root != null:
+		patcher = tree.root.find_child("HotPatcher", true, false) as HotPatcher
+	if patcher == null:
+		if _paste_status != null:
+			_paste_status.text = "当前环境未启用热更服务"
+			_paste_status.visible = true
+		return
+	if not patcher.status_changed.is_connected(_on_hot_patch_status):
+		patcher.status_changed.connect(_on_hot_patch_status)
+	if _paste_status != null:
+		_paste_status.text = "正在检查更新…"
+		_paste_status.visible = true
+	patcher.check_for_update(true)
+
+
+func _on_hot_patch_status(msg: String) -> void:
+	if _paste_status != null:
+		_paste_status.text = msg
+		_paste_status.visible = true
+
+
+func _on_clear_patch_pressed() -> void:
+	var had := HotPatcher.has_local_patch()
+	HotPatcher.clear_patch_cache()
+	if _paste_status != null:
+		_paste_status.text = "已清除热更缓存，正在回退内置版…" if had else "当前已是内置版，无需清除"
+		_paste_status.visible = true
+	if had and is_inside_tree():
+		get_tree().paused = false
+		get_tree().reload_current_scene()

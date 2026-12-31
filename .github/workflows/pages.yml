@@ -75,6 +75,28 @@ jobs:
           } > build/web/version.txt
           CACHE_TAG="${VER}-${HASH}"
           python3 tools/bust_web_cache.py "$CACHE_TAG"
+          mkdir -p build/web/patch
+          godot --headless --path . --export-pack "Web" build/web/patch/meowjito_patch.pck
+          test -f build/web/patch/meowjito_patch.pck
+          python3 - "$VER" "$HASH" <<'PYEOF'
+import hashlib, json, os, sys
+ver, commit = sys.argv[1], sys.argv[2]
+pck = "build/web/patch/meowjito_patch.pck"
+h = hashlib.sha256()
+with open(pck, "rb") as fp:
+    for chunk in iter(lambda: fp.read(65536), b""):
+        h.update(chunk)
+meta = {
+    "version": ver,
+    "commit": commit,
+    "sha256": h.hexdigest(),
+    "size": os.path.getsize(pck),
+    "pck_url": "https://pineapplecat123.github.io/meowjito/patch/meowjito_patch.pck",
+}
+with open("build/web/patch/version.json", "w", encoding="utf-8") as fp:
+    json.dump(meta, fp, ensure_ascii=False, indent=2)
+print("Generated patch/version.json:", meta)
+PYEOF
           mkdir -p build/web/props
           cp companion/props-table/index.html companion/props-table/data.json build/web/props/
           touch build/web/.nojekyll
