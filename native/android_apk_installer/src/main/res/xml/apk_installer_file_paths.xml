@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Covers Godot user:// (Context.getFilesDir()) and external files/cache dirs -->
+    <files-path name="godot_user_files" path="." />
+    <external-files-path name="godot_external_files" path="." />
+    <cache-path name="godot_cache" path="." />
+</paths>
