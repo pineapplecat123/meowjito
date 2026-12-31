@@ -1,6 +1,9 @@
 name: Build Android APK (Gradle + ApkInstaller)
 
 on:
+  push:
+    tags:
+      - "apk-v*"
   workflow_dispatch:
     inputs:
       version_code:
@@ -52,19 +55,39 @@ jobs:
           set -euo pipefail
           SHORT_SHA="$(git rev-parse --short HEAD)"
           VER="$(sed -n 's/.*STRING := "\([^"]*\)".*/\1/p' scripts/game_version.gd | head -n1)"
+          EVENT_NAME="${{ github.event_name }}"
+          REF_TYPE="${{ github.ref_type }}"
+          REF_NAME="${{ github.ref_name }}"
           VCODE="${{ inputs.version_code }}"
+          if [ -z "$VCODE" ]; then
+            if [ "$REF_TYPE" = "tag" ] && [[ "$REF_NAME" =~ -(vc)?([0-9]+)$ ]]; then
+              VCODE="${BASH_REMATCH[2]}"
+            else
+              VCODE="4"
+            fi
+          fi
           if ! [[ "$VCODE" =~ ^[0-9]+$ ]] || [ "$VCODE" -lt 1 ]; then
             echo "::error::Invalid version_code: $VCODE (must be a positive integer)"
             exit 1
           fi
           TAG="${{ inputs.release_tag }}"
           if [ -z "$TAG" ]; then
-            TAG="v${VER}-apk-${SHORT_SHA}"
+            if [ "$REF_TYPE" = "tag" ] && [ -n "$REF_NAME" ]; then
+              TAG="${REF_NAME}"
+            else
+              TAG="v${VER}-apk-${SHORT_SHA}"
+            fi
+          fi
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            PUBLISH_RELEASE="${{ inputs.publish_release }}"
+          else
+            PUBLISH_RELEASE="true"
           fi
           echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
           echo "version_name=${VER}" >> "$GITHUB_OUTPUT"
           echo "version_code=${VCODE}" >> "$GITHUB_OUTPUT"
           echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "publish_release=${PUBLISH_RELEASE}" >> "$GITHUB_OUTPUT"
           echo "apk_filename=meowjito-${SHORT_SHA}-v${VCODE}-arm64.apk" >> "$GITHUB_OUTPUT"
 
       - name: Setup Android SDK packages (SDK 36 / Build-Tools 36.1.0 / NDK 29)
@@ -231,7 +254,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish GitHub Release (APK only)
-        if: inputs.publish_release
+        if: steps.meta.outputs.publish_release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -259,7 +282,7 @@ jobs:
             --release-tag "${{ steps.meta.outputs.release_tag }}" \
             --repo "${{ github.repository }}" \
             --signing-mode "${{ steps.signing.outputs.mode }}" \
-            --published "${{ inputs.publish_release }}"
+            --published "${{ steps.meta.outputs.publish_release }}"
 
       - name: Cleanup temporary keystore
         if: always()
