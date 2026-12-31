@@ -1223,7 +1223,6 @@ static func draw_toss_ticket(ci: CanvasItem, pos: Vector2, ticket_scale: float, 
 	var base_c := _ticket_color(st["base"], alpha)
 	var fg := _ticket_color(st["fg"], alpha)
 	var tab_c := _ticket_color(st["tab"], alpha)
-	var tabfg := _ticket_color(st["tabfg"], alpha)
 	var border := _ticket_color(st["border"], alpha)
 	var shadow := _ticket_color(st["shadow"], alpha)
 	var btn := _ticket_color(st["btn"], alpha)
@@ -1244,15 +1243,6 @@ static func draw_toss_ticket(ci: CanvasItem, pos: Vector2, ticket_scale: float, 
 	ci.draw_colored_polygon(_ticket_geometry["foot"], btn)
 	if rar == "common":
 		ci.draw_line(Vector2(l, top + 41.0), Vector2(-l, top + 41.0), border, 0.8)
-
-	# Five rarity pips on the raised tab.
-	var level := int(IFLevelUpTicketCard.RARITY_LEVEL[rar])
-	var pip := 2.8
-	var gap := 1.8
-	var px := l + (31.0 - (5.0 * pip + 4.0 * gap)) * 0.5
-	for j in 5:
-		ci.draw_rect(Rect2(Vector2(px + float(j) * (pip + gap), top + 2.2), Vector2(pip, pip)),
-			tabfg, j < level, -1.0 if j < level else 0.6)
 
 	# Blueprint corner brackets around the printed icon.
 	var bl := l + 3.2
