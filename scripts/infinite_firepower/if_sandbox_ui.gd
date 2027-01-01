@@ -1156,7 +1156,7 @@ func _refresh_spawn_button_styles() -> void:
 func _refresh_category_pill_styles() -> void:
 	for cid in _cat_buttons.keys():
 		var btn: Button = _cat_buttons[cid]
-		var active := (cid == selected_category) and not rework_only
+		var active: bool = (cid == selected_category) and not rework_only
 		btn.add_theme_color_override("font_color", WHITE if active else INK)
 		btn.add_theme_color_override("font_hover_color", WHITE if active else INK)
 		btn.add_theme_color_override("font_pressed_color", WHITE if active else INK)
