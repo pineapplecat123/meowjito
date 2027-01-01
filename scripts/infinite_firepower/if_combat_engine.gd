@@ -1323,10 +1323,12 @@ func _step_scheduled(enemies: Array) -> void:
 	if _scheduled.is_empty():
 		return
 	var kept: Array[Dictionary] = []
+	var executed := 0
 	for act in _scheduled:
-		if float(act["time"]) > _sim_time:
+		if float(act["time"]) > _sim_time or executed >= 2:
 			kept.append(act)
 			continue
+		executed += 1
 		var kind := str(act["kind"])
 		if kind == "fire_combo":
 			fire_combo(act["cards"], act["origin"], float(act["angle"]), int(act["depth"]), act["source_slots"], enemies)
@@ -1722,10 +1724,19 @@ func _check_entity_hits(ent: Dictionary, enemies: Array) -> void:
 	var pos: Vector2 = ent["pos"]
 	var r: float = float(ent["radius"])
 	var hit_ids: Dictionary = ent["hit_ids"]
-	var near_candidates := _query_enemies_in_radius(pos, r + 75.0, enemies)
+	var need_prox := false
+	if not bool(ent["proximity_fired"]):
+		var hlist: Array = ent.get("hooks", [])
+		for hb in hlist:
+			var tr := str((hb as Dictionary).get("trigger", ""))
+			if tr == "on_near_enemy" or tr == "on_proximity":
+				need_prox = true
+				break
+	var query_r := (r + 75.0) if need_prox else (r + 22.0)
+	var near_candidates := _query_enemies_in_radius(pos, query_r, enemies)
 
 	# #4: 近敌感应钩子（同时派发 JSON 里的 on_near_enemy 与兼容别名 on_proximity）
-	if not bool(ent["proximity_fired"]):
+	if need_prox:
 		for e in near_candidates:
 			if not is_instance_valid(e) or not (e as Enemy).is_alive():
 				continue
@@ -1977,35 +1988,35 @@ func _spread_contagion(origin_enemy: Enemy, source: Dictionary, enemies: Array, 
 
 
 func _trigger_aoe_damage(center: Vector2, radius: float, damage: float, knockback: float, color: Color, source: Dictionary, enemies: Array, spawn_fx: bool = true) -> Dictionary:
-	if _aoe_calls_this_frame >= MAX_AOE_CALLS_PER_FRAME:
+	var aoe_cap := 2 if enemies.size() > 40 else MAX_AOE_CALLS_PER_FRAME
+	if _aoe_calls_this_frame >= aoe_cap:
 		return {}
 	_aoe_calls_this_frame += 1
 	var hit_fx: Dictionary = {}
+	var candidates := _query_enemies_in_radius(center, radius, enemies)
 	if spawn_fx:
 		hit_fx = _add_fx("ring", center, center, radius, color, 0.28, 4.0, true)
 		if not hit_fx.is_empty():
-			var near_r := 24.0
-			var best_d := INF
-			for e in _query_enemies_in_radius(center, radius, enemies):
-				if not is_instance_valid(e) or not (e as Enemy).is_alive():
-					continue
-				var dd: float = (e as Enemy).global_position.distance_squared_to(center)
-				if dd < best_d:
-					best_d = dd
-					near_r = maxf(10.0, (e as Enemy).radius)
-			hit_fx["hit_r"] = near_r * 2.7
 			hit_fx["hit_pct"] = 100
 			_emit_liquid_splash(center, Vector2.RIGHT, 320.0, clampf(radius * 0.22, 10.0, 28.0), source, null)
-	for e in _query_enemies_in_radius(center, radius, enemies):
+	var near_r := 24.0
+	var best_d := INF
+	for e in candidates:
 		if not is_instance_valid(e) or not (e as Enemy).is_alive():
 			continue
 		var d: Vector2 = (e as Enemy).global_position - center
-		var sum_r: float = radius + (e as Enemy).radius
+		var er: float = (e as Enemy).radius
+		var sum_r: float = radius + er
 		var d2: float = d.length_squared()
+		if d2 < best_d:
+			best_d = d2
+			near_r = maxf(10.0, er)
 		if d2 <= sum_r * sum_r:
 			if knockback > 0.0 and d2 > 0.25:
 				e.global_position += (d / sqrt(d2)) * minf(64.0, knockback * 0.14)
 			_deal_damage_to_enemy(e, damage, source, enemies)
+	if not hit_fx.is_empty():
+		hit_fx["hit_r"] = near_r * 2.7
 	return hit_fx
 
 

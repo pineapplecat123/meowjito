@@ -2654,8 +2654,22 @@ func _on_if_level_up_picked(card_id: String) -> void:
 		_refresh_if_hud()
 
 
+var _if_hud_deferred_pending: bool = false
+var _if_hud_deferred_slots: Array = []
+
+
 func _on_if_cup_cast(res: Dictionary) -> void:
-	_refresh_if_hud(res.get("executed_slots", []))
+	_if_hud_deferred_slots = res.get("executed_slots", [])
+	if not _if_hud_deferred_pending:
+		_if_hud_deferred_pending = true
+		call_deferred("_flush_if_hud_deferred")
+
+
+func _flush_if_hud_deferred() -> void:
+	_if_hud_deferred_pending = false
+	var slots := _if_hud_deferred_slots
+	_if_hud_deferred_slots = []
+	_refresh_if_hud(slots)
 
 
 func _tick_infinite_firepower(delta: float) -> void:

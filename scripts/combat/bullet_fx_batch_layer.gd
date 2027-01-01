@@ -146,6 +146,9 @@ var _max_draw_calls: int = 300
 var _world_projector: Callable = Callable()
 var last_draw_call_estimate: int = 0
 var _max_oil_drips: int = MAX_OIL_DRIPS
+var _tri_pts: PackedVector2Array = PackedVector2Array()
+var _tri_cols: PackedColorArray = PackedColorArray()
+var _tri_idx: PackedInt32Array = PackedInt32Array()
 
 var last_draw_stats: Dictionary = {
 	"entry_count": 0,
@@ -596,6 +599,9 @@ func _draw() -> void:
 	last_draw_call_estimate = 0
 	if _entries.is_empty() and _oil_drips.is_empty() and _hit_fx.is_empty() and _scorch_marks.is_empty():
 		return
+	_tri_pts.clear()
+	_tri_cols.clear()
+	_tri_idx.clear()
 	var ink_col := IFUITheme.palette_color("ink", INK)
 	var dc_budget := mini(_max_draw_calls, 55) if _lod_level >= 2 else (mini(_max_draw_calls, 90) if _lod_level == 1 else _max_draw_calls)
 	var dc_used := 0
@@ -650,8 +656,8 @@ func _draw() -> void:
 			var ac := Color(accent.r, accent.g, accent.b, 0.90 * alpha)
 			var perp := Vector2(-dir.y, dir.x)
 			var dot_p := pos - dir * (r * 0.42) + perp * (r * 0.52)
-			draw_circle(dot_p, maxf(2.2, r * 0.24), Color(ink_col.r, ink_col.g, ink_col.b, 0.80 * alpha))
-			draw_circle(dot_p, maxf(1.4, r * 0.16), ac)
+			_b_circle(dot_p, maxf(2.2, r * 0.24), Color(ink_col.r, ink_col.g, ink_col.b, 0.80 * alpha))
+			_b_circle(dot_p, maxf(1.4, r * 0.16), ac)
 
 		# Channel 4: Geometric Shape modifiers
 		if sm != 0:
@@ -672,6 +678,8 @@ func _draw() -> void:
 	# 3. Pooled enemy-hit elemental FX (fire burn, poison splash/bubbles, ice burst, fragile bleed, bomb explosion)
 	if not _hit_fx.is_empty():
 		_draw_hit_fx_pool(ink_col)
+	if not _tri_idx.is_empty():
+		RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), _tri_idx, _tri_pts, _tri_cols)
 	last_draw_call_estimate = mini(dc_used, dc_budget)
 
 
@@ -713,8 +721,8 @@ func _draw_oil_drips(ink: Color, cull_on: bool = false, cull_rect: Rect2 = Rect2
 		var bot := p + Vector2(0.0, dr * 1.05)
 		var right := p + Vector2(dr * 0.85, dr * 0.25)
 		var poly := PackedVector2Array([tip, right, bot, left])
-		draw_colored_polygon(poly, Color(OIL_BASE.r, OIL_BASE.g, OIL_BASE.b, a))
-		draw_circle(p + Vector2(-dr * 0.22, dr * 0.12), maxf(0.8, dr * 0.26), Color(OIL_SHEEN.r, OIL_SHEEN.g, OIL_SHEEN.b, a * 0.65))
+		_b_polygon(poly, Color(OIL_BASE.r, OIL_BASE.g, OIL_BASE.b, a))
+		_b_circle(p + Vector2(-dr * 0.22, dr * 0.12), maxf(0.8, dr * 0.26), Color(OIL_SHEEN.r, OIL_SHEEN.g, OIL_SHEEN.b, a * 0.65))
 
 
 func _draw_body_channel(pos: Vector2, dir: Vector2, r: float, mask: int, alpha: float, phase: float, ink: Color) -> void:
@@ -726,8 +734,8 @@ func _draw_body_channel(pos: Vector2, dir: Vector2, r: float, mask: int, alpha: 
 	# BODY_OIL: glossy pitch-black oil-film rim + dark slate sheen (body darkened in shader, drips pooled)
 	if (mask & BODY_OIL) != 0:
 		var base_ang := dir.angle() - 0.65
-		draw_arc(pos, r * 0.95, base_ang, base_ang + 1.65, 10, Color(OIL_BASE.r, OIL_BASE.g, OIL_BASE.b, 0.94 * alpha), maxf(2.2, r * 0.24), false)
-		draw_arc(pos, r * 0.78, base_ang + 0.16, base_ang + 1.15, 8, Color(OIL_SHEEN.r, OIL_SHEEN.g, OIL_SHEEN.b, 0.78 * alpha), maxf(1.3, r * 0.12), false)
+		_b_arc(pos, r * 0.95, base_ang, base_ang + 1.65, 10, Color(OIL_BASE.r, OIL_BASE.g, OIL_BASE.b, 0.94 * alpha), maxf(2.2, r * 0.24), false)
+		_b_arc(pos, r * 0.78, base_ang + 0.16, base_ang + 1.15, 8, Color(OIL_SHEEN.r, OIL_SHEEN.g, OIL_SHEEN.b, 0.78 * alpha), maxf(1.3, r * 0.12), false)
 
 	# BODY_FIRE: warm glowing fire halo + dynamic layered tongues hugging & fusing with the water bead
 	if (mask & BODY_FIRE) != 0:
@@ -735,8 +743,8 @@ func _draw_body_channel(pos: Vector2, dir: Vector2, r: float, mask: int, alpha: 
 		var perp := Vector2(-dir.y, dir.x)
 		var glow_pulse := 0.88 + 0.14 * sin(_anim_time * 16.0 + phase)
 		# Soft warm orange-red fire glow hugging the bead
-		draw_circle(pos + back * (r * 0.15), r * 1.48 * glow_pulse, Color(FIRE_GLOW.r, FIRE_GLOW.g, FIRE_GLOW.b, 0.22 * alpha))
-		draw_circle(pos + back * (r * 0.10), r * 1.18 * glow_pulse, Color(FIRE_MID.r, FIRE_MID.g, FIRE_MID.b, 0.28 * alpha))
+		_b_circle(pos + back * (r * 0.15), r * 1.48 * glow_pulse, Color(FIRE_GLOW.r, FIRE_GLOW.g, FIRE_GLOW.b, 0.22 * alpha))
+		_b_circle(pos + back * (r * 0.10), r * 1.18 * glow_pulse, Color(FIRE_MID.r, FIRE_MID.g, FIRE_MID.b, 0.28 * alpha))
 		# Dynamic flickering flame tongues tightly fused to the bead rim
 		var tuft_count := 5 if _lod_level == 0 else (3 if _lod_level == 1 else 2)
 		for i in tuft_count:
@@ -750,23 +758,23 @@ func _draw_body_channel(pos: Vector2, dir: Vector2, r: float, mask: int, alpha: 
 			var tip_p := base_p + flame_dir * flame_len
 			var side := Vector2(-flame_dir.y, flame_dir.x) * (r * (0.34 - absf(frac) * 0.06))
 			var poly := PackedVector2Array([base_p - side, tip_p, base_p + side])
-			draw_colored_polygon(poly, Color(FIRE_OUTER.r, FIRE_OUTER.g, FIRE_OUTER.b, 0.92 * alpha))
+			_b_polygon(poly, Color(FIRE_OUTER.r, FIRE_OUTER.g, FIRE_OUTER.b, 0.92 * alpha))
 			var mid_tip := base_p.lerp(tip_p, 0.70)
 			var mid_poly := PackedVector2Array([base_p - side * 0.64, mid_tip, base_p + side * 0.64])
-			draw_colored_polygon(mid_poly, Color(FIRE_MID.r, FIRE_MID.g, FIRE_MID.b, 0.95 * alpha))
+			_b_polygon(mid_poly, Color(FIRE_MID.r, FIRE_MID.g, FIRE_MID.b, 0.95 * alpha))
 			if _lod_level < 2:
 				var core_tip := base_p.lerp(tip_p, 0.44)
-				draw_circle(core_tip, maxf(1.5, r * 0.16), Color(FIRE_CORE.r, FIRE_CORE.g, FIRE_CORE.b, 0.96 * alpha))
+				_b_circle(core_tip, maxf(1.5, r * 0.16), Color(FIRE_CORE.r, FIRE_CORE.g, FIRE_CORE.b, 0.96 * alpha))
 
 	# BODY_TOXIC: vivid acid-green corroded rim + continuous stream of rising toxic bubbles
 	if (mask & BODY_TOXIC) != 0:
 		var tox_c := Color(TOXIC_EDGE.r, TOXIC_EDGE.g, TOXIC_EDGE.b, 0.96 * alpha)
 		var cyan_c := Color(TOXIC_CYAN.r, TOXIC_CYAN.g, TOXIC_CYAN.b, 0.88 * alpha)
-		draw_circle(pos, r * 1.18, Color(TOXIC_EDGE.r, TOXIC_EDGE.g, TOXIC_EDGE.b, 0.16 * alpha))
+		_b_circle(pos, r * 1.18, Color(TOXIC_EDGE.r, TOXIC_EDGE.g, TOXIC_EDGE.b, 0.16 * alpha))
 		var segs := 5 if _lod_level < 2 else 3
 		for i in segs:
 			var a0 := _anim_time * 2.8 + phase + float(i) * (TAU / float(segs))
-			draw_arc(pos, r * 1.03, a0, a0 + 0.62, 5, tox_c if i % 2 == 0 else cyan_c, maxf(2.0, r * 0.19), false)
+			_b_arc(pos, r * 1.03, a0, a0 + 0.62, 5, tox_c if i % 2 == 0 else cyan_c, maxf(2.0, r * 0.19), false)
 		var bubble_count := 5 if _lod_level == 0 else (3 if _lod_level == 1 else 2)
 		for b_idx in bubble_count:
 			var bt := fposmod(_anim_time * (1.7 + float(b_idx % 3) * 0.28) + phase * 0.43 + float(b_idx) / float(bubble_count), 1.0)
@@ -778,9 +786,9 @@ func _draw_body_channel(pos: Vector2, dir: Vector2, r: float, mask: int, alpha: 
 			var ba := (1.0 - smoothstep(0.74, 1.0, bt)) * alpha
 			if ba < 0.06:
 				continue
-			draw_circle(bp, br + 0.9, Color(ink.r, ink.g, ink.b, 0.92 * ba))
-			draw_circle(bp, br, Color(TOXIC_BUBBLE.r, TOXIC_BUBBLE.g, TOXIC_BUBBLE.b, 0.96 * ba))
-			draw_circle(bp + Vector2(-br * 0.30, -br * 0.30), maxf(0.7, br * 0.32), Color(PAPER.r, PAPER.g, PAPER.b, 0.95 * ba))
+			_b_circle(bp, br + 0.9, Color(ink.r, ink.g, ink.b, 0.92 * ba))
+			_b_circle(bp, br, Color(TOXIC_BUBBLE.r, TOXIC_BUBBLE.g, TOXIC_BUBBLE.b, 0.96 * ba))
+			_b_circle(bp + Vector2(-br * 0.30, -br * 0.30), maxf(0.7, br * 0.32), Color(PAPER.r, PAPER.g, PAPER.b, 0.95 * ba))
 
 
 func _draw_deco_channel(pos: Vector2, dir: Vector2, r: float, mask: int, alpha: float, phase: float, ink: Color) -> void:
@@ -790,7 +798,7 @@ func _draw_deco_channel(pos: Vector2, dir: Vector2, r: float, mask: int, alpha: 
 	if (mask & DECO_ICE) != 0:
 		var ice_c := Color(ICE_BLUE.r, ICE_BLUE.g, ICE_BLUE.b, 0.94 * alpha)
 		var core_c := Color(ICE_CORE.r, ICE_CORE.g, ICE_CORE.b, 0.96 * alpha)
-		draw_arc(pos, r * 1.02, -2.4, -0.8, 8, ice_c, maxf(1.6, r * 0.14), false)
+		_b_arc(pos, r * 1.02, -2.4, -0.8, 8, ice_c, maxf(1.6, r * 0.14), false)
 		var crystal_count := 2 if _lod_level < 2 else 1
 		for i in crystal_count:
 			var ang := _anim_time * 3.1 + phase + float(i) * PI
@@ -802,10 +810,10 @@ func _draw_deco_channel(pos: Vector2, dir: Vector2, r: float, mask: int, alpha: 
 				cp + Vector2(0.0, cs),
 				cp + Vector2(-cs * 0.72, 0.0),
 			])
-			draw_colored_polygon(d, ice_c)
-			draw_polyline(PackedVector2Array([d[0], d[1], d[2], d[3], d[0]]), ink_a, 1.2, false)
+			_b_polygon(d, ice_c)
+			_b_polyline(PackedVector2Array([d[0], d[1], d[2], d[3], d[0]]), ink_a, 1.2, false)
 			if _lod_level == 0:
-				draw_circle(cp, cs * 0.32, core_c)
+				_b_circle(cp, cs * 0.32, core_c)
 
 	# DECO_LIGHTNING: prominent multi-segment jagged zigzag arcs + branching forks (never a straight line)
 	if (mask & DECO_LIGHTNING) != 0:
@@ -826,9 +834,9 @@ func _draw_deco_channel(pos: Vector2, dir: Vector2, r: float, mask: int, alpha: 
 					zigzag = sign_f * (0.34 + 0.14 * absf(sin(tick * 2.7 + float(s_i) * 1.7)))
 				var rad_m := 1.26 + zigzag
 				pts.append(pos + Vector2.from_angle(ang) * (r * rad_m))
-			draw_polyline(pts, ink_a, 4.0, false)
-			draw_polyline(pts, bolt_c, 2.5, false)
-			draw_polyline(pts, core_c, 1.2, false)
+			_b_polyline(pts, ink_a, 4.0, false)
+			_b_polyline(pts, bolt_c, 2.5, false)
+			_b_polyline(pts, core_c, 1.2, false)
 			# Branching fork off a middle kink
 			if _lod_level < 2 and pts.size() >= 4:
 				var branch_idx := 2 if (int(tick) + i) % 2 == 0 else 3
@@ -837,9 +845,9 @@ func _draw_deco_channel(pos: Vector2, dir: Vector2, r: float, mask: int, alpha: 
 				var b_mid := b_origin + out_d.rotated(0.45 if i == 0 else -0.45) * (r * 0.42)
 				var b_tip := b_mid + out_d.rotated(-0.35 if i == 0 else 0.35) * (r * 0.34)
 				var fork := PackedVector2Array([b_origin, b_mid, b_tip])
-				draw_polyline(fork, ink_a, 2.8, false)
-				draw_polyline(fork, bolt_c, 1.7, false)
-				draw_polyline(fork, core_c, 0.85, false)
+				_b_polyline(fork, ink_a, 2.8, false)
+				_b_polyline(fork, bolt_c, 1.7, false)
+				_b_polyline(fork, core_c, 0.85, false)
 
 	# DECO_CHARM: multiple varied-size magenta/pink pixel hearts continuously floating up & fading
 	if (mask & DECO_CHARM) != 0:
@@ -862,12 +870,12 @@ func _draw_deco_channel(pos: Vector2, dir: Vector2, r: float, mask: int, alpha: 
 				hp + Vector2(hs * 0.95, -hs * 0.15),
 			])
 			var fill_c := CHARM_PINK if h_idx % 2 == 0 else CHARM_LIGHT
-			draw_colored_polygon(heart, Color(fill_c.r, fill_c.g, fill_c.b, 0.96 * ha))
+			_b_polygon(heart, Color(fill_c.r, fill_c.g, fill_c.b, 0.96 * ha))
 			var outline := heart.duplicate()
 			outline.append(heart[0])
-			draw_polyline(outline, Color(ink.r, ink.g, ink.b, 0.90 * ha), 1.3, false)
+			_b_polyline(outline, Color(ink.r, ink.g, ink.b, 0.90 * ha), 1.3, false)
 			if _lod_level == 0:
-				draw_circle(hp + Vector2(-hs * 0.34, -hs * 0.32), maxf(0.7, hs * 0.20), Color(PAPER.r, PAPER.g, PAPER.b, 0.92 * ha))
+				_b_circle(hp + Vector2(-hs * 0.34, -hs * 0.32), maxf(0.7, hs * 0.20), Color(PAPER.r, PAPER.g, PAPER.b, 0.92 * ha))
 
 	# DECO_FRAGILE: cross-hair highlight removed per user feedback; bleeding triggers on enemy hit.
 
@@ -883,7 +891,7 @@ func _draw_field_channel(pos: Vector2, r: float, mask: int, alpha: float, phase:
 		var step := TAU / float(segs)
 		for i in segs:
 			var a0 := float(i) * step + _anim_time * 0.8
-			draw_arc(pos, rr, a0, a0 + step * 0.48, 3, gc, 1.8, false)
+			_b_arc(pos, rr, a0, a0 + step * 0.48, 3, gc, 1.8, false)
 
 	# FIELD_REPEL (10 force_repel): smooth radial gradient pulse ring (WebGL2-batched, zero AA overhead)
 	if (mask & FIELD_REPEL) != 0:
@@ -899,12 +907,12 @@ func _draw_field_channel(pos: Vector2, r: float, mask: int, alpha: float, phase:
 			if fa2 <= 0.02:
 				continue
 			# Merged soft radial aura band (replaces 2 separate AA bands with 1 wider soft halo)
-			draw_arc(pos, rr2, 0.0, TAU, segs, Color(REPEL_CYAN.r, REPEL_CYAN.g, REPEL_CYAN.b, fa2 * 0.22), maxf(5.2, r * 0.64), false)
+			_b_arc(pos, rr2, 0.0, TAU, segs, Color(REPEL_CYAN.r, REPEL_CYAN.g, REPEL_CYAN.b, fa2 * 0.22), maxf(5.2, r * 0.64), false)
 			# Smooth main force-field ring
-			draw_arc(pos, rr2, 0.0, TAU, segs, Color(REPEL_CYAN.r, REPEL_CYAN.g, REPEL_CYAN.b, fa2 * 0.74), maxf(2.0, r * 0.21), false)
+			_b_arc(pos, rr2, 0.0, TAU, segs, Color(REPEL_CYAN.r, REPEL_CYAN.g, REPEL_CYAN.b, fa2 * 0.74), maxf(2.0, r * 0.21), false)
 			# Bright translucent leading-edge highlight (LOD0/1)
 			if _lod_level < 2:
-				draw_arc(pos, rr2 * 1.02, 0.0, TAU, segs, Color(hi_col.r, hi_col.g, hi_col.b, fa2 * 0.62), maxf(1.0, r * 0.09), false)
+				_b_arc(pos, rr2 * 1.02, 0.0, TAU, segs, Color(hi_col.r, hi_col.g, hi_col.b, fa2 * 0.62), maxf(1.0, r * 0.09), false)
 
 	# FIELD_VORTEX (11 force_vortex): batched gradient spiral ribbons + gravitational-lens space warp
 	if (mask & FIELD_VORTEX) != 0:
@@ -914,9 +922,9 @@ func _draw_field_channel(pos: Vector2, r: float, mask: int, alpha: float, phase:
 		var refract_hi := Color(0.84, 0.86, 1.0, 1.0)
 
 		# 1. Soft dark-violet gravitational-lens warp field
-		draw_circle(pos, r * 2.38, warp_dark)
+		_b_circle(pos, r * 2.38, warp_dark)
 		if _lod_level < 2:
-			draw_circle(pos, r * 1.56, warp_core)
+			_b_circle(pos, r * 1.56, warp_core)
 
 		# 2. Inward-pulling space-distortion refraction ripples (gently warped closed rings)
 		var ripple_count := 2 if _lod_level == 0 else 1
@@ -935,12 +943,12 @@ func _draw_field_channel(pos: Vector2, r: float, mask: int, alpha: float, phase:
 				var a := float(pi) * inv_pts
 				var lens_mod := 1.0 + 0.095 * sin(a * 3.0 - base_a * 1.35) + 0.045 * cos(a * 2.0 + base_a * 0.9)
 				poly[pi] = pos + Vector2.from_angle(a) * (pull_r * lens_mod)
-			draw_polyline(poly, Color(VORTEX_PLUM.r, VORTEX_PLUM.g, VORTEX_PLUM.b, ra * 0.24), maxf(3.0, r * 0.34), false)
-			draw_polyline(poly, Color(refract_hi.r, refract_hi.g, refract_hi.b, ra * 0.48), maxf(1.1, r * 0.11), false)
+			_b_polyline(poly, Color(VORTEX_PLUM.r, VORTEX_PLUM.g, VORTEX_PLUM.b, ra * 0.24), maxf(3.0, r * 0.34), false)
+			_b_polyline(poly, Color(refract_hi.r, refract_hi.g, refract_hi.b, ra * 0.48), maxf(1.1, r * 0.11), false)
 
 		# 3. Inner micro-refraction lensing ring hugging the vortex core
 		var lens_pulse := 1.0 + 0.06 * sin(_anim_time * 7.5 + phase)
-		draw_arc(pos, r * 1.14 * lens_pulse, 0.0, TAU, ring_pts, Color(refract_hi.r, refract_hi.g, refract_hi.b, 0.54 * alpha), maxf(1.2, r * 0.12), false)
+		_b_arc(pos, r * 1.14 * lens_pulse, 0.0, TAU, ring_pts, Color(refract_hi.r, refract_hi.g, refract_hi.b, 0.54 * alpha), maxf(1.2, r * 0.12), false)
 
 		# 4. Batched smooth gradient spiral flow ribbons (draw_polyline_colors: ~12x fewer draw calls)
 		var arm_count := 3 if _lod_level < 2 else 2
@@ -967,11 +975,11 @@ func _draw_field_channel(pos: Vector2, r: float, mask: int, alpha: float, phase:
 				aura_cols[k] = Color(VORTEX_PLUM.r, VORTEX_PLUM.g, VORTEX_PLUM.b, seg_a * 0.26)
 				var rib_c := VORTEX_PLUM.lerp(VORTEX_LIGHT, u * 0.65)
 				rib_cols[k] = Color(rib_c.r, rib_c.g, rib_c.b, seg_a * 0.80)
-			draw_polyline_colors(pts, aura_cols, aura_w, false)
-			draw_polyline_colors(pts, rib_cols, rib_w, false)
+			_b_polyline_colors(pts, aura_cols, aura_w, false)
+			_b_polyline_colors(pts, rib_cols, rib_w, false)
 			if _lod_level == 0 and steps_per_arm >= 4:
 				var fil_pts := pts.slice(steps_per_arm / 3)
-				draw_polyline(fil_pts, Color(fil_col.r, fil_col.g, fil_col.b, 0.56 * alpha), fil_w, false)
+				_b_polyline(fil_pts, Color(fil_col.r, fil_col.g, fil_col.b, 0.56 * alpha), fil_w, false)
 
 func _draw_shape_channel(pos: Vector2, dir: Vector2, r: float, mask: int, alpha: float, phase: float, primary: Color, urgency: float, fuse_ratio: float, ink: Color) -> void:
 	var ink_a := Color(ink.r, ink.g, ink.b, 0.92 * alpha)
@@ -983,14 +991,14 @@ func _draw_shape_channel(pos: Vector2, dir: Vector2, r: float, mask: int, alpha:
 	# SHAPE_HOMING (13 kin_homing): bright fluorescent purple aura + glowing directional chevron
 	if (mask & SHAPE_HOMING) != 0:
 		var pulse := 0.86 + 0.16 * sin(_anim_time * 12.0 + phase)
-		draw_circle(pos, r * 1.52 * pulse, Color(HOMING_GLOW.r, HOMING_GLOW.g, HOMING_GLOW.b, 0.24 * alpha))
+		_b_circle(pos, r * 1.52 * pulse, Color(HOMING_GLOW.r, HOMING_GLOW.g, HOMING_GLOW.b, 0.24 * alpha))
 		var nose := pos + dir * (r * 1.44)
 		var wing_l := pos + dir * (r * 0.96) - perp * (r * 0.44)
 		var wing_r := pos + dir * (r * 0.96) + perp * (r * 0.44)
 		var chev := PackedVector2Array([wing_l, nose, wing_r])
-		draw_polyline(chev, Color(HOMING_PURPLE.r, HOMING_PURPLE.g, HOMING_PURPLE.b, 0.88 * alpha), 3.4, false)
-		draw_polyline(chev, Color(HOMING_GLOW.r, HOMING_GLOW.g, HOMING_GLOW.b, 0.96 * alpha), 1.8, false)
-		draw_polyline(chev, Color(PAPER.r, PAPER.g, PAPER.b, 0.92 * alpha), 0.9, false)
+		_b_polyline(chev, Color(HOMING_PURPLE.r, HOMING_PURPLE.g, HOMING_PURPLE.b, 0.88 * alpha), 3.4, false)
+		_b_polyline(chev, Color(HOMING_GLOW.r, HOMING_GLOW.g, HOMING_GLOW.b, 0.96 * alpha), 1.8, false)
+		_b_polyline(chev, Color(PAPER.r, PAPER.g, PAPER.b, 0.92 * alpha), 0.9, false)
 
 	# SHAPE_PRESSURE (14 geo_compress / grow): compact high-pressure white core with rapid micro-jitter
 	if (mask & SHAPE_PRESSURE) != 0:
@@ -998,8 +1006,8 @@ func _draw_shape_channel(pos: Vector2, dir: Vector2, r: float, mask: int, alpha:
 		var jy := cos(_anim_time * 37.0 + phase * 1.3) * maxf(0.6, r * 0.09)
 		var cp := pos + Vector2(jx, jy)
 		var cr := maxf(1.8, r * 0.30)
-		draw_circle(cp, cr + 0.9, ink_a)
-		draw_circle(cp, cr, Color(1.0, 1.0, 1.0, 0.96 * alpha))
+		_b_circle(cp, cr + 0.9, ink_a)
+		_b_circle(cp, cr, Color(1.0, 1.0, 1.0, 0.96 * alpha))
 
 	# SHAPE_TIMED_BOMB (15 dmg_delayed_detonate): black bomb body (in shader) + burning top fuse
 	# that shortens with fuse_ratio + flickering orange-white sparks at the burning tip!
@@ -1007,7 +1015,7 @@ func _draw_shape_channel(pos: Vector2, dir: Vector2, r: float, mask: int, alpha:
 		var cap_p := pos + Vector2(0.0, -r * 0.90)
 		var cap_w := maxf(3.0, r * 0.46)
 		var cap_h := maxf(2.0, r * 0.24)
-		draw_rect(Rect2(cap_p - Vector2(cap_w * 0.5, cap_h * 0.8), Vector2(cap_w, cap_h)), ink_a, true)
+		_b_rect(Rect2(cap_p - Vector2(cap_w * 0.5, cap_h * 0.8), Vector2(cap_w, cap_h)), ink_a, true)
 		var fr := clampf(fuse_ratio, 0.0, 1.0)
 		var max_len := maxf(7.0, r * 1.25)
 		var cur_len := max_len * maxf(fr, 0.08)
@@ -1019,22 +1027,22 @@ func _draw_shape_channel(pos: Vector2, dir: Vector2, r: float, mask: int, alpha:
 			var bend_x := sin(u * 1.65) * (r * 0.42 * fr + 1.5)
 			var pt := cap_p + Vector2(bend_x, -dist)
 			fuse_pts.append(pt)
-		draw_polyline(fuse_pts, ink_a, maxf(2.8, r * 0.24), false)
-		draw_polyline(fuse_pts, Color(FUSE_CORD.r, FUSE_CORD.g, FUSE_CORD.b, 0.96 * alpha), maxf(1.6, r * 0.14), false)
+		_b_polyline(fuse_pts, ink_a, maxf(2.8, r * 0.24), false)
+		_b_polyline(fuse_pts, Color(FUSE_CORD.r, FUSE_CORD.g, FUSE_CORD.b, 0.96 * alpha), maxf(1.6, r * 0.14), false)
 		# Burning spark burst at the fuse tip
 		var tip := fuse_pts[fuse_pts.size() - 1]
 		var spark_freq := lerpf(16.0, 34.0, 1.0 - fr)
 		var spark_pulse := 0.78 + 0.36 * sin(_anim_time * spark_freq + phase)
 		var sr := maxf(2.6, r * (0.28 + 0.14 * (1.0 - fr))) * spark_pulse
-		draw_circle(tip, sr * 1.45, Color(BOMB_RED.r, BOMB_RED.g, BOMB_RED.b, 0.55 * alpha))
-		draw_circle(tip, sr * 0.92, Color(BOMB_SPARK.r, BOMB_SPARK.g, BOMB_SPARK.b, 0.96 * alpha))
-		draw_circle(tip, sr * 0.45, Color(1.0, 1.0, 1.0, 0.98 * alpha))
+		_b_circle(tip, sr * 1.45, Color(BOMB_RED.r, BOMB_RED.g, BOMB_RED.b, 0.55 * alpha))
+		_b_circle(tip, sr * 0.92, Color(BOMB_SPARK.r, BOMB_SPARK.g, BOMB_SPARK.b, 0.96 * alpha))
+		_b_circle(tip, sr * 0.45, Color(1.0, 1.0, 1.0, 0.98 * alpha))
 		var ray_n := 4 if _lod_level < 2 else 2
 		var ray_a0 := _anim_time * 18.0 + phase
 		for ri in ray_n:
 			var ra := ray_a0 + float(ri) * (TAU / float(ray_n))
 			var rp := tip + Vector2.from_angle(ra) * (sr * 1.65)
-			draw_line(tip, rp, Color(BOMB_SPARK.r, BOMB_SPARK.g, BOMB_SPARK.b, 0.92 * alpha), 1.4, false)
+			_b_line(tip, rp, Color(BOMB_SPARK.r, BOMB_SPARK.g, BOMB_SPARK.b, 0.92 * alpha), 1.4, false)
 
 
 func _draw_hit_fx_pool(ink: Color) -> void:
@@ -1060,7 +1068,7 @@ func _draw_hit_fx_pool(ink: Color) -> void:
 		# 1. FX_FIRE: persistent burning flames + rising glowing embers
 		if (flags & FX_FIRE) != 0:
 			var r_f := 16.0 * sc
-			draw_circle(pos + Vector2(0.0, -4.0 * sc), r_f * (1.15 - 0.35 * t), Color(FIRE_GLOW.r, FIRE_GLOW.g, FIRE_GLOW.b, 0.28 * fade))
+			_b_circle(pos + Vector2(0.0, -4.0 * sc), r_f * (1.15 - 0.35 * t), Color(FIRE_GLOW.r, FIRE_GLOW.g, FIRE_GLOW.b, 0.28 * fade))
 			var flames := 5 if _lod_level < 2 else 3
 			for i in flames:
 				var fx_off := (float(i) - float(flames - 1) * 0.5) * 5.2 * sc
@@ -1070,19 +1078,19 @@ func _draw_hit_fx_pool(ink: Color) -> void:
 				var sway := sin(_anim_time * 20.0 + phase + float(i) * 2.1) * 3.5 * sc
 				var tip_p := base_p + Vector2(sway, -h_len)
 				var sw := 3.8 * sc * (1.0 - t * 0.35)
-				draw_colored_polygon(PackedVector2Array([base_p + Vector2(-sw, 0), tip_p, base_p + Vector2(sw, 0)]), Color(FIRE_OUTER.r, FIRE_OUTER.g, FIRE_OUTER.b, 0.92 * fade))
-				draw_colored_polygon(PackedVector2Array([base_p + Vector2(-sw * 0.55, 0), base_p.lerp(tip_p, 0.62), base_p + Vector2(sw * 0.55, 0)]), Color(FIRE_CORE.r, FIRE_CORE.g, FIRE_CORE.b, 0.95 * fade))
+				_b_polygon(PackedVector2Array([base_p + Vector2(-sw, 0), tip_p, base_p + Vector2(sw, 0)]), Color(FIRE_OUTER.r, FIRE_OUTER.g, FIRE_OUTER.b, 0.92 * fade))
+				_b_polygon(PackedVector2Array([base_p + Vector2(-sw * 0.55, 0), base_p.lerp(tip_p, 0.62), base_p + Vector2(sw * 0.55, 0)]), Color(FIRE_CORE.r, FIRE_CORE.g, FIRE_CORE.b, 0.95 * fade))
 			# Rising embers
 			var embers := 5 if _lod_level == 0 else 3
 			for ei in embers:
 				var ex := sin(phase + float(ei) * 2.4) * (10.0 + 14.0 * t) * sc
 				var ey := -(6.0 + 28.0 * t + float(ei % 3) * 6.0 * t) * sc
-				draw_circle(pos + Vector2(ex, ey), maxf(1.2, 2.2 * sc * (1.0 - t * 0.6)), Color(FIRE_CORE.r, FIRE_CORE.g, FIRE_CORE.b, 0.95 * fade))
+				_b_circle(pos + Vector2(ex, ey), maxf(1.2, 2.2 * sc * (1.0 - t * 0.6)), Color(FIRE_CORE.r, FIRE_CORE.g, FIRE_CORE.b, 0.95 * fade))
 
 		# 2. FX_POISON: toxic splash droplets + rising popping poison bubbles
 		if (flags & FX_POISON) != 0:
 			var r_p := 18.0 * sc
-			draw_arc(pos, r_p * (0.45 + 0.95 * t), 0.0, TAU, 14, Color(TOXIC_EDGE.r, TOXIC_EDGE.g, TOXIC_EDGE.b, 0.85 * fade), 2.4 * sc, false)
+			_b_arc(pos, r_p * (0.45 + 0.95 * t), 0.0, TAU, 14, Color(TOXIC_EDGE.r, TOXIC_EDGE.g, TOXIC_EDGE.b, 0.85 * fade), 2.4 * sc, false)
 			var bubbles := 6 if _lod_level < 2 else 3
 			for bi in bubbles:
 				var ba := phase + float(bi) * (TAU / float(bubbles))
@@ -1090,17 +1098,17 @@ func _draw_hit_fx_pool(ink: Color) -> void:
 				var by := (sin(ba) * 6.0 - 22.0 * t - float(bi % 3) * 5.0 * t) * sc
 				var bp := pos + Vector2(bx, by)
 				var br := maxf(1.8, (3.4 + float(bi % 2) * 1.4) * sc * (1.0 - t * 0.35))
-				draw_circle(bp, br + 0.9, Color(ink.r, ink.g, ink.b, 0.90 * fade))
-				draw_circle(bp, br, Color(TOXIC_BUBBLE.r, TOXIC_BUBBLE.g, TOXIC_BUBBLE.b, 0.96 * fade))
-				draw_circle(bp + Vector2(-br * 0.28, -br * 0.28), maxf(0.7, br * 0.30), Color(PAPER.r, PAPER.g, PAPER.b, 0.95 * fade))
+				_b_circle(bp, br + 0.9, Color(ink.r, ink.g, ink.b, 0.90 * fade))
+				_b_circle(bp, br, Color(TOXIC_BUBBLE.r, TOXIC_BUBBLE.g, TOXIC_BUBBLE.b, 0.96 * fade))
+				_b_circle(bp + Vector2(-br * 0.28, -br * 0.28), maxf(0.7, br * 0.30), Color(PAPER.r, PAPER.g, PAPER.b, 0.95 * fade))
 
 		# 3. FX_ICE: frost burst — flying sharp ice crystal shards + shatter ring + cold-white flash
 		if (flags & FX_ICE) != 0:
 			var r_i := 24.0 * sc
 			if t < 0.35:
 				var flash_a := (1.0 - t / 0.35) * 0.90
-				draw_circle(pos, r_i * (0.45 + t * 0.9), Color(ICE_CORE.r, ICE_CORE.g, ICE_CORE.b, flash_a))
-			draw_arc(pos, r_i * (0.35 + 1.05 * t), 0.0, TAU, 16, Color(ICE_BLUE.r, ICE_BLUE.g, ICE_BLUE.b, 0.92 * fade), 2.8 * sc * (1.0 - t * 0.4), false)
+				_b_circle(pos, r_i * (0.45 + t * 0.9), Color(ICE_CORE.r, ICE_CORE.g, ICE_CORE.b, flash_a))
+			_b_arc(pos, r_i * (0.35 + 1.05 * t), 0.0, TAU, 16, Color(ICE_BLUE.r, ICE_BLUE.g, ICE_BLUE.b, 0.92 * fade), 2.8 * sc * (1.0 - t * 0.4), false)
 			var shards := 7 if _lod_level < 2 else 4
 			for si in shards:
 				var sa := phase + float(si) * (TAU / float(shards)) + 0.2
@@ -1111,9 +1119,9 @@ func _draw_hit_fx_pool(ink: Color) -> void:
 				var sl := (6.5 + float(si % 2) * 2.5) * sc * (1.0 - t * 0.35)
 				var sw := sl * 0.42
 				var shard := PackedVector2Array([sc_p + sd * sl, sc_p + sp * sw, sc_p - sd * (sl * 0.6), sc_p - sp * sw])
-				draw_colored_polygon(shard, Color(ICE_BLUE.r, ICE_BLUE.g, ICE_BLUE.b, 0.95 * fade))
-				draw_polyline(PackedVector2Array([shard[0], shard[1], shard[2], shard[3], shard[0]]), Color(ink.r, ink.g, ink.b, 0.88 * fade), 1.2, false)
-				draw_circle(sc_p, maxf(1.0, sw * 0.55), Color(ICE_CORE.r, ICE_CORE.g, ICE_CORE.b, 0.96 * fade))
+				_b_polygon(shard, Color(ICE_BLUE.r, ICE_BLUE.g, ICE_BLUE.b, 0.95 * fade))
+				_b_polyline(PackedVector2Array([shard[0], shard[1], shard[2], shard[3], shard[0]]), Color(ink.r, ink.g, ink.b, 0.88 * fade), 1.2, false)
+				_b_circle(sc_p, maxf(1.0, sw * 0.55), Color(ICE_CORE.r, ICE_CORE.g, ICE_CORE.b, 0.96 * fade))
 
 		# 4. FX_FRAGILE: bleeding effect — crimson blood spray + heavy downward dripping blood drops
 		if (flags & FX_FRAGILE) != 0:
@@ -1125,12 +1133,12 @@ func _draw_hit_fx_pool(ink: Color) -> void:
 				var dp := pos + base_v * t + 0.5 * grav * t * t
 				var dr := maxf(1.6, (2.6 + float(di % 3) * 0.9) * sc * (1.0 - t * 0.35))
 				var bc := BLOOD_RED if di % 2 == 0 else BLOOD_DARK
-				draw_circle(dp, dr + 0.7, Color(ink.r, ink.g, ink.b, 0.82 * fade))
-				draw_circle(dp, dr, Color(bc.r, bc.g, bc.b, 0.96 * fade))
+				_b_circle(dp, dr + 0.7, Color(ink.r, ink.g, ink.b, 0.82 * fade))
+				_b_circle(dp, dr, Color(bc.r, bc.g, bc.b, 0.96 * fade))
 				# Trailing bleed streak on downward drops
 				if di % 2 == 0 and t > 0.12:
 					var tail := dp - (base_v + grav * t).normalized() * (dr * 2.0)
-					draw_line(dp, tail, Color(BLOOD_RED.r, BLOOD_RED.g, BLOOD_RED.b, 0.75 * fade), maxf(1.2, dr * 0.8), false)
+					_b_line(dp, tail, Color(BLOOD_RED.r, BLOOD_RED.g, BLOOD_RED.b, 0.75 * fade), maxf(1.2, dr * 0.8), false)
 
 		# 5. FX_BOMB: chaotic, exaggerated asymmetric blast — jagged starburst + offset fireballs + billowing smoke + flying char debris
 		if (flags & FX_BOMB) != 0:
@@ -1150,8 +1158,8 @@ func _draw_hit_fx_pool(ink: Color) -> void:
 					star_pts.append(pos + Vector2.from_angle(sa) * rr)
 				var closed_star := star_pts.duplicate()
 				closed_star.append(star_pts[0])
-				draw_polyline(closed_star, Color(ink.r, ink.g, ink.b, wave_a * 0.72), maxf(2.6, 4.4 * sc * (1.0 - t)), false)
-				draw_polyline(closed_star, Color(BOMB_RED.r, BOMB_RED.g, BOMB_RED.b, wave_a), maxf(1.8, 3.0 * sc * (1.0 - t * 0.7)), false)
+				_b_polyline(closed_star, Color(ink.r, ink.g, ink.b, wave_a * 0.72), maxf(2.6, 4.4 * sc * (1.0 - t)), false)
+				_b_polyline(closed_star, Color(BOMB_RED.r, BOMB_RED.g, BOMB_RED.b, wave_a), maxf(1.8, 3.0 * sc * (1.0 - t * 0.7)), false)
 
 			# 5b. Billowing irregular dark-black smoke clouds rolling outward & upward
 			var smokes := 8 if _lod_level == 0 else (6 if _lod_level == 1 else 4)
@@ -1163,8 +1171,8 @@ func _draw_hit_fx_pool(ink: Color) -> void:
 				var sr := (7.5 + 8.5 * pow(t, 0.6) + 3.0 * absf(sm_h)) * sc
 				var sm_a := smoothstep(0.03, 0.16, t) * (1.0 - smoothstep(0.55, 1.0, t)) * 0.84
 				if sm_a > 0.02:
-					draw_circle(sp, sr + 1.4 * sc, Color(ink.r, ink.g, ink.b, sm_a * 0.65))
-					draw_circle(sp, sr, Color(BOMB_SMOKE.r, BOMB_SMOKE.g, BOMB_SMOKE.b, sm_a))
+					_b_circle(sp, sr + 1.4 * sc, Color(ink.r, ink.g, ink.b, sm_a * 0.65))
+					_b_circle(sp, sr, Color(BOMB_SMOKE.r, BOMB_SMOKE.g, BOMB_SMOKE.b, sm_a))
 
 			# 5c. Multi-lobe asymmetric chaotic fireballs (staggered crimson -> blazing orange -> white-hot flash)
 			if t < 0.62:
@@ -1176,12 +1184,12 @@ func _draw_hit_fx_pool(ink: Color) -> void:
 					var l_off := r_b * (0.14 + 0.34 * absf(lh)) * burst_pop
 					var lp_c := pos + Vector2.from_angle(la) * l_off
 					var lr := r_b * (0.28 + 0.20 * absf(cos(phase + float(li) * 3.3))) * (0.55 + 0.62 * burst_pop) * (1.0 - t * 0.45)
-					draw_circle(lp_c, lr + 1.6 * sc, Color(ink.r, ink.g, ink.b, fire_a * 0.72))
-					draw_circle(lp_c, lr, Color(BOMB_RED.r, BOMB_RED.g, BOMB_RED.b, fire_a * 0.94))
-					draw_circle(lp_c + Vector2(lh * 2.5, -1.8) * sc, lr * 0.72, Color(FIRE_MID.r, FIRE_MID.g, FIRE_MID.b, fire_a * 0.96))
+					_b_circle(lp_c, lr + 1.6 * sc, Color(ink.r, ink.g, ink.b, fire_a * 0.72))
+					_b_circle(lp_c, lr, Color(BOMB_RED.r, BOMB_RED.g, BOMB_RED.b, fire_a * 0.94))
+					_b_circle(lp_c + Vector2(lh * 2.5, -1.8) * sc, lr * 0.72, Color(FIRE_MID.r, FIRE_MID.g, FIRE_MID.b, fire_a * 0.96))
 					if t < 0.34:
 						var hot_a := (1.0 - t / 0.34) * 0.98
-						draw_circle(lp_c, lr * 0.44, Color(1.0, 0.98, 0.86, hot_a))
+						_b_circle(lp_c, lr * 0.44, Color(1.0, 0.98, 0.86, hot_a))
 
 			# 5d. High-speed chaotic flying sparks + tumbling black char/debris chunks
 			var debris := 13 if _lod_level == 0 else (9 if _lod_level == 1 else 6)
@@ -1195,13 +1203,13 @@ func _draw_hit_fx_pool(ink: Color) -> void:
 				if di % 3 == 0:
 					# Tumbling black-outlined charred debris chunk
 					var csz := maxf(2.2, (3.6 + 2.0 * absf(dh)) * sc * (1.0 - t * 0.4))
-					draw_rect(Rect2(dp - Vector2(csz * 0.65, csz * 0.65), Vector2(csz * 1.3, csz * 1.3)), Color(ink.r, ink.g, ink.b, 0.92 * fade), true)
-					draw_rect(Rect2(dp - Vector2(csz * 0.42, csz * 0.42), Vector2(csz * 0.84, csz * 0.84)), Color(BOMB_SMOKE.r, BOMB_SMOKE.g, BOMB_SMOKE.b, 0.95 * fade), true)
+					_b_rect(Rect2(dp - Vector2(csz * 0.65, csz * 0.65), Vector2(csz * 1.3, csz * 1.3)), Color(ink.r, ink.g, ink.b, 0.92 * fade), true)
+					_b_rect(Rect2(dp - Vector2(csz * 0.42, csz * 0.42), Vector2(csz * 0.84, csz * 0.84)), Color(BOMB_SMOKE.r, BOMB_SMOKE.g, BOMB_SMOKE.b, 0.95 * fade), true)
 				else:
 					# High-speed glowing orange/white spark streak
 					var tail := dp - d_dir * (maxf(4.0, (9.5 + 5.0 * absf(dh)) * sc * (1.0 - t * 0.55)))
 					var sp_c := BOMB_SPARK if di % 2 == 0 else FIRE_CORE
-					draw_line(tail, dp, Color(sp_c.r, sp_c.g, sp_c.b, 0.96 * fade), maxf(1.5, 2.4 * sc * (1.0 - t * 0.45)), false)
+					_b_line(tail, dp, Color(sp_c.r, sp_c.g, sp_c.b, 0.96 * fade), maxf(1.5, 2.4 * sc * (1.0 - t * 0.45)), false)
 
 
 func _draw_scorch_marks(cull_on: bool = false, cull_rect: Rect2 = Rect2()) -> void:
@@ -1233,12 +1241,12 @@ func _draw_scorch_marks(cull_on: bool = false, cull_rect: Rect2 = Rect2()) -> vo
 			var ang := sd + float(i) * (TAU / float(lobes)) + lh * 0.45
 			var off := Vector2(cos(ang), sin(ang) * y_sq) * (r * (0.28 + 0.22 * absf(lh)))
 			var lr := r * (0.58 + 0.20 * absf(cos(sd + float(i) * 3.1)))
-			draw_circle(pos + off, lr, outer_soot)
+			_b_circle(pos + off, lr, outer_soot)
 			if _lod_level < 2:
-				draw_circle(pos + off * 0.65, lr * 0.66, mid_char)
+				_b_circle(pos + off * 0.65, lr * 0.66, mid_char)
 
 		# Charred pitch-black crater center
-		draw_circle(pos, r * 0.44, core_char)
+		_b_circle(pos, r * 0.44, core_char)
 
 		# Scattered radial soot splatters & scorch streaks around the crater
 		var splatters := 6 if _lod_level == 0 else (4 if _lod_level == 1 else 2)
@@ -1248,9 +1256,9 @@ func _draw_scorch_marks(cull_on: bool = false, cull_rect: Rect2 = Rect2()) -> vo
 			var sdir := Vector2(cos(sang), sin(sang) * y_sq)
 			var sp := pos + sdir * (r * (0.85 + 0.45 * absf(sh)))
 			var sr := maxf(1.8, r * (0.11 + 0.08 * absf(cos(sd + float(si) * 4.3))))
-			draw_circle(sp, sr, mid_char)
+			_b_circle(sp, sr, mid_char)
 			if _lod_level == 0 and si % 2 == 0:
-				draw_line(pos + sdir * (r * 0.42), sp, Color(0.06, 0.05, 0.07, 0.42 * a), maxf(1.4, sr * 0.75), false)
+				_b_line(pos + sdir * (r * 0.42), sp, Color(0.06, 0.05, 0.07, 0.42 * a), maxf(1.4, sr * 0.75), false)
 
 ## Deterministic-per-flicker-step jagged lightning bolt + 1-2 branching sub-forks between two points.
 ## Shared by BulletLiquidField (3D perspective overlay) and IFCombatEngine (2D fallback) for volt chain arcs.
@@ -1300,6 +1308,187 @@ static func build_lightning_bolt(p1: Vector2, p2: Vector2, seed_val: float, segm
 		forks.append(f_pts)
 
 	return {"main": main, "forks": forks}
+
+
+
+func _b_circle(center: Vector2, radius: float, color: Color) -> void:
+	if radius <= 0.1 or color.a <= 0.004:
+		return
+	var segs := 8 if radius <= 4.0 else (10 if radius <= 12.0 else (14 if radius <= 28.0 else 18))
+	var base := _tri_pts.size()
+	_tri_pts.append(center)
+	_tri_cols.append(color)
+	var step := TAU / float(segs)
+	for i in range(segs):
+		var a := float(i) * step
+		_tri_pts.append(center + Vector2(cos(a) * radius, sin(a) * radius))
+		_tri_cols.append(color)
+	for i in range(segs):
+		_tri_idx.append(base)
+		_tri_idx.append(base + 1 + i)
+		_tri_idx.append(base + 1 + ((i + 1) % segs))
+
+
+func _b_polygon(pts: PackedVector2Array, color: Color) -> void:
+	var n := pts.size()
+	if n < 3 or color.a <= 0.004:
+		return
+	var c := Vector2.ZERO
+	for i in range(n):
+		c += pts[i]
+	c /= float(n)
+	var base := _tri_pts.size()
+	_tri_pts.append(c)
+	_tri_cols.append(color)
+	for i in range(n):
+		_tri_pts.append(pts[i])
+		_tri_cols.append(color)
+	for i in range(n):
+		_tri_idx.append(base)
+		_tri_idx.append(base + 1 + i)
+		_tri_idx.append(base + 1 + ((i + 1) % n))
+
+
+func _b_rect(rect: Rect2, color: Color, _filled: bool = true, _w: float = -1.0) -> void:
+	if rect.size.x <= 0.0 or rect.size.y <= 0.0 or color.a <= 0.004:
+		return
+	var base := _tri_pts.size()
+	var p0 := rect.position
+	var p2 := rect.end
+	_tri_pts.append(p0)
+	_tri_pts.append(Vector2(p2.x, p0.y))
+	_tri_pts.append(p2)
+	_tri_pts.append(Vector2(p0.x, p2.y))
+	_tri_cols.append(color)
+	_tri_cols.append(color)
+	_tri_cols.append(color)
+	_tri_cols.append(color)
+	_tri_idx.append(base)
+	_tri_idx.append(base + 1)
+	_tri_idx.append(base + 2)
+	_tri_idx.append(base)
+	_tri_idx.append(base + 2)
+	_tri_idx.append(base + 3)
+
+
+func _b_line(a: Vector2, b: Vector2, color: Color, width: float = 1.0, _aa: bool = false) -> void:
+	if color.a <= 0.004:
+		return
+	var d := b - a
+	var lsq := d.length_squared()
+	if lsq < 0.0001:
+		return
+	var hw := maxf(width, 1.0) * 0.5
+	var inv_l := hw / sqrt(lsq)
+	var n := Vector2(-d.y * inv_l, d.x * inv_l)
+	var base := _tri_pts.size()
+	_tri_pts.append(a + n)
+	_tri_pts.append(b + n)
+	_tri_pts.append(b - n)
+	_tri_pts.append(a - n)
+	_tri_cols.append(color)
+	_tri_cols.append(color)
+	_tri_cols.append(color)
+	_tri_cols.append(color)
+	_tri_idx.append(base)
+	_tri_idx.append(base + 1)
+	_tri_idx.append(base + 2)
+	_tri_idx.append(base)
+	_tri_idx.append(base + 2)
+	_tri_idx.append(base + 3)
+
+
+func _b_polyline(pts: PackedVector2Array, color: Color, width: float = 1.0, _aa: bool = false) -> void:
+	var n := pts.size()
+	if n < 2 or color.a <= 0.004:
+		return
+	var hw := maxf(width, 1.0) * 0.5
+	for i in range(n - 1):
+		var a := pts[i]
+		var b := pts[i + 1]
+		var d := b - a
+		var lsq := d.length_squared()
+		if lsq < 0.0001:
+			continue
+		var inv_l := hw / sqrt(lsq)
+		var perp := Vector2(-d.y * inv_l, d.x * inv_l)
+		var base := _tri_pts.size()
+		_tri_pts.append(a + perp)
+		_tri_pts.append(b + perp)
+		_tri_pts.append(b - perp)
+		_tri_pts.append(a - perp)
+		_tri_cols.append(color)
+		_tri_cols.append(color)
+		_tri_cols.append(color)
+		_tri_cols.append(color)
+		_tri_idx.append(base)
+		_tri_idx.append(base + 1)
+		_tri_idx.append(base + 2)
+		_tri_idx.append(base)
+		_tri_idx.append(base + 2)
+		_tri_idx.append(base + 3)
+
+
+func _b_polyline_colors(pts: PackedVector2Array, cols: PackedColorArray, width: float = 1.0, _aa: bool = false) -> void:
+	var n := mini(pts.size(), cols.size())
+	if n < 2:
+		return
+	var hw := maxf(width, 1.0) * 0.5
+	for i in range(n - 1):
+		var ca := cols[i]
+		var cb := cols[i + 1]
+		if ca.a <= 0.004 and cb.a <= 0.004:
+			continue
+		var a := pts[i]
+		var b := pts[i + 1]
+		var d := b - a
+		var lsq := d.length_squared()
+		if lsq < 0.0001:
+			continue
+		var inv_l := hw / sqrt(lsq)
+		var perp := Vector2(-d.y * inv_l, d.x * inv_l)
+		var base := _tri_pts.size()
+		_tri_pts.append(a + perp)
+		_tri_pts.append(b + perp)
+		_tri_pts.append(b - perp)
+		_tri_pts.append(a - perp)
+		_tri_cols.append(ca)
+		_tri_cols.append(cb)
+		_tri_cols.append(cb)
+		_tri_cols.append(ca)
+		_tri_idx.append(base)
+		_tri_idx.append(base + 1)
+		_tri_idx.append(base + 2)
+		_tri_idx.append(base)
+		_tri_idx.append(base + 2)
+		_tri_idx.append(base + 3)
+
+
+func _b_arc(center: Vector2, radius: float, start_angle: float, end_angle: float, point_count: int, color: Color, width: float = 1.0, _aa: bool = false) -> void:
+	if radius <= 0.1 or color.a <= 0.004:
+		return
+	var segs := maxi(3, point_count - 1)
+	var hw := maxf(width, 1.0) * 0.5
+	var r_in := maxf(0.1, radius - hw)
+	var r_out := radius + hw
+	var base := _tri_pts.size()
+	var step := (end_angle - start_angle) / float(segs)
+	for i in range(segs + 1):
+		var a := start_angle + float(i) * step
+		var ca := cos(a)
+		var sa := sin(a)
+		_tri_pts.append(center + Vector2(ca * r_in, sa * r_in))
+		_tri_pts.append(center + Vector2(ca * r_out, sa * r_out))
+		_tri_cols.append(color)
+		_tri_cols.append(color)
+	for i in range(segs):
+		var v := base + i * 2
+		_tri_idx.append(v)
+		_tri_idx.append(v + 1)
+		_tri_idx.append(v + 3)
+		_tri_idx.append(v)
+		_tri_idx.append(v + 3)
+		_tri_idx.append(v + 2)
 
 
 static func draw_lightning_bolt(canvas: CanvasItem, p1: Vector2, p2: Vector2, base_w: float, alpha: float, seed_val: float) -> void:

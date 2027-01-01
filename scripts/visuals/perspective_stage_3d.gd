@@ -211,6 +211,13 @@ const BULLET_SHADOW_MAX_INSTANCES := 128
 var _mm_enemy_shadow: MultiMeshInstance3D = null
 var _mm_enemy_elite_ring: MultiMeshInstance3D = null
 var _mm_bullet_shadow: MultiMeshInstance3D = null
+const ENEMY_BATCH_THRESHOLD := 12
+const ENEMY_BATCH_MAX_INSTANCES := 160
+const ENEMY_FLASH_SPRITE_CAP := 8
+var _mm_enemy_sprite_mesh: QuadMesh = null
+var _mm_enemy_batches: Dictionary = {} # Texture2D -> MultiMeshInstance3D
+var _mm_enemy_counts: Dictionary = {} # Texture2D -> int
+var _vis_enemies_buf: Array[Enemy] = []
 var _cat_vp_accum: float = 0.0
 var _cull_valid: bool = false
 var _cull_min_x: float = -99999.0
@@ -1100,6 +1107,17 @@ func _ensure_entity_multimeshes() -> void:
 		(_mm_bullet_shadow.material_override as StandardMaterial3D).render_priority = -1
 
 
+func _get_enemy_sprite_batch(tex: Texture2D) -> MultiMeshInstance3D:
+	if _mm_enemy_batches.has(tex):
+		return _mm_enemy_batches[tex] as MultiMeshInstance3D
+	if _mm_enemy_sprite_mesh == null:
+		_mm_enemy_sprite_mesh = QuadMesh.new()
+		_mm_enemy_sprite_mesh.size = Vector2(1.0, 1.0)
+	var mmi := _make_fx_multimesh("EnemySpriteBatch_%d" % _mm_enemy_batches.size(), _mm_enemy_sprite_mesh, ENEMY_BATCH_MAX_INSTANCES, tex, false, true)
+	_mm_enemy_batches[tex] = mmi
+	return mmi
+
+
 func _sync_enemies(delta: float = 0.0) -> void:
 	_ensure_death_watch_container()
 	_ensure_entity_multimeshes()
@@ -1112,6 +1130,13 @@ func _sync_enemies(delta: float = 0.0) -> void:
 	var mm_hp_fill: MultiMesh = _mm_enemy_hp_fill.multimesh if _mm_enemy_hp_fill != null else null
 	var mm_sh: MultiMesh = _mm_enemy_shadow.multimesh if _mm_enemy_shadow != null else null
 	var mm_er: MultiMesh = _mm_enemy_elite_ring.multimesh if _mm_enemy_elite_ring != null else null
+
+	# Reset per-texture MultiMesh counters
+	for tex_k in _mm_enemy_counts.keys():
+		_mm_enemy_counts[tex_k] = 0
+
+	# Fast pre-pass to collect visible alive enemies and decide MultiMesh batching (>12 enemies)
+	_vis_enemies_buf.clear()
 	if entities_node != null and is_instance_valid(entities_node):
 		for n in entities_node.get_children():
 			if not (n is Enemy):
@@ -1124,94 +1149,169 @@ func _sync_enemies(delta: float = 0.0) -> void:
 			if not _is_pos_3d_visible_fast(px, pz, 0.8):
 				culled += 1
 				continue
-			var vis := _get_enemy_vis(idx)
-			idx += 1
-			var r := maxf(10.0, e.radius)
-			var pos := Vector3(px, 0.0, pz)
-			var spr := vis.sprite
-			if not spr.visible:
-				spr.visible = true
-			var eid := e.enemy_id
-			var is_elite := bool(e.get_meta("is_elite", false)) or e.tier == "elite"
-			var is_asleep := e.asleep
-			var mod := Color.WHITE
-			var base_s := 1.0
-			var base_off := Vector2(0.0, 30.0)
-			if not eid.is_empty():
-				var desired_tex := EnemyStageVisuals.get_texture(eid, is_elite, is_asleep)
-				if spr.texture != desired_tex:
-					spr.texture = desired_tex
-				base_s = EnemyStageVisuals.sprite_scale_for(r, desired_tex)
-				base_off = EnemyStageVisuals.sprite_offset_for(desired_tex)
-				var want_flip := e.facing_dir.x < -0.15
-				if spr.flip_h != want_flip:
-					spr.flip_h = want_flip
-				if e.is_charmed():
-					mod = Enemy.CHARM_TINT
-			else:
-				if spr.texture != _tex_enemy:
-					spr.texture = _tex_enemy
-				base_s = (r * 2.2) / 64.0
-				if spr.flip_h:
-					spr.flip_h = false
-				mod = Enemy.CHARM_TINT if e.is_charmed() else e.color
-			spr.scale = Vector3(base_s, base_s, 1.0)
-			if spr.offset != base_off:
-				spr.offset = base_off
-			vis.shadow.visible = true
-			vis.shadow.global_position = Vector3(pos.x, 0.022, pos.z)
-			var sh_s := (r * 2.1) * WORLD_SCALE
-			vis.shadow.scale = Vector3(sh_s, 1.0, sh_s)
-			vis.elite_ring.visible = is_elite
-			if is_elite:
-				var pulse := 1.0 + 0.08 * sin(_cloud_time * 5.0 + float(idx))
-				var er_s := (r * 3.1 * pulse) * WORLD_SCALE
-				vis.elite_ring.global_position = Vector3(pos.x, 0.032, pos.z)
-				vis.elite_ring.scale = Vector3(er_s, 1.0, er_s)
-				vis.elite_ring.rotation.y = _cloud_time * 0.9
+			_vis_enemies_buf.append(e)
 
-			# HP bar when damaged (batched into MultiMeshInstance3D)
-			var show_hp := e.hp < e.max_hp - 0.001 and e.max_hp > 0.0
-			if show_hp and mm_hp_bg != null and mm_hp_fill != null and hp_idx < ENEMY_HP_BAR_MAX_INSTANCES:
-				var hp_y := r * 2.4 * WORLD_SCALE + 0.14
-				var frac := clampf(e.hp / e.max_hp, 0.0, 1.0)
-				mm_hp_bg.set_instance_transform(hp_idx, Transform3D(Basis.IDENTITY, Vector3(pos.x, hp_y, pos.z)))
-				mm_hp_bg.set_instance_color(hp_idx, Color("#2e2e2e"))
-				mm_hp_fill.set_instance_transform(hp_idx, Transform3D(Basis.from_scale(Vector3(maxf(0.02, frac), 1.0, 1.0)), Vector3(pos.x - (1.0 - frac) * 0.24, hp_y + 0.005, pos.z + 0.01)))
-				mm_hp_fill.set_instance_color(hp_idx, Color("#d33a3d"))
-				hp_idx += 1
+	var use_mm_batch := _vis_enemies_buf.size() > ENEMY_BATCH_THRESHOLD
+	var flash_sprites_used := 0
 
-			_apply_enemy_locomotion(vis, e, eid, is_elite, is_asleep, r, pos, sh_s, delta)
-			_apply_enemy_hit_feedback(vis, e, mod, delta)
+	for e in _vis_enemies_buf:
+		var px := e.global_position.x * WORLD_SCALE
+		var pz := e.global_position.y * WORLD_SCALE
+		var r := maxf(10.0, e.radius)
+		var pos := Vector3(px, 0.0, pz)
+		var eid := e.enemy_id
+		var is_elite := e.tier == "elite" or (e.has_meta("is_elite") and bool(e.get_meta("is_elite")))
+		var is_asleep := e.asleep
+		var mod := Color.WHITE
+		var base_s := 1.0
+		var base_off := Vector2(0.0, 30.0)
+		var desired_tex: Texture2D = _tex_enemy
+		var want_flip := false
+		if not eid.is_empty():
+			desired_tex = EnemyStageVisuals.get_texture(eid, is_elite, is_asleep)
+			base_s = EnemyStageVisuals.sprite_scale_for(r, desired_tex)
+			base_off = EnemyStageVisuals.sprite_offset_for(desired_tex)
+			want_flip = e.facing_dir.x < -0.15
+			if e.is_charmed():
+				mod = Enemy.CHARM_TINT
+		else:
+			desired_tex = _tex_enemy
+			base_s = (r * 2.2) / 64.0
+			mod = Enemy.CHARM_TINT if e.is_charmed() else e.color
 
-			# Write batched shadow & elite ring MultiMesh instances
-			if mm_sh != null and vis.shadow.visible and sh_idx < ENEMY_SHADOW_MAX_INSTANCES:
-				mm_sh.set_instance_transform(sh_idx, Transform3D(Basis.from_scale(vis.shadow.scale), vis.shadow.global_position))
-				mm_sh.set_instance_color(sh_idx, Color(0.180, 0.180, 0.180, vis.shadow.alpha))
-				sh_idx += 1
-			if mm_er != null and vis.elite_ring.visible and er_idx < ENEMY_ELITE_RING_MAX_INSTANCES:
-				var er_basis := Basis(Vector3.UP, vis.elite_ring.rotation.y).scaled(vis.elite_ring.scale)
-				mm_er.set_instance_transform(er_idx, Transform3D(er_basis, vis.elite_ring.global_position))
-				mm_er.set_instance_color(er_idx, Color.WHITE)
-				er_idx += 1
+		var sh_s := (r * 2.1) * WORLD_SCALE
+		var id := e.get_instance_id()
+		var needs_flash := false
+		if use_mm_batch:
+			var seq: int = e._hit_seq
+			if seq > 0 and seq > int(_enemy_hit_seen_seq.get(id, 0)):
+				if flash_sprites_used < ENEMY_FLASH_SPRITE_CAP:
+					needs_flash = true
+				else:
+					_enemy_hit_seen_seq[id] = seq
+			elif _enemy_hit_fx.has(id) and flash_sprites_used < ENEMY_FLASH_SPRITE_CAP:
+				needs_flash = true
 
-			# Carrying wine bottle indicator for WineDemon (lazy-created Sprite3D)
-			var carrying: bool = (e is WineDemon) and (e as WineDemon).carrying_bottle
-			if carrying:
-				if vis.bottle == null:
-					vis.bottle = Sprite3D.new()
-					vis.bottle.texture = _tex_bottle
-					vis.bottle.pixel_size = WORLD_SCALE * 0.9
-					vis.bottle.offset = Vector2(0.0, 18.0)
-					vis.bottle.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-					vis.bottle.shaded = false
-					vis.bottle.transparent = true
-					vis.bottle.alpha_cut = SpriteBase3D.ALPHA_CUT_DISABLED
-					_entity_root.add_child(vis.bottle)
-				vis.bottle.visible = true
-				vis.bottle.global_position = Vector3(pos.x, r * 2.1 * WORLD_SCALE + 0.05, pos.z)
-			elif vis.bottle != null:
-				vis.bottle.visible = false
+		if use_mm_batch and not needs_flash and not (e is WineDemon):
+			# Fast MultiMesh batched path: 1 draw call per unique texture, zero Node3D transform churn!
+			var mmi := _get_enemy_sprite_batch(desired_tex)
+			var bi := int(_mm_enemy_counts.get(desired_tex, 0))
+			if bi < ENEMY_BATCH_MAX_INSTANCES:
+				var ph := _anim_time * 7.5 + float(id & 63) * 0.37
+				var bob := absf(sin(ph)) if not is_asleep else 0.0
+				var sy := 1.0 + 0.05 * bob
+				var sx := 1.0 - 0.03 * bob
+				var lift_px := 4.5 * bob
+				if e.has_meta("visual_lift_px"):
+					lift_px += float(e.get_meta("visual_lift_px"))
+				var tw := float(desired_tex.get_width()) if desired_tex != null else 64.0
+				var th := float(desired_tex.get_height()) if desired_tex != null else 64.0
+				var world_w := tw * WORLD_SCALE * base_s * sx
+				if want_flip:
+					world_w = -world_w
+				var world_h := th * WORLD_SCALE * base_s * sy
+				var world_y := (lift_px + base_off.y * base_s * sy) * WORLD_SCALE
+				mmi.multimesh.set_instance_transform(bi, Transform3D(Basis.from_scale(Vector3(world_w, world_h, 1.0)), Vector3(px, world_y, pz)))
+				mmi.multimesh.set_instance_color(bi, mod)
+				_mm_enemy_counts[desired_tex] = bi + 1
+				# Shadow & elite ring
+				var sh_sc := sh_s * (1.0 - 0.14 * bob)
+				if mm_sh != null and sh_idx < ENEMY_SHADOW_MAX_INSTANCES:
+					mm_sh.set_instance_transform(sh_idx, Transform3D(Basis.from_scale(Vector3(sh_sc, 1.0, sh_sc)), Vector3(px, 0.022, pz)))
+					mm_sh.set_instance_color(sh_idx, Color(0.180, 0.180, 0.180, 0.55 * (1.0 - 0.20 * bob)))
+					sh_idx += 1
+				if is_elite and mm_er != null and er_idx < ENEMY_ELITE_RING_MAX_INSTANCES:
+					var pulse := 1.0 + 0.08 * sin(_cloud_time * 5.0 + float(bi))
+					var er_s := (r * 3.1 * pulse) * WORLD_SCALE
+					var er_basis := Basis(Vector3.UP, _cloud_time * 0.9).scaled(Vector3(er_s, 1.0, er_s))
+					mm_er.set_instance_transform(er_idx, Transform3D(er_basis, Vector3(px, 0.032, pz)))
+					mm_er.set_instance_color(er_idx, Color.WHITE)
+					er_idx += 1
+				# HP bar when damaged
+				if e.hp < e.max_hp - 0.001 and e.max_hp > 0.0 and mm_hp_bg != null and mm_hp_fill != null and hp_idx < ENEMY_HP_BAR_MAX_INSTANCES:
+					var hp_y := r * 2.4 * WORLD_SCALE + 0.14
+					var frac := clampf(e.hp / e.max_hp, 0.0, 1.0)
+					mm_hp_bg.set_instance_transform(hp_idx, Transform3D(Basis.IDENTITY, Vector3(px, hp_y, pz)))
+					mm_hp_bg.set_instance_color(hp_idx, Color("#2e2e2e"))
+					mm_hp_fill.set_instance_transform(hp_idx, Transform3D(Basis.from_scale(Vector3(maxf(0.02, frac), 1.0, 1.0)), Vector3(px - (1.0 - frac) * 0.24, hp_y + 0.005, pz + 0.01)))
+					mm_hp_fill.set_instance_color(hp_idx, Color("#d33a3d"))
+					hp_idx += 1
+			continue
+
+		if needs_flash:
+			flash_sprites_used += 1
+		var vis := _get_enemy_vis(idx)
+		idx += 1
+		var spr := vis.sprite
+		if not spr.visible:
+			spr.visible = true
+		if spr.texture != desired_tex:
+			spr.texture = desired_tex
+		if spr.flip_h != want_flip:
+			spr.flip_h = want_flip
+		spr.scale = Vector3(base_s, base_s, 1.0)
+		if spr.offset != base_off:
+			spr.offset = base_off
+		vis.shadow.visible = true
+		vis.shadow.global_position = Vector3(pos.x, 0.022, pos.z)
+		vis.shadow.scale = Vector3(sh_s, 1.0, sh_s)
+		vis.elite_ring.visible = is_elite
+		if is_elite:
+			var pulse := 1.0 + 0.08 * sin(_cloud_time * 5.0 + float(idx))
+			var er_s := (r * 3.1 * pulse) * WORLD_SCALE
+			vis.elite_ring.global_position = Vector3(pos.x, 0.032, pos.z)
+			vis.elite_ring.scale = Vector3(er_s, 1.0, er_s)
+			vis.elite_ring.rotation.y = _cloud_time * 0.9
+
+		# HP bar when damaged (batched into MultiMeshInstance3D)
+		var show_hp := e.hp < e.max_hp - 0.001 and e.max_hp > 0.0
+		if show_hp and mm_hp_bg != null and mm_hp_fill != null and hp_idx < ENEMY_HP_BAR_MAX_INSTANCES:
+			var hp_y := r * 2.4 * WORLD_SCALE + 0.14
+			var frac := clampf(e.hp / e.max_hp, 0.0, 1.0)
+			mm_hp_bg.set_instance_transform(hp_idx, Transform3D(Basis.IDENTITY, Vector3(pos.x, hp_y, pos.z)))
+			mm_hp_bg.set_instance_color(hp_idx, Color("#2e2e2e"))
+			mm_hp_fill.set_instance_transform(hp_idx, Transform3D(Basis.from_scale(Vector3(maxf(0.02, frac), 1.0, 1.0)), Vector3(pos.x - (1.0 - frac) * 0.24, hp_y + 0.005, pos.z + 0.01)))
+			mm_hp_fill.set_instance_color(hp_idx, Color("#d33a3d"))
+			hp_idx += 1
+
+		_apply_enemy_locomotion(vis, e, eid, is_elite, is_asleep, r, pos, sh_s, delta)
+		_apply_enemy_hit_feedback(vis, e, mod, delta)
+
+		# Write batched shadow & elite ring MultiMesh instances
+		if mm_sh != null and vis.shadow.visible and sh_idx < ENEMY_SHADOW_MAX_INSTANCES:
+			mm_sh.set_instance_transform(sh_idx, Transform3D(Basis.from_scale(vis.shadow.scale), vis.shadow.global_position))
+			mm_sh.set_instance_color(sh_idx, Color(0.180, 0.180, 0.180, vis.shadow.alpha))
+			sh_idx += 1
+		if mm_er != null and vis.elite_ring.visible and er_idx < ENEMY_ELITE_RING_MAX_INSTANCES:
+			var er_basis := Basis(Vector3.UP, vis.elite_ring.rotation.y).scaled(vis.elite_ring.scale)
+			mm_er.set_instance_transform(er_idx, Transform3D(er_basis, vis.elite_ring.global_position))
+			mm_er.set_instance_color(er_idx, Color.WHITE)
+			er_idx += 1
+
+		# Carrying wine bottle indicator for WineDemon (lazy-created Sprite3D)
+		var carrying: bool = (e is WineDemon) and (e as WineDemon).carrying_bottle
+		if carrying:
+			if vis.bottle == null:
+				vis.bottle = Sprite3D.new()
+				vis.bottle.texture = _tex_bottle
+				vis.bottle.pixel_size = WORLD_SCALE * 0.9
+				vis.bottle.offset = Vector2(0.0, 18.0)
+				vis.bottle.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+				vis.bottle.shaded = false
+				vis.bottle.transparent = true
+				vis.bottle.alpha_cut = SpriteBase3D.ALPHA_CUT_DISABLED
+				_entity_root.add_child(vis.bottle)
+			vis.bottle.visible = true
+			vis.bottle.global_position = Vector3(pos.x, r * 2.1 * WORLD_SCALE + 0.05, pos.z)
+		elif vis.bottle != null:
+			vis.bottle.visible = false
+
+	# Finalize per-texture MultiMesh visible instance counts
+	for tex_k in _mm_enemy_batches.keys():
+		var mmi: MultiMeshInstance3D = _mm_enemy_batches[tex_k]
+		var cnt := int(_mm_enemy_counts.get(tex_k, 0))
+		mmi.multimesh.visible_instance_count = cnt
+		mmi.visible = cnt > 0
 
 	last_culled_enemies = culled
 	for i in range(idx, mini(_prev_enemy_idx, _enemy_pool.size())):
