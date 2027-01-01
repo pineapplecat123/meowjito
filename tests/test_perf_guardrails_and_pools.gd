@@ -79,25 +79,27 @@ func test_soft_bullet_caps_by_quality_and_dps_preserving_merge() -> void:
 	var eng: InfiniteFirepowerCombatEngine = fix["eng"]
 
 	GameSettings.set_quality("high")
-	assert_eq(eng.get_soft_bullet_cap(), 100, "high quality soft bullet cap = 100")
+	assert_eq(eng.get_soft_bullet_cap(), 72, "high quality soft bullet cap = 72")
 	GameSettings.set_quality("standard")
-	assert_eq(eng.get_soft_bullet_cap(), 80, "standard quality soft bullet cap = 80")
+	assert_eq(eng.get_soft_bullet_cap(), 56, "standard quality soft bullet cap = 56")
 	GameSettings.set_quality("smooth")
-	assert_eq(eng.get_soft_bullet_cap(), 60, "smooth quality soft bullet cap = 60")
+	assert_eq(eng.get_soft_bullet_cap(), 40, "smooth quality soft bullet cap = 40")
+	assert_eq(InfiniteFirepowerCombatEngine.MAX_SPAWNS_PER_FRAME, 12, "per-frame spawn cap = 12")
+	assert_lte(eng.max_recursion_depth, 2, "recursion depth capped at 2")
 
-	# Smooth quality cap = 60; spawn 75 bullets across frames and verify:
-	# - active bullet count stays <= 60
-	# - total DPS across active bullets equals 75 * base_damage (100% DPS preserved)
+	# Smooth quality cap = 40; spawn 55 bullets across frames and verify:
+	# - active bullet count stays <= 40
+	# - total DPS across active bullets equals 55 * base_damage (100% DPS preserved)
 	# - visual size boost is capped at <= +15%
 	var base_dmg := float(eng.catalog.get_item("car_linear").get("params", {}).get("base_damage", 18.0))
 	var expected_total_dmg := 0.0
-	for i in range(75):
+	for i in range(55):
 		eng._spawns_this_cast = 0
 		eng._spawns_this_frame = 0
 		eng._spawn_carrier("car_linear", Vector2(float(i), 0.0), 0.0, 0, [], [], [])
 		expected_total_dmg += base_dmg
 
-	assert_lte(eng.active_projectile_count(), 60, "smooth quality must enforce soft cap <= 60")
+	assert_lte(eng.active_projectile_count(), 40, "smooth quality must enforce soft cap <= 40")
 	assert_eq(eng.merged_overflow_count, 15, "15 overflow bullets should be merged")
 	assert_almost_eq(_total_entity_damage(eng), expected_total_dmg, 0.01, "100% of overflow bullet damage must be preserved")
 	for ent in eng._entities:
@@ -300,3 +302,63 @@ func _count_subtree_nodes(root: Node) -> int:
 	for c in root.get_children():
 		total += _count_subtree_nodes(c)
 	return total
+
+
+func test_fx_caps_by_quality_and_screen_space_culling() -> void:
+	var fix := _make_engine_fixture()
+	var eng: InfiniteFirepowerCombatEngine = fix["eng"]
+
+	GameSettings.set_quality("high")
+	assert_eq(eng.get_fx_cap(), 16, "high quality _fx_list cap = 16")
+	GameSettings.set_quality("standard")
+	assert_eq(eng.get_fx_cap(), 10, "standard quality _fx_list cap = 10")
+	GameSettings.set_quality("smooth")
+	assert_eq(eng.get_fx_cap(), 6, "smooth quality _fx_list cap = 6")
+
+	for i in range(20):
+		eng._add_fx("beam", Vector2(float(i) * 10.0, 100.0), Vector2(float(i) * 10.0 + 40.0, 140.0), 12.0, Color.WHITE, 0.5, 4.0)
+	assert_lte(eng._fx_list.size(), 6, "smooth quality must enforce _fx_list cap <= 6")
+
+	# Off-screen pure visual FX is culled by screen-space bounds
+	var culled_before := eng.culled_fx_count
+	var far_fx := eng._add_fx("ring", Vector2(99999.0, 99999.0), Vector2(99999.0, 99999.0), 32.0, Color.WHITE, 0.3, 3.0)
+	assert_true(far_fx.is_empty(), "far off-screen visual FX should be culled")
+	assert_eq(eng.culled_fx_count, culled_before + 1, "culled_fx_count increments for off-screen FX")
+
+
+func test_bullet_node_pooling_reuses_nodes_without_churn() -> void:
+	var fix := _make_engine_fixture()
+	var eng: InfiniteFirepowerCombatEngine = fix["eng"]
+	var bcont: Node2D = fix["bcont"]
+
+	for _round in range(3):
+		eng._spawns_this_cast = 0
+		eng._spawns_this_frame = 0
+		for i in range(8):
+			eng._spawn_carrier("car_linear", Vector2(float(i) * 10.0, 0.0), 0.0, 0, [], [], [])
+		eng.clear_all()
+	assert_eq(bcont.get_child_count(), 8, "Bullet nodes should be pooled and reused across waves (no unbounded churn)")
+	assert_eq(eng._bullet_node_pool.size(), 8, "all 8 recycled Bullet nodes sit in _bullet_node_pool")
+
+
+func test_enemy_damage_popup_pooling_coalescing_and_culling() -> void:
+	var root := Node2D.new()
+	add_child_autofree(root)
+	var e_on := _spawn_dummy_enemy(root, Vector2(120.0, 120.0), 5000.0)
+	var e_off := _spawn_dummy_enemy(root, Vector2(99999.0, 99999.0), 5000.0)
+
+	Enemy.popup_alloc_count = 0
+	Enemy.popup_coalesced_count = 0
+	Enemy.popup_culled_count = 0
+
+	# Rapid hits on same visible enemy coalesce into 1 pooled Label
+	for _i in range(6):
+		e_on.receive_hit(10.0, true)
+	assert_eq(Enemy.popup_alloc_count, 1, "same-enemy rapid hits allocate at most 1 pooled Label")
+	assert_eq(Enemy.popup_coalesced_count, 5, "5 rapid follow-up hits coalesce into active popup")
+
+	# Off-screen enemy damage popup is culled while damage still applies
+	var hp_before := e_off.hp
+	e_off.receive_hit(25.0, true)
+	assert_almost_eq(e_off.hp, hp_before - 25.0, 0.01, "off-screen enemy still takes full damage")
+	assert_eq(Enemy.popup_culled_count, 1, "off-screen enemy damage popup is culled")

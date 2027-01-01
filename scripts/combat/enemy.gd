@@ -76,6 +76,121 @@ var _charm_mark: Node2D
 var _hp_bar: _HpBar
 var _hp_bar_timer: float = 0.0
 var _popup_seq: int = 0
+var _hit_visual_t: float = 0.0
+const DMG_POPUP_POOL_SIZE := 24
+const DMG_POPUP_COALESCE_WINDOW := 0.18
+const DMG_POPUP_CULL_MARGIN_PX := 80.0
+static var popup_alloc_count: int = 0
+static var popup_coalesced_count: int = 0
+static var popup_culled_count: int = 0
+
+class _DamagePopupPool extends Node:
+	var labels: Array[Label] = []
+	var ages: PackedFloat32Array = PackedFloat32Array()
+	var active: PackedByteArray = PackedByteArray()
+	var amounts: PackedFloat32Array = PackedFloat32Array()
+	var owner_ids: PackedInt64Array = PackedInt64Array()
+	var starts: PackedVector2Array = PackedVector2Array()
+	var drifts: PackedVector2Array = PackedVector2Array()
+	var next_slot: int = 0
+	var active_count: int = 0
+
+	func _ready() -> void:
+		set_process(false)
+
+	func _ensure_slot(idx: int) -> Label:
+		while labels.size() <= idx:
+			var lbl := Label.new()
+			lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			lbl.z_index = 30
+			lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			UiFont.apply_to_control(lbl, 30)
+			lbl.add_theme_color_override("font_color", Color(1.0, 0.96, 0.72, 1.0))
+			lbl.add_theme_color_override("font_outline_color", Color(0.12, 0.05, 0.02, 0.95))
+			lbl.add_theme_constant_override("outline_size", 6)
+			lbl.size = Vector2(72.0, 40.0)
+			lbl.pivot_offset = lbl.size * 0.5
+			lbl.visible = false
+			var host := get_parent()
+			if host != null:
+				host.add_child(lbl)
+			else:
+				add_child(lbl)
+			labels.append(lbl)
+			ages.append(0.0)
+			active.append(0)
+			amounts.append(0.0)
+			owner_ids.append(0)
+			starts.append(Vector2.ZERO)
+			drifts.append(Vector2.ZERO)
+			Enemy.popup_alloc_count += 1
+		return labels[idx]
+
+	func show_popup(enemy_oid: int, amount: float, start_pos: Vector2, drift: Vector2) -> void:
+		for i in range(labels.size()):
+			if active[i] == 1 and owner_ids[i] == enemy_oid and ages[i] <= Enemy.DMG_POPUP_COALESCE_WINDOW:
+				amounts[i] += amount
+				ages[i] = minf(ages[i], 0.04)
+				var lbl := labels[i]
+				lbl.text = Enemy.format_damage(amounts[i])
+				lbl.scale = Vector2(1.34, 1.34)
+				Enemy.popup_coalesced_count += 1
+				return
+		var slot := -1
+		for i in range(labels.size()):
+			if active[i] == 0:
+				slot = i
+				break
+		if slot == -1:
+			if labels.size() < Enemy.DMG_POPUP_POOL_SIZE:
+				slot = labels.size()
+			else:
+				slot = next_slot % Enemy.DMG_POPUP_POOL_SIZE
+				next_slot = (next_slot + 1) % Enemy.DMG_POPUP_POOL_SIZE
+		var lbl := _ensure_slot(slot)
+		if active[slot] == 0:
+			active_count += 1
+		active[slot] = 1
+		ages[slot] = 0.0
+		amounts[slot] = amount
+		owner_ids[slot] = enemy_oid
+		starts[slot] = start_pos
+		drifts[slot] = drift
+		lbl.text = Enemy.format_damage(amount)
+		lbl.global_position = start_pos
+		lbl.scale = Vector2(0.45, 0.45)
+		lbl.modulate = Color(1.0, 1.0, 1.0, 1.0)
+		lbl.visible = true
+		set_process(true)
+
+	func _process(delta: float) -> void:
+		if active_count <= 0:
+			set_process(false)
+			return
+		var dur := Enemy.DMG_POPUP_TIME
+		var alive_now := 0
+		for i in range(labels.size()):
+			if active[i] == 0:
+				continue
+			var age := ages[i] + delta
+			ages[i] = age
+			var lbl := labels[i]
+			if age >= dur:
+				active[i] = 0
+				lbl.visible = false
+				continue
+			alive_now += 1
+			var t := clampf(age / maxf(0.01, dur), 0.0, 1.0)
+			var ease_out := 1.0 - (1.0 - t) * (1.0 - t)
+			lbl.global_position = starts[i] + drifts[i] * ease_out
+			var sc := lerpf(0.45, 1.28, minf(1.0, age / 0.10)) if age < 0.10 else lerpf(1.28, 1.0, clampf((age - 0.10) / 0.12, 0.0, 1.0))
+			lbl.scale = Vector2(sc, sc)
+			var alpha := 1.0 if t < 0.45 else clampf(1.0 - (t - 0.45) / 0.55, 0.0, 1.0)
+			lbl.modulate.a = alpha
+		active_count = alive_now
+		if active_count <= 0:
+			set_process(false)
 var _hit_tween: Tween
 var _hit_flash: float = 0.0
 var last_hit_dir: Vector2 = Vector2.ZERO
@@ -1123,43 +1238,49 @@ static func format_damage(amount: float) -> String:
 	return "%.1f" % amount
 
 
+func is_on_screen_padded(margin_px: float = DMG_POPUP_CULL_MARGIN_PX) -> bool:
+	if not is_inside_tree():
+		return true
+	var vp := get_viewport()
+	if vp == null:
+		return true
+	var rect := vp.get_visible_rect()
+	if rect.size.x <= 1.0 or rect.size.y <= 1.0:
+		return true
+	var sp := vp.get_canvas_transform() * global_position
+	return sp.x >= -margin_px and sp.x <= rect.size.x + margin_px and sp.y >= -margin_px and sp.y <= rect.size.y + margin_px
+
+
 func _spawn_damage_popup(amount: float) -> void:
 	if not is_inside_tree():
 		return
-	var lbl := Label.new()
-	lbl.text = format_damage(amount)
-	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	lbl.z_index = 30
-	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	UiFont.apply_to_control(lbl, 30)
-	lbl.add_theme_color_override("font_color", Color(1.0, 0.96, 0.72, 1.0))
-	lbl.add_theme_color_override("font_outline_color", Color(0.12, 0.05, 0.02, 0.95))
-	lbl.add_theme_constant_override("outline_size", 6)
+	if not is_on_screen_padded(DMG_POPUP_CULL_MARGIN_PX):
+		popup_culled_count += 1
+		return
 	var parent := get_parent()
 	if parent == null:
-		lbl.free()
 		return
-	parent.add_child(lbl)
-	var offsets := [0.0, -16.0, 16.0, -8.0, 8.0]
-	var ox: float = offsets[_popup_seq % offsets.size()]
+	var pool := parent.get_node_or_null("_DamagePopupPool") as _DamagePopupPool
+	if pool == null:
+		pool = _DamagePopupPool.new()
+		pool.name = "_DamagePopupPool"
+		parent.add_child(pool)
+	const OFFSETS := [0.0, -16.0, 16.0, -8.0, 8.0]
+	var ox: float = OFFSETS[_popup_seq % OFFSETS.size()]
 	_popup_seq += 1
-	lbl.size = Vector2(72.0, 40.0)
-	lbl.pivot_offset = lbl.size * 0.5
 	var start := global_position + Vector2(ox - 36.0, -radius - HP_BAR_GAP - HP_BAR_HEIGHT - 52.0)
-	lbl.global_position = start
-	lbl.scale = Vector2(0.45, 0.45)
 	var drift := Vector2(ox * 0.35, -DMG_POPUP_RISE - 12.0)
-	var tw := lbl.create_tween()
-	tw.set_parallel(true)
-	tw.tween_property(lbl, "scale", Vector2(1.28, 1.28), 0.10).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	tw.tween_property(lbl, "global_position", start + drift, DMG_POPUP_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	tw.tween_property(lbl, "modulate:a", 0.0, DMG_POPUP_TIME * 0.55).set_delay(DMG_POPUP_TIME * 0.45).set_ease(Tween.EASE_IN)
-	tw.chain().tween_callback(lbl.queue_free)
+	pool.show_popup(get_instance_id(), amount, start, drift)
 
 
 func _tick_status(delta: float) -> void:
 	_tick_hp_bar(delta)
+	if _hit_visual_t > 0.0:
+		_hit_visual_t = maxf(0.0, _hit_visual_t - delta)
+		if _visual != null and _visual.visible:
+			var k := _hit_visual_t / 0.18
+			_visual.color = _base_display_color().lerp(Color(1.0, 1.0, 1.0, 1.0), k)
+			_visual.scale = Vector2.ONE.lerp(Vector2(1.32, 0.70), k)
 	if _slow_timer > 0.0:
 		_slow_timer = maxf(0.0, _slow_timer - delta)
 		if _slow_timer <= 0.0:
@@ -1256,18 +1377,14 @@ func receive_hit(amount: float, show_popup: bool = true, hit_dir: Vector2 = Vect
 func _play_hit_feedback() -> void:
 	_hit_flash = 1.0
 	_body_squash = Vector2(1.28, 0.74)
-	queue_redraw()
+	if visible:
+		queue_redraw()
 	if _visual == null or not _visual.visible:
 		return
 	_visual.pivot_offset = _visual.size * 0.5
-	if _hit_tween != null and _hit_tween.is_valid():
-		_hit_tween.kill()
 	_visual.color = Color(1.0, 1.0, 1.0, 1.0)
 	_visual.scale = Vector2(1.32, 0.70)
-	_hit_tween = create_tween()
-	_hit_tween.set_parallel(true)
-	_hit_tween.tween_property(_visual, "color", _base_display_color(), 0.16).set_ease(Tween.EASE_OUT)
-	_hit_tween.tween_property(_visual, "scale", Vector2.ONE, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_hit_visual_t = 0.18
 
 
 func _try_contact_damage() -> void:

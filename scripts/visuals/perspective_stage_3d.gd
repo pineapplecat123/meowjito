@@ -173,14 +173,22 @@ class CloudSlot3D:
 	var scale0: float = 1.0
 
 
+class _VisualTransformProxy:
+	var visible: bool = false
+	var global_position: Vector3 = Vector3.ZERO
+	var scale: Vector3 = Vector3.ONE
+	var rotation: Vector3 = Vector3.ZERO
+	var alpha: float = 0.55
+
+
 class EnemyVis3D:
 	var sprite: Sprite3D
 	var flash_mat: ShaderMaterial
-	var shadow: MeshInstance3D
-	var shadow_mat: StandardMaterial3D
-	var elite_ring: MeshInstance3D
-	# hp_bg & hp_fill consolidated into _mm_enemy_hp_bg / _mm_enemy_hp_fill MultiMeshInstance3D
-	var bottle: Sprite3D
+	var shadow: _VisualTransformProxy
+	var shadow_mat: StandardMaterial3D = null
+	var elite_ring: _VisualTransformProxy
+	# hp_bg, hp_fill, shadow & elite_ring consolidated into MultiMeshInstance3D batches
+	var bottle: Sprite3D = null
 	var last_tex: Texture2D = null
 	var last_mod: Color = Color(-1.0, -1.0, -1.0, -1.0)
 	var last_flash_amt: float = -1.0
@@ -192,6 +200,25 @@ class EnemyVis3D:
 class BulletVis3D:
 	var sprite: Sprite3D
 	var shadow: MeshInstance3D
+
+const SCREEN_CULL_MARGIN_PX := 80.0
+const CAT_VP_UPDATE_INTERVAL := 1.0 / 30.0
+const ENEMY_SHADOW_MAX_INSTANCES := 160
+const ENEMY_ELITE_RING_MAX_INSTANCES := 64
+const BULLET_SHADOW_MAX_INSTANCES := 128
+
+var _mm_enemy_shadow: MultiMeshInstance3D = null
+var _mm_enemy_elite_ring: MultiMeshInstance3D = null
+var _mm_bullet_shadow: MultiMeshInstance3D = null
+var _cat_vp_accum: float = 0.0
+var _cull_valid: bool = false
+var _cull_min_x: float = -99999.0
+var _cull_max_x: float = 99999.0
+var _cull_min_z: float = -99999.0
+var _cull_max_z: float = 99999.0
+var last_culled_enemies: int = 0
+var last_culled_bullets: int = 0
+var last_culled_fx: int = 0
 
 
 func _ready() -> void:
@@ -329,6 +356,9 @@ func _build_viewport() -> void:
 	_viewport.transparent_bg = false
 	_viewport.handle_input_locally = false
 	_viewport.msaa_3d = Viewport.MSAA_DISABLED
+	_viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+	_viewport.use_debanding = false
+	_viewport.positional_shadow_atlas_size = 0
 	_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	_viewport.size = Vector2i(720, 1280)
 	_container.add_child(_viewport)
@@ -556,7 +586,7 @@ func _build_cat_mirror() -> void:
 	_cat_vp.size = Vector2i(CAT_VP_W, CAT_VP_H)
 	_cat_vp.transparent_bg = true
 	_cat_vp.handle_input_locally = false
-	_cat_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_cat_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 	add_child(_cat_vp)
 
 	_cat_mirror = CatVisual.new()
@@ -617,9 +647,10 @@ func _process(delta: float) -> void:
 	_sync_palette()
 	var sim_delta := _step_hitstop_and_shake(delta)
 	_update_camera(sim_delta)
+	_refresh_cull_bounds()
 	_sync_ground_snap()
 	_rebuild_camp_visuals(false)
-	_sync_player()
+	_sync_player(delta)
 	_anim_time += sim_delta
 	_ensure_death_watch_container()
 	_sync_enemies(sim_delta)
@@ -753,6 +784,65 @@ func _sync_camera_transform() -> void:
 	var offset := Vector3(0.0, sin(pitch) * CAMERA_DISTANCE, cos(pitch) * CAMERA_DISTANCE)
 	_camera_3d.global_position = target_3d + offset
 	_camera_3d.look_at(target_3d, Vector3.UP)
+
+
+func _refresh_cull_bounds() -> void:
+	_cull_valid = false
+	if _camera_3d == null or _viewport == null:
+		return
+	var vs := Vector2(_viewport.size)
+	if vs.x <= 1.0 or vs.y <= 1.0:
+		return
+	var root_vp := get_viewport()
+	var scale_x := vs.x / maxf(1.0, root_vp.get_visible_rect().size.x) if root_vp != null else 1.0
+	var scale_y := vs.y / maxf(1.0, root_vp.get_visible_rect().size.y) if root_vp != null else 1.0
+	var mx := SCREEN_CULL_MARGIN_PX * maxf(0.5, scale_x)
+	var my := SCREEN_CULL_MARGIN_PX * maxf(0.5, scale_y)
+	var corners := [
+		Vector2(-mx, -my),
+		Vector2(vs.x + mx, -my),
+		Vector2(vs.x + mx, vs.y + my),
+		Vector2(-mx, vs.y + my),
+	]
+	var min_x := INF
+	var max_x := -INF
+	var min_z := INF
+	var max_z := -INF
+	var hit_any := false
+	for c in corners:
+		var ro := _camera_3d.project_ray_origin(c)
+		var rd := _camera_3d.project_ray_normal(c)
+		if absf(rd.y) < 0.0001:
+			continue
+		var t := -ro.y / rd.y
+		if t <= 0.0:
+			continue
+		var p := ro + rd * t
+		min_x = minf(min_x, p.x)
+		max_x = maxf(max_x, p.x)
+		min_z = minf(min_z, p.z)
+		max_z = maxf(max_z, p.z)
+		hit_any = true
+	if hit_any:
+		# Pad slightly in world units for sprite height / large radii
+		_cull_min_x = min_x - 2.0
+		_cull_max_x = max_x + 2.0
+		_cull_min_z = min_z - 2.5
+		_cull_max_z = max_z + 2.0
+		_cull_valid = true
+
+
+func _is_pos_3d_visible_fast(x: float, z: float, pad_units: float = 0.0) -> bool:
+	if not _cull_valid:
+		return true
+	return x >= _cull_min_x - pad_units and x <= _cull_max_x + pad_units and z >= _cull_min_z - pad_units and z <= _cull_max_z + pad_units
+
+
+func is_world_pos_visible(world_pos: Vector2, margin_px: float = SCREEN_CULL_MARGIN_PX) -> bool:
+	if not _cull_valid:
+		return true
+	var extra := maxf(0.0, (margin_px - SCREEN_CULL_MARGIN_PX) * WORLD_SCALE)
+	return _is_pos_3d_visible_fast(world_pos.x * WORLD_SCALE, world_pos.y * WORLD_SCALE, extra)
 
 
 func _cloud_sea_sink() -> float:
@@ -920,7 +1010,7 @@ func _add_ground_strip(st: SurfaceTool, a: Vector3, b: Vector3, half_w: float, c
 	st.add_vertex(v3)
 
 
-func _sync_player() -> void:
+func _sync_player(delta: float = 0.016) -> void:
 	if player == null or not is_instance_valid(player):
 		_player_sprite.visible = false
 		_player_shadow.visible = false
@@ -949,6 +1039,10 @@ func _sync_player() -> void:
 		_cat_mirror.slot_ids = cv.slot_ids
 		_cat_mirror.slots_visible = cv.slots_visible
 		_cat_mirror.sync_brew_motion_from(cv)
+		_cat_vp_accum += delta
+		if _cat_vp != null and _cat_vp_accum >= CAT_VP_UPDATE_INTERVAL:
+			_cat_vp_accum = 0.0
+			_cat_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 const ENEMY_FLASH_SHADER_PATH := "res://shaders/enemy_sprite_flash.gdshader"
@@ -971,12 +1065,36 @@ func _make_enemy_flash_material() -> ShaderMaterial:
 	return sm
 
 
+func _ensure_entity_multimeshes() -> void:
+	if _mm_enemy_shadow == null and _entity_root != null:
+		var pm := PlaneMesh.new()
+		pm.size = Vector2(1.0, 1.0)
+		_mm_enemy_shadow = _make_fx_multimesh("EnemyShadowBatch", pm, ENEMY_SHADOW_MAX_INSTANCES, _tex_shadow, false, false)
+		(_mm_enemy_shadow.material_override as StandardMaterial3D).render_priority = -1
+	if _mm_enemy_elite_ring == null and _entity_root != null:
+		var ep := PlaneMesh.new()
+		ep.size = Vector2(1.0, 1.0)
+		_mm_enemy_elite_ring = _make_fx_multimesh("EnemyEliteRingBatch", ep, ENEMY_ELITE_RING_MAX_INSTANCES, EnemyStageVisuals.get_elite_aura_texture(), false, false)
+		(_mm_enemy_elite_ring.material_override as StandardMaterial3D).render_priority = 1
+	if _mm_bullet_shadow == null and _entity_root != null:
+		var bp := PlaneMesh.new()
+		bp.size = Vector2(1.0, 1.0)
+		_mm_bullet_shadow = _make_fx_multimesh("BulletShadowBatch", bp, BULLET_SHADOW_MAX_INSTANCES, _tex_shadow, false, false)
+		(_mm_bullet_shadow.material_override as StandardMaterial3D).render_priority = -1
+
+
 func _sync_enemies(delta: float = 0.0) -> void:
 	_ensure_death_watch_container()
+	_ensure_entity_multimeshes()
 	var idx := 0
 	var hp_idx := 0
+	var sh_idx := 0
+	var er_idx := 0
+	var culled := 0
 	var mm_hp_bg: MultiMesh = _mm_enemy_hp_bg.multimesh if _mm_enemy_hp_bg != null else null
 	var mm_hp_fill: MultiMesh = _mm_enemy_hp_fill.multimesh if _mm_enemy_hp_fill != null else null
+	var mm_sh: MultiMesh = _mm_enemy_shadow.multimesh if _mm_enemy_shadow != null else null
+	var mm_er: MultiMesh = _mm_enemy_elite_ring.multimesh if _mm_enemy_elite_ring != null else null
 	if entities_node != null and is_instance_valid(entities_node):
 		for n in entities_node.get_children():
 			if not (n is Enemy):
@@ -984,41 +1102,44 @@ func _sync_enemies(delta: float = 0.0) -> void:
 			var e := n as Enemy
 			if not e.visible or not e.is_alive():
 				continue
+			var px := e.global_position.x * WORLD_SCALE
+			var pz := e.global_position.y * WORLD_SCALE
+			if not _is_pos_3d_visible_fast(px, pz, 0.8):
+				culled += 1
+				continue
 			var vis := _get_enemy_vis(idx)
 			idx += 1
 			var r := maxf(10.0, e.radius)
-			var pos := Vector3(e.global_position.x * WORLD_SCALE, 0.0, e.global_position.y * WORLD_SCALE)
-			vis.sprite.visible = true
-			vis.sprite.global_position = pos
-			var eid := EnemyStageVisuals.enemy_visual_id(e)
+			var pos := Vector3(px, 0.0, pz)
+			var spr := vis.sprite
+			if not spr.visible:
+				spr.visible = true
+			var eid := e.enemy_id
 			var is_elite := EnemyStageVisuals.is_enemy_elite(e)
+			var is_asleep := e.asleep
 			var mod := Color.WHITE
+			var base_s := 1.0
+			var base_off := Vector2(0.0, 30.0)
 			if not eid.is_empty():
-				var is_asleep := bool(e.get("asleep"))
 				var desired_tex := EnemyStageVisuals.get_texture(eid, is_elite, is_asleep)
-				if vis.sprite.texture != desired_tex:
-					vis.sprite.texture = desired_tex
-				var s := EnemyStageVisuals.sprite_scale_for(r, desired_tex)
-				vis.sprite.scale = Vector3(s, s, 1.0)
-				vis.sprite.offset = EnemyStageVisuals.sprite_offset_for(desired_tex)
-				var face_v: Variant = e.get("facing_dir")
-				if face_v is Vector2 and (face_v as Vector2).x < -0.15:
-					vis.sprite.flip_h = true
-				else:
-					vis.sprite.flip_h = false
-				if e.has_method("is_charmed") and e.is_charmed():
+				if spr.texture != desired_tex:
+					spr.texture = desired_tex
+				base_s = EnemyStageVisuals.sprite_scale_for(r, desired_tex)
+				base_off = EnemyStageVisuals.sprite_offset_for(desired_tex)
+				var want_flip := e.facing_dir.x < -0.15
+				if spr.flip_h != want_flip:
+					spr.flip_h = want_flip
+				if e.is_charmed():
 					mod = Enemy.CHARM_TINT
-				vis.sprite.modulate = mod
 			else:
-				vis.sprite.texture = _tex_enemy
-				var s := (r * 2.2) / 64.0
-				vis.sprite.scale = Vector3(s, s, 1.0)
-				vis.sprite.offset = Vector2(0.0, 30.0)
-				vis.sprite.flip_h = false
-				mod = e.color
-				if e.has_method("is_charmed") and e.is_charmed():
-					mod = Enemy.CHARM_TINT
-				vis.sprite.modulate = mod
+				if spr.texture != _tex_enemy:
+					spr.texture = _tex_enemy
+				base_s = (r * 2.2) / 64.0
+				if spr.flip_h:
+					spr.flip_h = false
+				mod = Enemy.CHARM_TINT if e.is_charmed() else e.color
+			spr.scale = Vector3(base_s, base_s, 1.0)
+			spr.offset = base_off
 			vis.shadow.visible = true
 			vis.shadow.global_position = Vector3(pos.x, 0.022, pos.z)
 			var sh_s := (r * 2.1) * WORLD_SCALE
@@ -1042,26 +1163,57 @@ func _sync_enemies(delta: float = 0.0) -> void:
 				mm_hp_fill.set_instance_color(hp_idx, Color("#d33a3d"))
 				hp_idx += 1
 
-			_apply_enemy_locomotion(vis, e, eid, is_elite, bool(e.get("asleep")), r, pos, sh_s, delta)
+			_apply_enemy_locomotion(vis, e, eid, is_elite, is_asleep, r, pos, sh_s, delta)
 			_apply_enemy_hit_feedback(vis, e, mod, delta)
 
-			# Carrying wine bottle indicator for WineDemon
-			var carrying: bool = (e is WineDemon and (e as WineDemon).carrying_bottle) or (e.get("carrying_bottle") == true)
-			vis.bottle.visible = carrying
-			if carrying:
-				vis.bottle.global_position = Vector3(pos.x, r * 2.1 * WORLD_SCALE + 0.05, pos.z)
+			# Write batched shadow & elite ring MultiMesh instances
+			if mm_sh != null and vis.shadow.visible and sh_idx < ENEMY_SHADOW_MAX_INSTANCES:
+				mm_sh.set_instance_transform(sh_idx, Transform3D(Basis.from_scale(vis.shadow.scale), vis.shadow.global_position))
+				mm_sh.set_instance_color(sh_idx, Color(0.180, 0.180, 0.180, vis.shadow.alpha))
+				sh_idx += 1
+			if mm_er != null and vis.elite_ring.visible and er_idx < ENEMY_ELITE_RING_MAX_INSTANCES:
+				var er_basis := Basis(Vector3.UP, vis.elite_ring.rotation.y).scaled(vis.elite_ring.scale)
+				mm_er.set_instance_transform(er_idx, Transform3D(er_basis, vis.elite_ring.global_position))
+				mm_er.set_instance_color(er_idx, Color.WHITE)
+				er_idx += 1
 
+			# Carrying wine bottle indicator for WineDemon (lazy-created Sprite3D)
+			var carrying: bool = (e is WineDemon) and (e as WineDemon).carrying_bottle
+			if carrying:
+				if vis.bottle == null:
+					vis.bottle = Sprite3D.new()
+					vis.bottle.texture = _tex_bottle
+					vis.bottle.pixel_size = WORLD_SCALE * 0.9
+					vis.bottle.offset = Vector2(0.0, 18.0)
+					vis.bottle.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+					vis.bottle.shaded = false
+					vis.bottle.transparent = true
+					vis.bottle.alpha_cut = SpriteBase3D.ALPHA_CUT_DISABLED
+					_entity_root.add_child(vis.bottle)
+				vis.bottle.visible = true
+				vis.bottle.global_position = Vector3(pos.x, r * 2.1 * WORLD_SCALE + 0.05, pos.z)
+			elif vis.bottle != null:
+				vis.bottle.visible = false
+
+	last_culled_enemies = culled
 	for i in range(idx, mini(_prev_enemy_idx, _enemy_pool.size())):
 		var vis := _enemy_pool[i]
 		vis.sprite.visible = false
 		vis.shadow.visible = false
 		vis.elite_ring.visible = false
-		vis.bottle.visible = false
+		if vis.bottle != null:
+			vis.bottle.visible = false
 	if _mm_enemy_hp_bg != null and _mm_enemy_hp_fill != null:
 		_mm_enemy_hp_bg.multimesh.visible_instance_count = hp_idx
 		_mm_enemy_hp_fill.multimesh.visible_instance_count = hp_idx
 		_mm_enemy_hp_bg.visible = hp_idx > 0
 		_mm_enemy_hp_fill.visible = hp_idx > 0
+	if _mm_enemy_shadow != null:
+		_mm_enemy_shadow.multimesh.visible_instance_count = sh_idx
+		_mm_enemy_shadow.visible = sh_idx > 0
+	if _mm_enemy_elite_ring != null:
+		_mm_enemy_elite_ring.multimesh.visible_instance_count = er_idx
+		_mm_enemy_elite_ring.visible = er_idx > 0
 	_prev_enemy_idx = idx
 	_prune_enemy_anim()
 	_scan_dead_enemies_for_burst()
@@ -1082,14 +1234,14 @@ var _burst_done: Dictionary = {}
 
 
 func _enemy_is_moving(e: Enemy, st: Dictionary) -> bool:
-	if bool(e.get("immobile")) or e.is_frozen():
+	if e.immobile or e.is_frozen():
 		return false
-	if e.velocity.length() > EnemyMotionFx.MOVE_SPEED_EPS:
+	if e.velocity.length_squared() > EnemyMotionFx.MOVE_SPEED_EPS * EnemyMotionFx.MOVE_SPEED_EPS:
 		return true
 	var last: Variant = st.get("last_pos")
 	if last is Vector2:
-		var d := (e.global_position - (last as Vector2)).length()
-		return d > EnemyMotionFx.MOVE_SPEED_EPS * 0.004
+		var eps := EnemyMotionFx.MOVE_SPEED_EPS * 0.004
+		return e.global_position.distance_squared_to(last as Vector2) > eps * eps
 	return false
 
 
@@ -1097,46 +1249,41 @@ func _apply_enemy_locomotion(vis: EnemyVis3D, e: Enemy, eid: String, is_elite: b
 	var id := e.get_instance_id()
 	var st: Dictionary = _enemy_anim.get(id, {})
 	if st.is_empty():
-		st = {"phase": float(id % 97) / 97.0 * PI, "last_pos": e.global_position}
+		st = {"phase": float(id % 97) / 97.0 * PI, "last_pos": e.global_position, "watched": false}
+		_enemy_anim[id] = st
+	if not bool(st["watched"]):
+		st["watched"] = true
+		_watch_enemy_death(e)
 	var moving := _enemy_is_moving(e, st)
 	st["last_pos"] = e.global_position
 	st["seen_frame"] = _anim_frame
-	var tier := str(e.get("tier"))
+	var tier := e.tier
 	if moving and not asleep:
 		st["phase"] = float(st["phase"]) + delta * EnemyMotionFx.phase_speed(eid, tier, is_elite)
-	_enemy_anim[id] = st
 	var pose := EnemyMotionFx.locomotion_pose(eid, tier, is_elite, moving, asleep, float(st["phase"]), _anim_time)
 	var sx := float(pose["sx"])
 	var sy := float(pose["sy"])
-	var base := vis.sprite.scale
-	vis.sprite.scale = Vector3(base.x * sx, base.y * sy, 1.0)
-	vis.sprite.global_position = pos + Vector3(0.0, float(pose["lift_px"]) * WORLD_SCALE, 0.0)
+	var spr := vis.sprite
+	var base := spr.scale
+	spr.scale = Vector3(base.x * sx, base.y * sy, 1.0)
+	spr.global_position = Vector3(pos.x, float(pose["lift_px"]) * WORLD_SCALE, pos.z)
 	var sway := float(pose["rot"])
-	vis.sprite.rotation.z = sway
-	# Billboard materials discard node roll, so the sway also nudges the texture sideways.
-	var off := vis.sprite.offset
-	var sway_px := sin(sway) * float(vis.sprite.texture.get_height() if vis.sprite.texture != null else 64) * 0.35
-	vis.sprite.offset = Vector2(off.x + sway_px, off.y)
+	spr.rotation.z = sway
+	if absf(sway) > 0.001:
+		var off := spr.offset
+		var sway_px := sin(sway) * float(spr.texture.get_height() if spr.texture != null else 64) * 0.35
+		spr.offset = Vector2(off.x + sway_px, off.y)
 	var ss := sh_s * float(pose["shadow_scale"])
 	vis.shadow.scale = Vector3(ss, 1.0, ss)
-	var smat := vis.shadow_mat
-	if smat != null:
-		var sa := 0.55 * float(pose["shadow_alpha"])
-		if absf(sa - vis.last_shadow_alpha) > 0.01:
-			vis.last_shadow_alpha = sa
-			smat.albedo_color = Color(0.180, 0.180, 0.180, sa)
-	_watch_enemy_death(e)
+	vis.shadow.alpha = 0.55 * float(pose["shadow_alpha"])
 
 
 func _apply_enemy_hit_feedback(vis: EnemyVis3D, e: Enemy, mod: Color, delta: float) -> void:
 	var id := e.get_instance_id()
-	var seq: int = int(e.get("_hit_seq"))
+	var seq: int = e._hit_seq
 	var st: Dictionary = _enemy_hit_fx.get(id, {})
 	if seq > 0 and seq > int(_enemy_hit_seen_seq.get(id, 0)):
-		var hdir: Variant = e.get("last_hit_dir")
-		var dir := (hdir as Vector2) if (hdir is Vector2) else Vector2.RIGHT
-		var armored := bool(e.get("last_hit_armored"))
-		_record_enemy_hit(e, dir, armored)
+		_record_enemy_hit(e, e.last_hit_dir, e.last_hit_armored)
 		st = _enemy_hit_fx.get(id, {})
 	var flash_amt := 0.0
 	var flash_col := Color.WHITE
@@ -2531,6 +2678,7 @@ func _flush_fx_multimeshes() -> void:
 	_fx_batches_dirty = false
 	if _mm_shard_body == null:
 		return
+	var fx_culled := 0
 
 	# Shards & Gibs
 	var sb_n := 0
@@ -2540,6 +2688,9 @@ func _flush_fx_multimeshes() -> void:
 	if _shard_active_count > 0:
 		for s in _shard_pool:
 			if not s.active:
+				continue
+			if not _is_pos_3d_visible_fast(s.xform.origin.x, s.xform.origin.z, 0.5):
+				fx_culled += 1
 				continue
 			if s.gib_variant >= 0 and s.gib_variant < _mm_shard_gibs.size():
 				var gv := s.gib_variant
@@ -2568,6 +2719,9 @@ func _flush_fx_multimeshes() -> void:
 		for bl in _blood_pool:
 			if not bl.active:
 				continue
+			if not _is_pos_3d_visible_fast(bl.xform.origin.x, bl.xform.origin.z, 0.5):
+				fx_culled += 1
+				continue
 			if bl.landed:
 				bt_mm.set_instance_transform(bt_n, bl.xform)
 				bt_mm.set_instance_color(bt_n, bl.render_color)
@@ -2588,6 +2742,9 @@ func _flush_fx_multimeshes() -> void:
 		for f in _flash_pool:
 			if not f.active:
 				continue
+			if not _is_pos_3d_visible_fast(f.xform.origin.x, f.xform.origin.z, 0.6):
+				fx_culled += 1
+				continue
 			fl_mm.set_instance_transform(fl_n, f.xform)
 			fl_mm.set_instance_color(fl_n, f.render_color)
 			fl_n += 1
@@ -2600,6 +2757,9 @@ func _flush_fx_multimeshes() -> void:
 	if _spark_active_count > 0:
 		for sp in _spark_pool:
 			if not sp.active:
+				continue
+			if not _is_pos_3d_visible_fast(sp.xform.origin.x, sp.xform.origin.z, 0.5):
+				fx_culled += 1
 				continue
 			sp_mm.set_instance_transform(sp_n, sp.xform)
 			sp_mm.set_instance_color(sp_n, sp.render_color)
@@ -2615,6 +2775,9 @@ func _flush_fx_multimeshes() -> void:
 	if _ring_active_count > 0:
 		for rg in _ring_pool:
 			if not rg.active or not rg.visible_now:
+				continue
+			if not _is_pos_3d_visible_fast(rg.xform.origin.x, rg.xform.origin.z, 1.0):
+				fx_culled += 1
 				continue
 			if rg.red_black:
 				rrb_mm.set_instance_transform(rrb_n, rg.xform)
@@ -2636,6 +2799,9 @@ func _flush_fx_multimeshes() -> void:
 		for ry in _ray_pool:
 			if not ry.active:
 				continue
+			if not _is_pos_3d_visible_fast(ry.xform.origin.x, ry.xform.origin.z, 1.5):
+				fx_culled += 1
+				continue
 			ry_mm.set_instance_transform(ry_n, ry.xform)
 			ry_mm.set_instance_color(ry_n, ry.render_color)
 			ry_n += 1
@@ -2649,6 +2815,9 @@ func _flush_fx_multimeshes() -> void:
 		for dc in _decal_pool:
 			if not dc.active:
 				continue
+			if not _is_pos_3d_visible_fast(dc.xform.origin.x, dc.xform.origin.z, 0.8):
+				fx_culled += 1
+				continue
 			var dv := clampi(dc.variant, 0, _mm_decals.size() - 1)
 			var di := dc_counts[dv]
 			var dmm := _mm_decals[dv].multimesh
@@ -2659,6 +2828,7 @@ func _flush_fx_multimeshes() -> void:
 		var cnt := dc_counts[dv]
 		_mm_decals[dv].multimesh.visible_instance_count = cnt
 		_mm_decals[dv].visible = cnt > 0
+	last_culled_fx = fx_culled
 
 
 func _get_enemy_vis(idx: int) -> EnemyVis3D:
@@ -2677,13 +2847,8 @@ func _get_enemy_vis(idx: int) -> EnemyVis3D:
 		v.sprite.material_override = v.flash_mat
 		_entity_root.add_child(v.sprite)
 
-		v.shadow = _make_shadow_disc(1.0)
-		v.shadow_mat = v.shadow.material_override as StandardMaterial3D
-		_entity_root.add_child(v.shadow)
-
-		v.elite_ring = _make_elite_ring_disc(1.0)
-		v.elite_ring.visible = false
-		_entity_root.add_child(v.elite_ring)
+		v.shadow = _VisualTransformProxy.new()
+		v.elite_ring = _VisualTransformProxy.new()
 
 		if _mm_enemy_hp_bg == null:
 			var q_bg := QuadMesh.new()
@@ -2692,17 +2857,6 @@ func _get_enemy_vis(idx: int) -> EnemyVis3D:
 			var q_fill := QuadMesh.new()
 			q_fill.size = Vector2(0.46, 0.05)
 			_mm_enemy_hp_fill = _make_fx_multimesh("EnemyHpFillBatch", q_fill, ENEMY_HP_BAR_MAX_INSTANCES, null, false, true)
-
-		v.bottle = Sprite3D.new()
-		v.bottle.texture = _tex_bottle
-		v.bottle.pixel_size = WORLD_SCALE * 0.9
-		v.bottle.offset = Vector2(0.0, 18.0)
-		v.bottle.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		v.bottle.shaded = false
-		v.bottle.transparent = true
-		v.bottle.alpha_cut = SpriteBase3D.ALPHA_CUT_DISABLED
-		v.bottle.visible = false
-		_entity_root.add_child(v.bottle)
 		_enemy_pool.append(v)
 	return _enemy_pool[idx]
 
@@ -2797,33 +2951,53 @@ func _sync_pickups_and_drops() -> void:
 
 
 func _sync_bullets() -> void:
+	_ensure_entity_multimeshes()
 	var idx := 0
+	var sh_idx := 0
+	var culled := 0
+	var mm_bsh: MultiMesh = _mm_bullet_shadow.multimesh if _mm_bullet_shadow != null else null
+	var liquid_overlay := false
 	if bullets_node != null and is_instance_valid(bullets_node):
+		var lf := bullets_node.get_node_or_null("LiquidField")
+		if lf != null and lf.has_method("perspective_overlay_active"):
+			liquid_overlay = bool(lf.call("perspective_overlay_active"))
 		for n in bullets_node.get_children():
 			if not (n is Bullet):
 				continue
 			var b := n as Bullet
 			if not b.visible:
 				continue
+			var bx := b.global_position.x * WORLD_SCALE
+			var bz := b.global_position.y * WORLD_SCALE
+			if not _is_pos_3d_visible_fast(bx, bz, 0.5):
+				culled += 1
+				continue
 			var bv := _get_bullet_vis(idx)
 			idx += 1
 			var r := maxf(6.0, b.radius)
-			var bx := b.global_position.x * WORLD_SCALE
-			var bz := b.global_position.y * WORLD_SCALE
-			bv.sprite.visible = true
-			bv.sprite.global_position = Vector3(bx, 0.28, bz)
-			var s := (r * 2.5) / 48.0
-			bv.sprite.scale = Vector3(s, s, 1.0)
-			bv.sprite.modulate = b.color
+			if liquid_overlay:
+				bv.sprite.visible = false
+			else:
+				bv.sprite.visible = true
+				bv.sprite.global_position = Vector3(bx, 0.28, bz)
+				var s := (r * 2.5) / 48.0
+				bv.sprite.scale = Vector3(s, s, 1.0)
+				bv.sprite.modulate = b.color
 			bv.shadow.visible = true
-			bv.shadow.global_position = Vector3(bx, 0.022, bz)
+			var sh_pos := Vector3(bx, 0.022, bz)
 			var sh_s := (r * 1.8) * WORLD_SCALE
+			bv.shadow.global_position = sh_pos
 			bv.shadow.scale = Vector3(sh_s, 1.0, sh_s)
+			sh_idx += 1
 
+	last_culled_bullets = culled
 	for i in range(idx, mini(_prev_bullet_idx, _bullet_pool.size())):
 		_bullet_pool[i].sprite.visible = false
 		_bullet_pool[i].shadow.visible = false
 	_prev_bullet_idx = idx
+	if _mm_bullet_shadow != null:
+		_mm_bullet_shadow.multimesh.visible_instance_count = 0
+		_mm_bullet_shadow.visible = false
 
 
 func _get_bullet_vis(idx: int) -> BulletVis3D:
@@ -2836,8 +3010,10 @@ func _get_bullet_vis(idx: int) -> BulletVis3D:
 		bv.sprite.shaded = false
 		bv.sprite.transparent = true
 		bv.sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISABLED
+		bv.sprite.visible = false
 		_entity_root.add_child(bv.sprite)
 		bv.shadow = _make_shadow_disc(1.0)
+		bv.shadow.visible = false
 		_entity_root.add_child(bv.shadow)
 		_bullet_pool.append(bv)
 	return _bullet_pool[idx]

@@ -72,21 +72,35 @@ var _aoe_calls_this_frame: int = 0
 var _chain_calls_this_frame: int = 0
 var _spawns_this_frame: int = 0
 var _relay_depth: int = 0
-const MAX_EVENTS_PER_FRAME := 16
-const MAX_AOE_CALLS_PER_FRAME := 20
-const MAX_CHAIN_CALLS_PER_FRAME := 12
-const MAX_SPAWNS_PER_FRAME := 24
+const MAX_EVENTS_PER_FRAME := 10
+const MAX_AOE_CALLS_PER_FRAME := 10
+const MAX_CHAIN_CALLS_PER_FRAME := 8
+const MAX_SPAWNS_PER_FRAME := 12
 const SOFT_BULLET_CAP_BY_QUALITY := {
-	"high": 100,
-	"standard": 80,
-	"smooth": 60,
+	"high": 72,
+	"standard": 56,
+	"smooth": 40,
+}
+const FX_CAP_BY_QUALITY := {
+	"high": 16,
+	"standard": 10,
+	"smooth": 6,
 }
 const MERGE_SIZE_BOOST_STEP := 0.03
 const MERGE_SIZE_BOOST_MAX := 0.15
 const MAX_TETHERS_PER_BULLET := 2
 const MAX_TETHERS_PER_FRAME := 32
 const MAX_CONTAGION_DEPTH := 2
+const MAX_CONTAGION_PER_BULLET_PER_FRAME := 1
 const HOOK_PULSE_MIN_INTERVAL := 0.12
+const BULLET_NODE_POOL_MAX := 96
+const SCREEN_CULL_MARGIN_PX := 80.0
+
+var _bullet_node_pool: Array[Bullet] = []
+var _multi_vfx_cache: Dictionary = {}
+var _frame_counter: int = 0
+var _finisher_fx_frame: Dictionary = {}
+var culled_fx_count: int = 0
 
 var _tethers_this_frame: int = 0
 var tethers_last_frame: int = 0
@@ -132,7 +146,7 @@ func setup(
 	max_damage_mult = float(g.get("max_damage_mult", 999.0))
 	max_broadcast_stat_targets = int(g.get("max_broadcast_stat_targets", 180))
 	max_broadcast_spawn_targets = int(g.get("max_broadcast_spawn_targets", 32))
-	max_recursion_depth = int(g.get("max_recursion_depth", 3))
+	max_recursion_depth = mini(2, int(g.get("max_recursion_depth", 2)))
 	max_events_per_sec = int(g.get("max_events_per_sec", 80))
 	max_attached_components_per_host = int(g.get("max_attached_components_per_host", 8))
 	max_hooks_per_host = int(g.get("max_hooks_per_host", 6))
@@ -184,17 +198,17 @@ func active_entity_count() -> int:
 
 func clear_all() -> void:
 	for ent in _entities:
-		var node: Variant = ent.get("node", null)
-		if node != null and is_instance_valid(node):
-			(node as Node).queue_free()
+		_free_entity_node(ent)
 	_entities.clear()
 	_scheduled.clear()
 	_enemy_states.clear()
 	_fx_list.clear()
+	_finisher_fx_frame.clear()
 	_tethers_this_frame = 0
 	tethers_last_frame = 0
 	merged_overflow_count = 0
 	merged_overflow_damage = 0.0
+	culled_fx_count = 0
 	queue_redraw()
 
 
@@ -253,6 +267,8 @@ func _physics_process(delta: float) -> void:
 		return
 
 	_sim_time += delta
+	_frame_counter += 1
+	_finisher_fx_frame.clear()
 	_splash_budget_frame = 0
 	_events_this_frame = 0
 	_aoe_calls_this_frame = 0
@@ -786,10 +802,10 @@ func _spawn_carrier(
 		vel = Vector2.ZERO
 		lifetime = float(p.get("lifetime", 3.4))
 
-	# 生成真实 Bullet 节点，让 BulletLiquidField 自动渲染软体水滴！
+	# 复用池化 Bullet 节点，避免每帧 add_child/queue_free 开销，同时保持 BulletLiquidField 渲染兼容
 	var b_node: Bullet = null
 	if bullet_container != null:
-		b_node = Bullet.new()
+		b_node = _acquire_bullet_node()
 		b_node.muzzle_speed_mul = 1.0
 		b_node.end_speed_mul = 1.0
 		b_node.landing_seconds = 0.25
@@ -802,7 +818,15 @@ func _spawn_carrier(
 		for ic in immediate_cards:
 			if not fx_cards.has(ic):
 				fx_cards.append(ic)
-		var multi_vfx := LiquidFxProfile.resolve_multi_vfx(fx_cards)
+		var vfx_key := "|".join(fx_cards)
+		var multi_vfx: Dictionary
+		if _multi_vfx_cache.has(vfx_key):
+			multi_vfx = _multi_vfx_cache[vfx_key]
+		else:
+			multi_vfx = LiquidFxProfile.resolve_multi_vfx(fx_cards)
+			if _multi_vfx_cache.size() > 256:
+				_multi_vfx_cache.clear()
+			_multi_vfx_cache[vfx_key] = multi_vfx
 		for mk in ["fx_flags", "fx_body_mask", "fx_deco_mask", "fx_field_mask", "fx_shape_mask", "fx_colors", "fx_color_primary", "fx_color_secondary", "bomb_urgency"]:
 			fx[mk] = multi_vfx[mk]
 			b_node.set_meta(mk, multi_vfx[mk])
@@ -813,7 +837,8 @@ func _spawn_carrier(
 		b_node.set_meta("cup_liquid_fx", _active_cup_liquid_fx)
 		b_node.set_meta("liquid_fx_cards", fx_cards)
 		b_node.set_meta("card_id", car_id)
-		bullet_container.add_child(b_node)
+		if b_node.get_parent() == null:
+			bullet_container.add_child(b_node)
 
 	var ent := _make_entity_dict(kind, b_node, pos, vel, radius * mb_scale, base_dmg, lifetime, car_id, fx, tint, depth, source_slots)
 	if car_id == "car_satellite":
@@ -1187,30 +1212,57 @@ func _attach_card_to_target(target: Dictionary, cid: String, power_mult: float, 
 			if ttype == "enemy" and target.get("ref") != null:
 				_spread_contagion(target["ref"] as Enemy, source, enemies)
 		"fin_meteor_storm":
-			var cnt := mini(8, int(round(float(p.get("count", 6)) * power_mult)))
-			for k in range(cnt):
-				if _scheduled.size() >= 64:
-					break
-				var off := Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(40.0, 260.0)
-				_scheduled.append({
-					"time": _sim_time + 0.08 * float(k),
-					"kind": "meteor",
-					"pos": tpos + off,
-					"radius": float(p.get("radius", 120.0)),
-					"damage": float(p.get("damage", 75.0)) * power_mult,
-					"source": source,
-				})
+			var base_m_dmg := float(p.get("damage", 75.0)) * power_mult
+			if _finisher_fx_frame.has("fin_meteor_storm"):
+				# 同帧重复触发流星雨：伤害 100% 折算进已排期流星，不再重复倍增视觉实体
+				var merged_m := false
+				for act in _scheduled:
+					if str(act.get("kind", "")) == "meteor":
+						act["damage"] = float(act.get("damage", 0.0)) + base_m_dmg
+						merged_m = true
+				if not merged_m:
+					_trigger_aoe_damage(tpos, float(p.get("radius", 120.0)), base_m_dmg * 3.0, 260.0, Color.html("#FF6A3D"), source, enemies, false)
+			else:
+				_finisher_fx_frame["fin_meteor_storm"] = true
+				var cnt := mini(6, int(round(float(p.get("count", 6)) * power_mult)))
+				var dmg_scale := maxf(1.0, float(p.get("count", 6)) * power_mult / float(maxi(1, cnt)))
+				for k in range(cnt):
+					if _scheduled.size() >= 36:
+						break
+					var off := Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(40.0, 260.0)
+					_scheduled.append({
+						"time": _sim_time + 0.08 * float(k),
+						"kind": "meteor",
+						"pos": tpos + off,
+						"radius": float(p.get("radius", 120.0)),
+						"damage": base_m_dmg * dmg_scale,
+						"source": source,
+					})
 		"fin_omega_beam":
 			var near := _find_nearest_enemy(tpos, enemies, 800.0)
 			var dir := (near.global_position - tpos).normalized() if near != null else Vector2.RIGHT
 			var end_p := tpos + dir * float(p.get("range", 680.0))
 			var width := float(p.get("width", 44.0))
-			_add_fx("beam", tpos, end_p, width * 0.5, Color.html("#9B5CFF"), 0.42, 18.0)
+			if _finisher_fx_frame.has("fin_omega_beam"):
+				var prev_beam: Variant = _finisher_fx_frame["fin_omega_beam"]
+				if prev_beam is Dictionary:
+					prev_beam["width"] = minf(28.0, float(prev_beam.get("width", 18.0)) + 2.5)
+					prev_beam["merge_count"] = int(prev_beam.get("merge_count", 1)) + 1
+			else:
+				_finisher_fx_frame["fin_omega_beam"] = _add_fx("beam", tpos, end_p, width * 0.5, Color.html("#9B5CFF"), 0.42, 18.0)
 			for e in enemies:
 				if _point_to_segment_dist(e.global_position, tpos, end_p) <= e.radius + width * 0.6:
 					_deal_damage_to_enemy(e, float(p.get("damage", 115.0)) * power_mult, source, enemies)
 		"fin_super_nuke":
-			_trigger_aoe_damage(tpos, float(p.get("radius", 320.0)), float(p.get("damage", 180.0)) * power_mult, 520.0, Color.html("#FFB02E"), source, enemies)
+			var spawn_nuke_fx := not _finisher_fx_frame.has("fin_super_nuke")
+			if not spawn_nuke_fx:
+				var prev_nuke: Variant = _finisher_fx_frame["fin_super_nuke"]
+				if prev_nuke is Dictionary:
+					prev_nuke["width"] = minf(10.0, float(prev_nuke.get("width", 4.0)) + 1.0)
+					prev_nuke["merge_count"] = int(prev_nuke.get("merge_count", 1)) + 1
+			var nuke_fx := _trigger_aoe_damage(tpos, float(p.get("radius", 320.0)), float(p.get("damage", 180.0)) * power_mult, 520.0, Color.html("#FFB02E"), source, enemies, spawn_nuke_fx)
+			if spawn_nuke_fx and not nuke_fx.is_empty():
+				_finisher_fx_frame["fin_super_nuke"] = nuke_fx
 
 
 var _mutate_pool_cache: Array[String] = []
@@ -1832,6 +1884,10 @@ func _execute_hook_binding(hb: Dictionary, source: Dictionary, hit_enemy: Enemy,
 func _spread_contagion(origin_enemy: Enemy, source: Dictionary, enemies: Array, contagion_depth: int = -1) -> void:
 	if origin_enemy == null or not is_instance_valid(origin_enemy):
 		return
+	if not source.is_empty():
+		if int(source.get("_contagion_frame", -1)) == _frame_counter:
+			return
+		source["_contagion_frame"] = _frame_counter
 	var st := _get_enemy_state(origin_enemy)
 	var cur_depth := contagion_depth if contagion_depth >= 0 else int(st.get("contagion_depth", 0))
 	if cur_depth >= MAX_CONTAGION_DEPTH:
@@ -1863,24 +1919,26 @@ func _spread_contagion(origin_enemy: Enemy, source: Dictionary, enemies: Array, 
 				ocomps.append((c as Dictionary).duplicate(true))
 
 
-func _trigger_aoe_damage(center: Vector2, radius: float, damage: float, knockback: float, color: Color, source: Dictionary, enemies: Array) -> void:
+func _trigger_aoe_damage(center: Vector2, radius: float, damage: float, knockback: float, color: Color, source: Dictionary, enemies: Array, spawn_fx: bool = true) -> Dictionary:
 	if _aoe_calls_this_frame >= MAX_AOE_CALLS_PER_FRAME:
-		return
+		return {}
 	_aoe_calls_this_frame += 1
-	var hit_fx: Dictionary = _add_fx("ring", center, center, radius, color, 0.28, 4.0, true)
-	var near_r := 24.0
-	var best_d := INF
-	for e in _query_enemies_in_radius(center, radius, enemies):
-		if not is_instance_valid(e) or not (e as Enemy).is_alive():
-			continue
-		var dd: float = (e as Enemy).global_position.distance_squared_to(center)
-		if dd < best_d:
-			best_d = dd
-			near_r = maxf(10.0, (e as Enemy).radius)
-	# v5 compact HIT ring: main ink ring radius ~= 2.7x the struck enemy radius.
-	hit_fx["hit_r"] = near_r * 2.7
-	hit_fx["hit_pct"] = 100
-	_emit_liquid_splash(center, Vector2.RIGHT, 320.0, clampf(radius * 0.22, 10.0, 28.0), source, null)
+	var hit_fx: Dictionary = {}
+	if spawn_fx:
+		hit_fx = _add_fx("ring", center, center, radius, color, 0.28, 4.0, true)
+		if not hit_fx.is_empty():
+			var near_r := 24.0
+			var best_d := INF
+			for e in _query_enemies_in_radius(center, radius, enemies):
+				if not is_instance_valid(e) or not (e as Enemy).is_alive():
+					continue
+				var dd: float = (e as Enemy).global_position.distance_squared_to(center)
+				if dd < best_d:
+					best_d = dd
+					near_r = maxf(10.0, (e as Enemy).radius)
+			hit_fx["hit_r"] = near_r * 2.7
+			hit_fx["hit_pct"] = 100
+			_emit_liquid_splash(center, Vector2.RIGHT, 320.0, clampf(radius * 0.22, 10.0, 28.0), source, null)
 	for e in _query_enemies_in_radius(center, radius, enemies):
 		if not is_instance_valid(e) or not (e as Enemy).is_alive():
 			continue
@@ -1891,6 +1949,7 @@ func _trigger_aoe_damage(center: Vector2, radius: float, damage: float, knockbac
 			if knockback > 0.0 and d2 > 0.25:
 				e.global_position += (d / sqrt(d2)) * minf(64.0, knockback * 0.14)
 			_deal_damage_to_enemy(e, damage, source, enemies)
+	return hit_fx
 
 
 func _trigger_chain_jump(origin: Vector2, jumps: int, max_range: float, damage: float, source: Dictionary, enemies: Array, exclude_enemy: Enemy = null) -> void:
@@ -2128,11 +2187,51 @@ func _point_to_segment_dist(p: Vector2, a: Vector2, b: Vector2) -> float:
 	return p.distance_to(a + ab * t)
 
 
+func _acquire_bullet_node() -> Bullet:
+	while not _bullet_node_pool.is_empty():
+		var pooled: Bullet = _bullet_node_pool.pop_back()
+		if pooled != null and is_instance_valid(pooled) and pooled.get_parent() == bullet_container:
+			pooled._spent = false
+			pooled._landing = false
+			pooled._age = 0.0
+			pooled.visible = true
+			return pooled
+	return Bullet.new()
+
+
 func _free_entity_node(ent: Dictionary) -> void:
 	var b_node: Variant = ent.get("node", null)
 	if b_node != null and is_instance_valid(b_node):
-		(b_node as Node).queue_free()
+		if b_node is Bullet and bullet_container != null and is_instance_valid(bullet_container) and (b_node as Node).get_parent() == bullet_container and _bullet_node_pool.size() < BULLET_NODE_POOL_MAX:
+			var b := b_node as Bullet
+			b._spent = true
+			b._landing = false
+			b.visible = false
+			b.global_position = Vector2(-99999.0, -99999.0)
+			b.set_physics_process(false)
+			b.monitoring = false
+			b.monitorable = false
+			_bullet_node_pool.append(b)
+		else:
+			(b_node as Node).queue_free()
 	ent["node"] = null
+
+
+func get_fx_cap() -> int:
+	return int(FX_CAP_BY_QUALITY.get(GameSettings.get_quality(), 10))
+
+
+func is_world_pos_visible(world_pos: Vector2, margin_px: float = SCREEN_CULL_MARGIN_PX) -> bool:
+	if not is_inside_tree():
+		return true
+	var vp := get_viewport()
+	if vp == null:
+		return true
+	var rect := vp.get_visible_rect()
+	if rect.size.x <= 1.0 or rect.size.y <= 1.0:
+		return true
+	var sp := vp.get_canvas_transform() * world_pos
+	return sp.x >= -margin_px and sp.x <= rect.size.x + margin_px and sp.y >= -margin_px and sp.y <= rect.size.y + margin_px
 
 
 func get_active_bullet_count() -> int:
@@ -2167,6 +2266,14 @@ func _sync_vfx_lod() -> void:
 
 
 func _add_fx(kind: String, pos: Vector2, pos2: Vector2, radius: float, color: Color, life: float, width: float, is_print_hit: bool = false) -> Dictionary:
+	# 屏幕外纯视觉特效裁剪（不改变任何伤害/碰撞逻辑）
+	if kind == "ring":
+		if not is_world_pos_visible(pos, SCREEN_CULL_MARGIN_PX + radius):
+			culled_fx_count += 1
+			return {}
+	elif not is_world_pos_visible(pos, SCREEN_CULL_MARGIN_PX) and not is_world_pos_visible(pos2, SCREEN_CULL_MARGIN_PX):
+		culled_fx_count += 1
+		return {}
 	# 重叠特效去重合并：同一 0.06s 时间窗 + 半径阈值内的环形冲击波/爆炸圈/法阵合并，avoid overdraw bursts.
 	if kind == "ring":
 		for existing in _fx_list:
@@ -2184,12 +2291,12 @@ func _add_fx(kind: String, pos: Vector2, pos2: Vector2, radius: float, color: Co
 				existing["merge_count"] = int(existing.get("merge_count", 1)) + 1
 				vfx_dedup_merged_count += 1
 				return existing
-		# 高密度同屏（>80 弹）对非首帧命中圈做固定抽样节流。
+		# 高密度同屏对非首帧命中圈做固定抽样节流。
 		if _vfx_lod_level >= 2:
 			_vfx_high_lod_sample_counter += 1
 			if (_vfx_high_lod_sample_counter & 1) == 1 and not _fx_list.is_empty():
 				return _fx_list[_fx_list.size() - 1]
-	var max_fx := 48 if _vfx_lod_level == 0 else (32 if _vfx_lod_level == 1 else 20)
+	var max_fx := get_fx_cap()
 	while _fx_list.size() >= max_fx:
 		_fx_list.pop_front()
 	var entry := {
@@ -2218,23 +2325,36 @@ func _step_fx(delta: float) -> void:
 		if float(fx["age"]) < float(fx["life"]):
 			kept.append(fx)
 	_fx_list = kept
-	queue_redraw()
+	if liquid_field == null or not is_instance_valid(liquid_field) or not liquid_field.perspective_overlay_active():
+		queue_redraw()
 
 
 func _draw() -> void:
+	# 3D 透视叠加层激活时由 BulletLiquidField 统一绘制，避免双份重复绘制与多余 Draw Calls
+	if liquid_field != null and is_instance_valid(liquid_field) and liquid_field.perspective_overlay_active():
+		return
 	for fx in _fx_list:
+		var kind := str(fx["kind"])
+		var p1: Vector2 = fx["pos"]
+		if kind == "ring":
+			if not is_world_pos_visible(p1, SCREEN_CULL_MARGIN_PX + float(fx["radius"])):
+				continue
+		else:
+			var p2: Vector2 = fx["pos2"]
+			if not is_world_pos_visible(p1, SCREEN_CULL_MARGIN_PX) and not is_world_pos_visible(p2, SCREEN_CULL_MARGIN_PX):
+				continue
 		var t := clampf(float(fx["age"]) / maxf(0.01, float(fx["life"])), 0.0, 1.0)
 		var c: Color = fx["color"]
 		c.a = (1.0 - t) * 0.85
-		if str(fx["kind"]) == "ring" and bool(fx.get("print_hit", false)):
-			_draw_print_hit(to_local(fx["pos"]), float(fx.get("hit_r", 64.0)), t, int(fx.get("hit_pct", 100)), 1.0)
-		elif str(fx["kind"]) == "ring":
+		if kind == "ring" and bool(fx.get("print_hit", false)):
+			_draw_print_hit(to_local(p1), float(fx.get("hit_r", 64.0)), t, int(fx.get("hit_pct", 100)), 1.0)
+		elif kind == "ring":
 			var r := float(fx["radius"]) * lerpf(0.35, 1.05, t)
-			draw_arc(to_local(fx["pos"]), r, 0.0, TAU, 32, c, float(fx["width"]), true)
-		elif str(fx["kind"]) == "beam":
-			draw_line(to_local(fx["pos"]), to_local(fx["pos2"]), c, float(fx["width"]) * (1.0 - 0.5 * t), true)
-		elif str(fx["kind"]) == "lightning":
-			_draw_lightning_arc(to_local(fx["pos"]), to_local(fx["pos2"]), c, float(fx["width"]), t, int(fx.get("seed", 1)))
+			draw_arc(to_local(p1), r, 0.0, TAU, 24, c, float(fx["width"]), false)
+		elif kind == "beam":
+			draw_line(to_local(p1), to_local(fx["pos2"]), c, float(fx["width"]) * (1.0 - 0.5 * t), false)
+		elif kind == "lightning":
+			_draw_lightning_arc(to_local(p1), to_local(fx["pos2"]), c, float(fx["width"]), t, int(fx.get("seed", 1)))
 
 
 func _draw_lightning_arc(a: Vector2, b: Vector2, col: Color, width: float, t: float, seed_val: int) -> void:

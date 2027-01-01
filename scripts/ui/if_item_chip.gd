@@ -433,7 +433,8 @@ func _apply_visual_state() -> void:
 	pivot_offset = size * 0.5
 	scale = Vector2.ONE * base_scale() * s
 	z_index = 4 if (_pop_t >= 0.0 or _pulse_t >= 0.0) else (2 if kind == "burst" else 0)
-	_sync_material()
+	if _mat != null:
+		_mat.set_shader_parameter("flash", _flash)
 	queue_redraw()
 	if _bg:
 		_bg.queue_redraw()

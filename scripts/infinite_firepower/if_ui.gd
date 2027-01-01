@@ -204,6 +204,19 @@ func _external_motion_active() -> bool:
 
 
 func _process(delta: float) -> void:
+	if _ding_timer > 0.0:
+		_ding_timer = maxf(0.0, _ding_timer - delta)
+		if _ding != null:
+			if _ding_timer <= 0.0:
+				_ding.visible = false
+				_ding.modulate.a = 0.0
+			elif _ding_timer < 0.25:
+				_ding.modulate.a = _ding_timer / 0.25
+	if _ammo_flash_timer > 0.0:
+		_ammo_flash_timer = maxf(0.0, _ammo_flash_timer - delta)
+		if _ammo_bar != null:
+			var k := _ammo_flash_timer / 0.30
+			_ammo_bar.modulate = Color.WHITE.lerp(Color(1.25, 1.1, 1.1, 1.0), k)
 	if _toast_timer > 0.0:
 		_toast_timer -= delta
 		if _toast_timer <= 0.0 and _toast_label != null:
@@ -773,6 +786,8 @@ func _refresh_cup_strip(_executed_slots: Array) -> void:
 
 var _title_transitioning: bool = false
 var _title_tween: Tween
+var _ding_timer: float = -1.0
+var _ammo_flash_timer: float = 0.0
 
 func _set_cocktail_text(text: String) -> void:
 	_cocktail_label.text = text
@@ -970,13 +985,9 @@ func _on_cup_shaken(product: Dictionary, cocktail_name: String, cup_index: int) 
 		_ding.position = _shaker_icon.global_position - _root.global_position + Vector2(8, -30)
 		_ding.visible = true
 		_ding.modulate.a = 1.0
-		var dt := create_tween()
-		dt.tween_interval(.25)
-		dt.tween_property(_ding, "modulate:a", 0.0, .25)
-		dt.tween_callback(func() -> void: _ding.visible = false)
+		_ding_timer = 0.50
 		_ammo_bar.modulate = Color(1.25, 1.1, 1.1, 1)
-		var at := create_tween()
-		at.tween_property(_ammo_bar, "modulate", Color.WHITE, .30)
+		_ammo_flash_timer = 0.30
 
 
 func _queue_pulse(node: Control, delay: float) -> void:

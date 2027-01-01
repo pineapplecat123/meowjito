@@ -58,6 +58,8 @@ var _current_pulses: Array[Dictionary] = []
 var _ambient_phase: float = 0.0
 var _wire_idle_hz: float = 30.0
 var _idle_redraw_accum: float = 0.0
+var _anim_redraw_accum: float = 0.0
+const PULSE_COALESCE_SEC := 0.04
 var _quality_cb: Callable
 
 
@@ -199,6 +201,10 @@ func play_shake_energize() -> void:
 
 
 func pulse_main_fire() -> void:
+	# 40ms 窗口内合批连发脉冲，避免 10 槽高频发射反复堆积电流与重绘
+	if _fire_t >= 0.0 and _fire_t < PULSE_COALESCE_SEC:
+		_fire_t = 0.0
+		return
 	_fire_t = 0.0
 	var accent := _ensure_contrast(IFUITheme.palette_color("accent_primary", Color("#FF1A38")))
 	var main_path := _main_rail_path()
@@ -215,10 +221,12 @@ func pulse_trigger(from_slot: int, kind: String = "") -> void:
 				matched = true
 				break
 		if matched:
+			var prev_t := float(_trigger_pulses.get(from_slot, -1.0))
 			_trigger_pulses[from_slot] = 0.0
-			for i in _edges.size():
-				if int(_edges[i]["from_slot"]) == from_slot:
-					_spawn_trigger_currents(i, 0.0, TRIGGER_PULSE_TIME, false)
+			if prev_t < 0.0 or prev_t >= PULSE_COALESCE_SEC or _current_pulses.size() < 24:
+				for i in _edges.size():
+					if int(_edges[i]["from_slot"]) == from_slot:
+						_spawn_trigger_currents(i, 0.0, TRIGGER_PULSE_TIME, false)
 	if not matched and not kind.is_empty():
 		var k := _norm_kind(kind)
 		for e in _edges:
@@ -354,7 +362,12 @@ func advance(delta: float) -> void:
 	_ambient_phase = fmod(_ambient_phase + dt, AMBIENT_PERIOD * 64.0)
 	if is_animating():
 		_idle_redraw_accum = 0.0
-		queue_redraw()
+		var q := GameSettings.get_quality()
+		var anim_interval := (1.0 / 30.0) if q == "smooth" else ((1.0 / 45.0) if q == "standard" else (1.0 / 60.0))
+		_anim_redraw_accum += dt
+		if _anim_redraw_accum >= anim_interval:
+			_anim_redraw_accum = fmod(_anim_redraw_accum, anim_interval)
+			queue_redraw()
 	elif _wire_idle_hz > 0.0:
 		_idle_redraw_accum += dt
 		var interval := 1.0 / _wire_idle_hz
