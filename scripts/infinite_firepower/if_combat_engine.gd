@@ -95,6 +95,7 @@ const MAX_CONTAGION_PER_BULLET_PER_FRAME := 1
 const HOOK_PULSE_MIN_INTERVAL := 0.12
 const BULLET_NODE_POOL_MAX := 96
 const SCREEN_CULL_MARGIN_PX := 80.0
+const PLAYER_TARGET_RANGE: float = 380.0
 
 var _bullet_node_pool: Array[Bullet] = []
 var _multi_vfx_cache: Dictionary = {}
@@ -116,6 +117,9 @@ const VFX_LOD_HIGH_BULLETS: int = 80
 var _fx_list: Array[Dictionary] = []
 var _vfx_lod_level: int = 0
 var _vfx_high_lod_sample_counter: int = 0
+var _last_bomb_shake_time: float = -999.0
+var bomb_shake_count: int = 0
+const BOMB_SHAKE_COOLDOWN := 0.12
 var vfx_dedup_merged_count: int = 0
 
 
@@ -168,10 +172,10 @@ func _relay_cup_shaken(compiled_product: Dictionary, cocktail_name: String, cup_
 	cup_shaken.emit(compiled_product, cocktail_name, cup_index)
 
 
-func cast_now() -> void:
+func cast_now(allow_empty_fire: bool = true) -> void:
 	if runtime != null and runtime.is_presenting_cup():
 		runtime.finish_cup_presentation()
-	_perform_shaker_cast(_get_alive_enemies())
+	_perform_shaker_cast(_get_alive_enemies(), allow_empty_fire)
 
 
 func last_cast_result() -> Dictionary:
@@ -321,10 +325,13 @@ func _physics_process(delta: float) -> void:
 	_step_fx(delta)
 
 
-func _perform_shaker_cast(enemies: Array) -> void:
+func _perform_shaker_cast(enemies: Array, allow_empty_fire: bool = false) -> void:
 	_last_cast_hit_or_killed = _this_cast_hit_or_killed
 	_this_cast_hit_or_killed = false
-	var nearest := _find_nearest_enemy(player.global_position, enemies)
+	var nearest := _find_nearest_enemy(player.global_position, enemies, PLAYER_TARGET_RANGE)
+	if nearest == null and not allow_empty_fire:
+		_cast_timer = 0.08
+		return
 	var aim_dir := Vector2.RIGHT
 	if nearest != null:
 		var d := nearest.global_position - player.global_position
@@ -585,15 +592,6 @@ func fire_combo(
 				elif not shared_tail.is_empty():
 					pending_hooks[ph_i]["payload"] = shared_tail.duplicate()
 			for ph in pending_hooks:
-				var p_arr: Array = ph["payload"]
-				if p_arr.is_empty():
-					for ic in immediate_cards:
-						var icat := catalog.item_category(ic)
-						if icat != "carrier" and icat != "hook":
-							p_arr.append(ic)
-					if p_arr.is_empty():
-						p_arr.append("dmg_shockwave")
-					ph["payload"] = p_arr
 				hook_bindings.append(ph)
 			break
 		elif cat == "host":
@@ -644,12 +642,33 @@ func fire_combo(
 			if ent.is_empty():
 				continue
 			spawned.append(ent)
-			# 绑定钩子
+			# 绑定钩子（并补齐 hook_bounce 保底弹跳、hook_reaction 催化、hook_relay 独立中继）
+			var has_non_relay_hook := false
+			var has_relay_hook := false
 			for hb in hook_bindings:
 				var hooks: Array = ent["hooks"]
 				if hooks.size() >= max_hooks_per_host:
 					hooks.pop_front()
 				hooks.append(hb.duplicate(true))
+				var hcid := str(hb.get("hook_id", ""))
+				if hcid == "hook_bounce":
+					ent["bounces_left"] = maxi(int(ent["bounces_left"]), 2)
+				elif hcid == "hook_reaction":
+					ent["reaction_catalyst"] = true
+				if hcid == "hook_relay":
+					has_relay_hook = true
+				else:
+					has_non_relay_hook = true
+			if has_relay_hook and not has_non_relay_hook:
+				ent["standalone_relay"] = true
+			# 宿主重做：host_self_proj（蓄能弹芯）与 host_bounce_target（精准折射）
+			if immediate_host == "host_self_proj":
+				ent["charge_core"] = true
+				ent["charge_ratio"] = 0.0
+				ent["charge_base_dmg_mult"] = float(ent["damage_mult"])
+			elif immediate_host == "host_bounce_target":
+				ent["precision_refract"] = true
+				ent["bounces_left"] = maxi(int(ent["bounces_left"]), 2)
 			# R2-6: meta_mutate 改为 0.35s 后延迟变异；meta_if_hit_or_kill 挂载命中/击杀时重跑该段负载
 			var applied_cards: Array[String] = immediate_cards.duplicate()
 			if applied_cards.has("meta_mutate") and _scheduled.size() < 64:
@@ -661,8 +680,10 @@ func fire_combo(
 						rerun_cards.append(rc)
 				ent["if_hit_or_kill_payload"] = rerun_cards
 				ent["if_hit_or_kill_done"] = false
-			var targets := _resolve_hosts(immediate_host, ent, null, null, immediate_random_host, enemies)
+			var targets := _resolve_hosts(immediate_host, ent, null, null, false, enemies)
 			_apply_cards_to_hosts(applied_cards, targets, ent, enemies, depth, 1.0, immediate_host)
+			if immediate_random_host and a_idx == 0 and car_idx == 0:
+				_trigger_random_airdrop(ent, applied_cards, enemies, depth)
 			# 触发 on_spawn 钩子
 			_fire_entity_hooks(ent, "on_spawn", null, null, enemies)
 			# #6: 瞬发射线在所有钩子与元素/修饰卡挂载完毕后再统一结算伤害与命中钩子
@@ -775,12 +796,38 @@ func _spawn_carrier(
 		_entities.append(ent)
 		return ent
 
+	var lob_target := origin + dir * 270.0
+	var lob_duration := 0.72
+	var lob_peak_h := float(p.get("arc_height", 160.0))
 	if car_id == "car_sky_drop":
 		var target := _find_nearest_enemy(origin, enemies, 560.0)
 		pos = target.global_position if target != null else origin + dir * 220.0
 		vel = Vector2.ZERO
-		lifetime = maxf(0.35, float(p.get("delay", 0.35)))
-		_add_fx("ring", pos, pos, maxf(radius, 46.0), tint, 0.35, 3.0)
+		lifetime = clampf(float(p.get("drop_delay", p.get("delay", 0.38))), 0.26, 0.55)
+		_add_fx("lob_target", pos, pos, maxf(radius * 2.8, 68.0), tint, lifetime, 3.5)
+	elif car_id == "car_lob":
+		var best_e: Enemy = null
+		var best_mid_d2 := INF
+		var fallback_e: Enemy = null
+		var fallback_d2 := INF
+		for e in enemies:
+			if not is_instance_valid(e) or not (e as Enemy).is_alive():
+				continue
+			var d2 := (e as Enemy).global_position.distance_squared_to(origin)
+			if d2 <= 540.0 * 540.0:
+				if d2 >= 180.0 * 180.0 and d2 < best_mid_d2:
+					best_mid_d2 = d2
+					best_e = e
+				if d2 < fallback_d2:
+					fallback_d2 = d2
+					fallback_e = e
+		var chosen := best_e if best_e != null else fallback_e
+		lob_target = chosen.global_position if chosen != null else origin + dir * 270.0
+		var dist_to_target := maxf(120.0, origin.distance_to(lob_target))
+		lob_duration = clampf(dist_to_target / maxf(240.0, speed), 0.52, 0.92)
+		lifetime = lob_duration
+		vel = (lob_target - origin) / lob_duration
+		_add_fx("lob_target", lob_target, lob_target, maxf(radius * 2.5, 60.0), tint, lob_duration, 3.0)
 	elif car_id == "car_ground":
 		kind = "ground"
 		var target := _find_nearest_enemy(origin, enemies, 420.0)
@@ -846,6 +893,26 @@ func _spawn_carrier(
 		ent["orbit_radius"] = float(p.get("orbit_radius", 88.0))
 	elif car_id == "car_lob":
 		ent["is_lob"] = true
+		ent["lob_origin"] = origin
+		ent["lob_target"] = lob_target
+		ent["lob_duration"] = lob_duration
+		ent["lob_elapsed"] = 0.0
+		ent["lob_peak_height"] = lob_peak_h
+		ent["lob_height"] = 0.0
+		ent["lob_progress"] = 0.0
+		if b_node != null:
+			b_node.set_meta("visual_y_offset", 0.0)
+			b_node.set_meta("lob_height", 0.0)
+			b_node.set_meta("lob_progress", 0.0)
+			b_node.set_meta("lob_target", lob_target)
+	elif car_id == "car_sky_drop":
+		ent["sky_drop_start_h"] = 260.0
+		ent["sky_drop_height"] = 260.0
+		ent["sky_drop_progress"] = 0.0
+		if b_node != null:
+			b_node.set_meta("visual_y_offset", 260.0)
+			b_node.set_meta("sky_drop_height", 260.0)
+			b_node.set_meta("sky_drop_progress", 0.0)
 	elif car_id == "car_clone":
 		ent["clone_fire_timer"] = 0.35
 	_entities.append(ent)
@@ -898,9 +965,29 @@ func _make_entity_dict(
 		"orbit_angle": 0.0,
 		"orbit_radius": 0.0,
 		"is_lob": false,
+		"lob_origin": pos,
+		"lob_target": pos,
+		"lob_duration": lifetime,
+		"lob_elapsed": 0.0,
+		"lob_peak_height": 160.0,
+		"lob_height": 0.0,
+		"lob_progress": 0.0,
+		"sky_drop_start_h": 260.0,
+		"sky_drop_height": 0.0,
+		"sky_drop_progress": 0.0,
+		"spiral_waves_left": 6,
+		"spiral_angle": vel.angle(),
+		"spiral_curve_omega": 0.0,
+		"charge_core": false,
+		"charge_ratio": 0.0,
+		"charge_base_dmg_mult": 1.0,
+		"precision_refract": false,
+		"reaction_catalyst": false,
+		"reaction_catalyst_toggle": 0,
+		"standalone_relay": false,
 		"boomerang_reversed": false,
-		"wave_phase": _rng.randf() * TAU,
-		"blink_timer": 0.35,
+		"wave_phase": 0.0,
+		"blink_timer": 0.30,
 		"pulse_timer": 0.28,
 		"last_pulse_time": -999.0,
 		"pulse_accum_mult": 1.0,
@@ -1178,13 +1265,25 @@ func _attach_card_to_target(target: Dictionary, cid: String, power_mult: float, 
 		"dmg_pull_slam":
 			if _aoe_calls_this_frame < MAX_AOE_CALLS_PER_FRAME:
 				_aoe_calls_this_frame += 1
-				var r := float(p.get("radius", 170.0))
-				_add_fx("ring", tpos, tpos, r, Color.html("#B15CFF"), 0.3, 4.0)
+				var r := float(p.get("radius", 175.0))
+				var slam_dmg := float(p.get("slam_damage", p.get("damage", 38.0))) * power_mult
+				_add_fx("lob_target", tpos, tpos, r * 0.75, Color.html("#B15CFF"), 0.42, 3.5)
 				for e in _query_enemies_in_radius(tpos, r, enemies):
 					var sr: float = r + (e as Enemy).radius
 					if (e as Enemy).global_position.distance_squared_to(tpos) <= sr * sr:
-						(e as Enemy).global_position = (e as Enemy).global_position.lerp(tpos, 0.55)
-						_deal_damage_to_enemy(e, float(p.get("damage", 38.0)) * power_mult, source, enemies)
+						(e as Enemy).global_position = (e as Enemy).global_position.lerp(tpos, 0.45)
+						(e as Enemy).apply_pull_slam(95.0, 0.42)
+						_deal_damage_to_enemy(e, slam_dmg * 0.35, source, enemies)
+				if _scheduled.size() < 64:
+					_scheduled.append({
+						"time": _sim_time + 0.42,
+						"kind": "pull_slam_land",
+						"pos": tpos,
+						"radius": r,
+						"damage": slam_dmg,
+						"bonus_if_heavy": float(p.get("bonus_if_heavy", 1.8)),
+						"source": source,
+					})
 		"geo_split":
 			if depth < max_recursion_depth:
 				var cnt := mini(12, int(round(float(p.get("count", 7)) * power_mult)))
@@ -1293,6 +1392,20 @@ func _step_scheduled(enemies: Array) -> void:
 			fire_combo(act["cards"], act["origin"], float(act["angle"]), int(act["depth"]), act["source_slots"], enemies)
 		elif kind == "meteor":
 			_trigger_aoe_damage(act["pos"], float(act["radius"]), float(act["damage"]), 320.0, Color.html("#FF6A3D"), act["source"], enemies)
+		elif kind == "pull_slam_land":
+			var spos: Vector2 = act["pos"]
+			var srad: float = float(act["radius"])
+			var sdmg: float = float(act["damage"])
+			var heavy_mul: float = float(act.get("bonus_if_heavy", 1.8))
+			_add_fx("slam_wave", spos, spos, srad, Color.html("#B15CFF"), 0.38, 5.0)
+			for e in _query_enemies_in_radius(spos, srad, enemies):
+				if not is_instance_valid(e) or not (e as Enemy).is_alive():
+					continue
+				var sr: float = srad + (e as Enemy).radius
+				if (e as Enemy).global_position.distance_squared_to(spos) <= sr * sr:
+					var st := _get_enemy_state(e)
+					var mul := heavy_mul if float(st.get("heavy_timer", 0.0)) > 0.0 else 1.0
+					_deal_damage_to_enemy(e, sdmg * mul, act["source"], enemies)
 		elif kind == "echo_hook":
 			var src: Dictionary = act["source"]
 			if src.is_empty() or not bool(src.get("alive", false)):
@@ -1339,8 +1452,14 @@ func _step_entities(delta: float, enemies: Array) -> void:
 
 		# 寿命到期
 		if age >= lt:
-			if str(ent["carrier_id"]) == "car_sky_drop" or bool(ent["is_lob"]):
-				_trigger_aoe_damage(ent["pos"], maxf(70.0, float(ent["radius"]) * 2.6), float(ent["damage"]) * float(ent["damage_mult"]), 220.0, ent["color"], ent, enemies)
+			if str(ent["carrier_id"]) == "car_sky_drop":
+				var sky_r := maxf(96.0, float(ent["radius"]) * 3.6)
+				_add_fx("slam_wave", ent["pos"], ent["pos"], sky_r, ent["color"], 0.40, 5.0)
+				_trigger_aoe_damage(ent["pos"], sky_r, float(ent["damage"]) * float(ent["damage_mult"]) * 1.25, 260.0, ent["color"], ent, enemies)
+			elif bool(ent["is_lob"]):
+				var lob_r := maxf(88.0, float(ent["radius"]) * 3.4)
+				_add_fx("slam_wave", ent["pos"], ent["pos"], lob_r, ent["color"], 0.36, 4.5)
+				_trigger_aoe_damage(ent["pos"], lob_r, float(ent["damage"]) * float(ent["damage_mult"]) * 1.15, 230.0, ent["color"], ent, enemies)
 			_fire_entity_hooks(ent, "on_land", null, null, enemies)
 			_fire_entity_hooks(ent, "on_expire", null, null, enemies)
 			ent["alive"] = false
@@ -1398,6 +1517,20 @@ func _step_entities(delta: float, enemies: Array) -> void:
 		if str(ent["kind"]) == "projectile" and str(ent["carrier_id"]) != "car_sky_drop":
 			_check_entity_hits(ent, enemies)
 
+		# host_self_proj（蓄能弹芯）：飞行越久体积越大、伤害最高翻倍，同步 fx_scale 1.0 -> 1.75
+		if bool(ent.get("charge_core", false)):
+			var ratio := clampf(age / maxf(0.25, minf(lt, 1.1)), 0.0, 1.0)
+			ent["charge_ratio"] = ratio
+			ent["damage_mult"] = minf(max_damage_mult, float(ent.get("charge_base_dmg_mult", 1.0)) * (1.0 + ratio))
+			ent["scale"] = 1.0 + 0.75 * ratio
+			ent["radius"] = float(ent["base_radius"]) * float(ent["scale"])
+			var fx_s := lerpf(1.0, 1.75, ratio)
+			(ent["liquid_fx"] as Dictionary)["fx_scale"] = fx_s
+			var cb_node: Variant = ent.get("node", null)
+			if cb_node != null and is_instance_valid(cb_node):
+				(cb_node as Bullet).set_meta("fx_scale", fx_s)
+				(cb_node as Bullet).set_meta("charge_ratio", ratio)
+
 		# 同步 Bullet 节点位置与半径供 BulletLiquidField 渲染
 		var b_node: Variant = ent.get("node", null)
 		if b_node != null and is_instance_valid(b_node):
@@ -1439,10 +1572,52 @@ func _step_entity_motion(ent: Dictionary, delta: float, enemies: Array) -> void:
 		vel = -vel
 		_fire_entity_hooks(ent, "on_midpoint", null, null, enemies)
 
+	if bool(ent.get("is_lob", false)):
+		var lob_elapsed := float(ent.get("lob_elapsed", 0.0)) + delta
+		var lob_dur := maxf(0.05, float(ent.get("lob_duration", float(ent["lifetime"]))))
+		var t := clampf(lob_elapsed / lob_dur, 0.0, 1.0)
+		var lob_orig: Vector2 = ent.get("lob_origin", ent["origin"])
+		var lob_tgt: Vector2 = ent.get("lob_target", pos)
+		var next_p := lob_orig.lerp(lob_tgt, t)
+		var lob_h := sin(t * PI) * float(ent.get("lob_peak_height", 160.0))
+		ent["lob_elapsed"] = lob_elapsed
+		ent["lob_progress"] = t
+		ent["lob_height"] = lob_h
+		ent["traveled"] = float(ent["traveled"]) + next_p.distance_to(pos)
+		ent["pos"] = next_p
+		ent["vel"] = (lob_tgt - lob_orig) / lob_dur
+		var lb_node: Variant = ent.get("node", null)
+		if lb_node != null and is_instance_valid(lb_node):
+			(lb_node as Bullet).set_meta("visual_y_offset", lob_h)
+			(lb_node as Bullet).set_meta("lob_height", lob_h)
+			(lb_node as Bullet).set_meta("lob_progress", t)
+		if float(ent["traveled"]) >= float(ent["next_dist_mark"]):
+			ent["next_dist_mark"] = float(ent["next_dist_mark"]) + 100.0
+			_fire_entity_hooks(ent, "on_distance", null, null, enemies)
+		return
+
+	if cid == "car_sky_drop":
+		var t := clampf(float(ent["age"]) / maxf(0.05, float(ent["lifetime"])), 0.0, 1.0)
+		var sky_h := float(ent.get("sky_drop_start_h", 260.0)) * (1.0 - t * t)
+		ent["sky_drop_progress"] = t
+		ent["sky_drop_height"] = sky_h
+		var sb_node: Variant = ent.get("node", null)
+		if sb_node != null and is_instance_valid(sb_node):
+			(sb_node as Bullet).set_meta("visual_y_offset", sky_h)
+			(sb_node as Bullet).set_meta("sky_drop_height", sky_h)
+			(sb_node as Bullet).set_meta("sky_drop_progress", t)
+		return
+
+	var spiral_omega := float(ent.get("spiral_curve_omega", 0.0))
+	if absf(spiral_omega) > 0.01 and vel.length_squared() > 1.0:
+		vel = vel.rotated(spiral_omega * delta)
+
 	if _entity_has_comp(ent, "kin_wave") and vel.length_squared() > 1.0:
-		ent["wave_phase"] = float(ent["wave_phase"]) + 12.0 * delta
+		var wave_freq := 11.0
+		var wave_amp := 68.0
+		ent["wave_phase"] = float(ent["wave_phase"]) + wave_freq * delta
 		var perp := Vector2(-vel.y, vel.x).normalized()
-		pos += perp * sin(float(ent["wave_phase"])) * 180.0 * delta
+		pos += perp * cos(float(ent["wave_phase"])) * wave_amp * wave_freq * delta
 
 	if _entity_has_comp(ent, "kin_orbit"):
 		var near := _find_nearest_enemy(pos, enemies, 320.0)
@@ -1455,9 +1630,17 @@ func _step_entity_motion(ent: Dictionary, delta: float, enemies: Array) -> void:
 	if _entity_has_comp(ent, "kin_blink"):
 		ent["blink_timer"] = float(ent["blink_timer"]) - delta
 		if float(ent["blink_timer"]) <= 0.0:
-			ent["blink_timer"] = 0.35
-			if vel.length_squared() > 1.0:
-				pos += vel.normalized() * 90.0
+			ent["blink_timer"] = 0.30
+			var old_pos := pos
+			var near := _find_nearest_enemy(pos, enemies, 520.0)
+			if near != null:
+				var to_e := near.global_position - pos
+				var d := to_e.normalized() if to_e.length_squared() > 1.0 else (vel.normalized() if vel.length_squared() > 1.0 else Vector2.UP)
+				pos = near.global_position - d * (near.radius + float(ent["radius"]) * 0.55)
+				vel = d * maxf(320.0, vel.length())
+			elif vel.length_squared() > 1.0:
+				pos += vel.normalized() * 110.0
+			_add_fx("blink_trail", old_pos, pos, 8.0, Color.html("#8FC8FF"), 0.28, 4.5)
 
 	var step_vec := vel * delta
 	pos += step_vec
@@ -1587,14 +1770,21 @@ func _step_entity_components(ent: Dictionary, delta: float, enemies: Array) -> v
 					if float(ent["bomb_timer"]) <= 0.0:
 						ent["bomb_exploded"] = true
 						_emit_effect_hit(pos, LiquidFxProfile.FX_BOMB, null)
-						_trigger_aoe_damage(pos, float(p.get("radius", 150.0)), float(p.get("damage", 58.0)) * pm, 280.0, Color.html("#FF5A26"), ent, enemies)
+						_trigger_aoe_damage(pos, float(p.get("radius", 150.0)), float(p.get("damage", 58.0)) * pm, 340.0, Color.html("#FF5A26"), ent, enemies)
 						ent["alive"] = false
 			"geo_spiral":
-				ent["spiral_timer"] = float(ent["spiral_timer"]) - delta
-				if float(ent["spiral_timer"]) <= 0.0 and int(ent["depth"]) < max_recursion_depth:
-					ent["spiral_timer"] = 0.18
-					var a := _sim_time * 9.0
-					_spawn_carrier("car_linear", pos, a, int(ent["depth"]) + 1, ent["source_slots"], [], enemies)
+				var waves_left := int(ent.get("spiral_waves_left", 6))
+				if waves_left > 0:
+					ent["spiral_timer"] = float(ent["spiral_timer"]) - delta
+					if float(ent["spiral_timer"]) <= 0.0 and int(ent["depth"]) < max_recursion_depth and _spawns_this_frame < MAX_SPAWNS_PER_FRAME and active_projectile_count() < mini(max_active_entities, get_soft_bullet_cap()):
+						ent["spiral_timer"] = 0.085
+						ent["spiral_waves_left"] = waves_left - 1
+						var sp_a := float(ent.get("spiral_angle", 0.0))
+						ent["spiral_angle"] = sp_a + deg_to_rad(60.0)
+						var child := _spawn_carrier("car_linear", pos, sp_a, int(ent["depth"]) + 1, ent["source_slots"], [], enemies)
+						if not child.is_empty():
+							child["spiral_curve_omega"] = 4.2
+							child["lifetime"] = minf(float(child["lifetime"]), 1.05)
 			"dmg_spawner":
 				ent["spawner_timer"] = float(ent["spawner_timer"]) - delta
 				if float(ent["spawner_timer"]) <= 0.0 and int(ent["depth"]) < max_recursion_depth:
@@ -1668,6 +1858,9 @@ func _emit_effect_hit(hit_pos: Vector2, fx_flags: int, enemy: Node, bullet_dir: 
 
 
 func _check_entity_hits(ent: Dictionary, enemies: Array) -> void:
+	# car_lob 高抛阶段飞越前排敌人，接近落点(progress >= 0.85)才开始碰撞判定
+	if bool(ent.get("is_lob", false)) and float(ent.get("lob_progress", 0.0)) < 0.85:
+		return
 	var pos: Vector2 = ent["pos"]
 	var r: float = float(ent["radius"])
 	var hit_ids: Dictionary = ent["hit_ids"]
@@ -1713,19 +1906,31 @@ func _check_entity_hits(ent: Dictionary, enemies: Array) -> void:
 		if hit_fx_flags != 0:
 			_emit_effect_hit(e.global_position, hit_fx_flags, e, (ent["vel"] as Vector2))
 
+		if bool(ent.get("reaction_catalyst", false)) and (ent["elements"] as Array).is_empty() and (_sim_time - float(ent.get("last_catalyst_t", -9.0))) >= 0.35:
+			ent["last_catalyst_t"] = _sim_time
+			_apply_element_to_enemy(e, "fire", ent, enemies)
+			_apply_element_to_enemy(e, "oil", ent, enemies)
+
 		_fire_entity_hooks(ent, "on_hit", e, null, enemies)
+		if bool(ent.get("standalone_relay", false)):
+			_fire_entity_hooks(ent, "on_chain_relay", e, null, enemies)
 
 		if int(ent["bounces_left"]) > 0:
 			ent["bounces_left"] = int(ent["bounces_left"]) - 1
-			var next_e := _find_nearest_enemy(pos, enemies, 320.0, eid)
+			var is_refract := bool(ent.get("precision_refract", false))
+			var next_e := _find_nearest_enemy(pos, enemies, 460.0 if is_refract else 320.0, eid)
 			if next_e != null:
-				ent["vel"] = (next_e.global_position - pos).normalized() * maxf(320.0, (ent["vel"] as Vector2).length() * 1.12)
+				ent["vel"] = (next_e.global_position - pos).normalized() * maxf(340.0, (ent["vel"] as Vector2).length() * 1.12)
+				if is_refract:
+					_add_fx("blink_trail", pos, next_e.global_position, 6.0, Color.html("#7CE8FF"), 0.24, 3.8)
 			else:
 				ent["vel"] = -(ent["vel"] as Vector2) * 1.08
 			_fire_entity_hooks(ent, "on_bounce", e, null, enemies)
 		elif int(ent["pierce_left"]) > 0:
 			ent["pierce_left"] = int(ent["pierce_left"]) - 1
 		elif str(ent["carrier_id"]) != "car_satellite":
+			_fire_entity_hooks(ent, "on_land", e, null, enemies)
+			_fire_entity_hooks(ent, "on_expire", e, null, enemies)
 			ent["alive"] = false
 			break
 
@@ -1878,7 +2083,134 @@ func _execute_hook_binding(hb: Dictionary, source: Dictionary, hit_enemy: Enemy,
 			payload_slots = runtime.slots_for_cards(cards, raw) if not raw.is_empty() else []
 		runtime.hook_triggered.emit(hook_kind, payload_slots)
 	hook_triggered.emit(hook_kind, payload_slots)
-	_apply_cards_to_hosts(payload, targets, source, enemies, depth + 1, extra_power_mult, sel)
+	_trigger_hook_standalone_effect(str(hb.get("hook_id", "")), source, hit_enemy, killed_enemy, enemies, extra_power_mult, payload.is_empty())
+	if not payload.is_empty():
+		_apply_cards_to_hosts(payload, targets, source, enemies, depth + 1, extra_power_mult, sel)
+
+
+func _trigger_random_airdrop(source: Dictionary, applied_cards: Array[String], enemies: Array, depth: int) -> void:
+	var alive_list: Array[Enemy] = []
+	for e in enemies:
+		if is_instance_valid(e) and (e as Enemy).is_alive():
+			alive_list.append(e)
+	if alive_list.is_empty():
+		return
+	var picks: Array[Enemy] = []
+	var pool := alive_list.duplicate()
+	for _k in range(mini(2, pool.size())):
+		var idx := _rng.randi_range(0, pool.size() - 1)
+		picks.append(pool[idx])
+		pool.remove_at(idx)
+	var drop_targets: Array = []
+	for target_e in picks:
+		var epos := target_e.global_position
+		_add_fx("lob_target", epos, epos, 58.0, Color.html("#FFB84D"), 0.35, 3.5)
+		_add_fx("slam_wave", epos, epos, 72.0, Color.html("#FF7A45"), 0.30, 4.0)
+		_deal_damage_to_enemy(target_e, 26.0, source, enemies)
+		drop_targets.append({"type": "enemy", "ref": target_e})
+	if not applied_cards.is_empty() and not drop_targets.is_empty():
+		_apply_cards_to_hosts(applied_cards, drop_targets, source, enemies, depth + 1, 1.0, "meta_random_host")
+
+
+func _trigger_hook_standalone_effect(hook_id: String, source: Dictionary, hit_enemy: Enemy, killed_enemy: Enemy, enemies: Array, power_mult: float, deal_aoe: bool = true) -> void:
+	var pos: Vector2 = source.get("pos", Vector2.ZERO)
+	if killed_enemy != null and is_instance_valid(killed_enemy):
+		pos = killed_enemy.global_position
+	elif hit_enemy != null and is_instance_valid(hit_enemy):
+		pos = hit_enemy.global_position
+	var pm := clampf(power_mult, 0.5, 4.0)
+	var fx_col := Color.html("#FFD24A")
+	var fx_rad := 56.0
+	var fx_style := "pulse"
+	var base_dmg := 12.0 * pm
+	match hook_id:
+		"hook_spawn":
+			fx_col = Color.html("#8CE8FF")
+			fx_rad = 58.0
+			fx_style = "muzzle_burst"
+			base_dmg = 12.0 * pm
+		"hook_timer":
+			fx_col = Color.html("#FFB84D")
+			fx_rad = 78.0
+			fx_style = "timed_nova"
+			base_dmg = 18.0 * pm
+		"hook_pulse":
+			fx_col = Color.html("#7CE8FF")
+			fx_rad = 64.0
+			fx_style = "cadence_ring"
+			base_dmg = 10.0 * pm
+		"hook_distance":
+			fx_col = Color.html("#9BE8AE")
+			fx_rad = 52.0
+			fx_style = "trail_spark"
+			base_dmg = 11.0 * pm
+		"hook_hit":
+			fx_col = Color.html("#FF6B9D")
+			fx_rad = 66.0
+			fx_style = "impact_pop"
+			base_dmg = 14.0 * pm
+		"hook_land":
+			fx_col = Color.html("#FFA25B")
+			fx_rad = 84.0
+			fx_style = "land_splash"
+			base_dmg = 18.0 * pm
+		"hook_bounce":
+			fx_col = Color.html("#66E0FF")
+			fx_rad = 68.0
+			fx_style = "ricochet_pop"
+			base_dmg = 14.0 * pm
+		"hook_midpoint":
+			fx_col = Color.html("#C59BFF")
+			fx_rad = 80.0
+			fx_style = "midpoint_wave"
+			base_dmg = 16.0 * pm
+		"hook_kill":
+			fx_col = Color.html("#FF4F6D")
+			fx_rad = 105.0
+			fx_style = "kill_burst"
+			base_dmg = 24.0 * pm
+		"hook_expire":
+			fx_col = Color.html("#FF8B5E")
+			fx_rad = 88.0
+			fx_style = "expire_splash"
+			base_dmg = 18.0 * pm
+		"hook_reaction":
+			fx_col = Color.html("#FFE43B")
+			fx_rad = 94.0
+			fx_style = "reaction_surge"
+			base_dmg = 20.0 * pm
+		"hook_echo":
+			fx_col = Color.html("#CDB6FF")
+			fx_rad = 82.0
+			fx_style = "echo_afterimage"
+			base_dmg = 18.0 * pm
+		"hook_proximity":
+			fx_col = Color.html("#FF7A45")
+			fx_rad = 92.0
+			fx_style = "proximity_zap"
+			base_dmg = 15.0 * pm
+		"hook_relay":
+			fx_col = Color.html("#5CFFB3")
+			fx_rad = 74.0
+			fx_style = "relay_arc"
+			base_dmg = 14.0 * pm
+		_:
+			return
+	var fx := _add_fx("hook_pulse", pos, pos, fx_rad, fx_col, 0.28, 3.6)
+	if not fx.is_empty():
+		fx["style"] = fx_style
+	if deal_aoe and _aoe_calls_this_frame < mini(3, MAX_AOE_CALLS_PER_FRAME):
+		_aoe_calls_this_frame += 1
+		var hit_cap := 0
+		for e in _query_enemies_in_radius(pos, fx_rad, enemies):
+			if hit_cap >= 6:
+				break
+			if not is_instance_valid(e) or not (e as Enemy).is_alive():
+				continue
+			var sr := fx_rad + (e as Enemy).radius
+			if (e as Enemy).global_position.distance_squared_to(pos) <= sr * sr:
+				hit_cap += 1
+				_deal_damage_to_enemy(e, base_dmg, source, enemies)
 
 
 func _spread_contagion(origin_enemy: Enemy, source: Dictionary, enemies: Array, contagion_depth: int = -1) -> void:
@@ -1947,9 +2279,29 @@ func _trigger_aoe_damage(center: Vector2, radius: float, damage: float, knockbac
 		var d2: float = d.length_squared()
 		if d2 <= sum_r * sum_r:
 			if knockback > 0.0 and d2 > 0.25:
-				e.global_position += (d / sqrt(d2)) * minf(64.0, knockback * 0.14)
+				var dist := sqrt(d2)
+				var falloff := 1.0 - 0.35 * clampf(dist / maxf(1.0, sum_r), 0.0, 1.0)
+				var max_push := 96.0 if knockback >= 280.0 else 64.0
+				var push_mul := 0.22 if knockback >= 280.0 else 0.14
+				e.global_position += (d / dist) * minf(max_push, knockback * push_mul) * falloff
 			_deal_damage_to_enemy(e, damage, source, enemies)
+	if knockback >= 280.0:
+		_trigger_capped_camera_shake(knockback >= 420.0)
 	return hit_fx
+
+
+func _trigger_capped_camera_shake(big: bool) -> void:
+	if (_sim_time - _last_bomb_shake_time) < BOMB_SHAKE_COOLDOWN:
+		return
+	_last_bomb_shake_time = _sim_time
+	bomb_shake_count += 1
+	var run := get_parent()
+	if run != null:
+		var p := run.get_parent()
+		if p != null and p.get("perspective_stage") != null:
+			var stage: Variant = p.get("perspective_stage")
+			if is_instance_valid(stage) and stage.has_method("_trigger_screen_shake"):
+				stage.call("_trigger_screen_shake", big)
 
 
 func _trigger_chain_jump(origin: Vector2, jumps: int, max_range: float, damage: float, source: Dictionary, enemies: Array, exclude_enemy: Enemy = null) -> void:
@@ -2195,6 +2547,13 @@ func _acquire_bullet_node() -> Bullet:
 			pooled._landing = false
 			pooled._age = 0.0
 			pooled.visible = true
+			pooled.set_meta("visual_y_offset", 0.0)
+			pooled.set_meta("fx_scale", 1.0)
+			pooled.set_meta("charge_ratio", 0.0)
+			pooled.set_meta("lob_height", 0.0)
+			pooled.set_meta("lob_progress", 0.0)
+			pooled.set_meta("sky_drop_height", 0.0)
+			pooled.set_meta("sky_drop_progress", 0.0)
 			return pooled
 	return Bullet.new()
 
@@ -2211,6 +2570,13 @@ func _free_entity_node(ent: Dictionary) -> void:
 			b.set_physics_process(false)
 			b.monitoring = false
 			b.monitorable = false
+			b.set_meta("visual_y_offset", 0.0)
+			b.set_meta("fx_scale", 1.0)
+			b.set_meta("charge_ratio", 0.0)
+			b.set_meta("lob_height", 0.0)
+			b.set_meta("lob_progress", 0.0)
+			b.set_meta("sky_drop_height", 0.0)
+			b.set_meta("sky_drop_progress", 0.0)
 			_bullet_node_pool.append(b)
 		else:
 			(b_node as Node).queue_free()
@@ -2267,7 +2633,7 @@ func _sync_vfx_lod() -> void:
 
 func _add_fx(kind: String, pos: Vector2, pos2: Vector2, radius: float, color: Color, life: float, width: float, is_print_hit: bool = false) -> Dictionary:
 	# 屏幕外纯视觉特效裁剪（不改变任何伤害/碰撞逻辑）
-	if kind == "ring":
+	if kind == "ring" or kind == "lob_target" or kind == "slam_wave" or kind == "hook_pulse":
 		if not is_world_pos_visible(pos, SCREEN_CULL_MARGIN_PX + radius):
 			culled_fx_count += 1
 			return {}
@@ -2339,7 +2705,7 @@ func _draw() -> void:
 	for fx in _fx_list:
 		var kind := str(fx["kind"])
 		var p1: Vector2 = fx["pos"]
-		if kind == "ring":
+		if kind == "ring" or kind == "lob_target" or kind == "slam_wave" or kind == "hook_pulse":
 			if not is_world_pos_visible(p1, SCREEN_CULL_MARGIN_PX + float(fx["radius"])):
 				continue
 		else:
@@ -2354,6 +2720,20 @@ func _draw() -> void:
 		elif kind == "ring":
 			var r := float(fx["radius"]) * lerpf(0.35, 1.05, t)
 			draw_arc(to_local(p1), r, 0.0, TAU, 24, c, float(fx["width"]), false)
+		elif kind == "lob_target":
+			var r := float(fx["radius"]) * lerpf(1.05, 0.85, t)
+			draw_arc(to_local(p1), r, 0.0, TAU, 24, c, float(fx["width"]), false)
+			draw_arc(to_local(p1), r * 0.45, 0.0, TAU, 16, Color(c.r, c.g, c.b, c.a * 0.65), maxf(1.5, float(fx["width"]) * 0.6), false)
+		elif kind == "slam_wave":
+			var r := float(fx["radius"]) * lerpf(0.25, 1.08, t)
+			draw_arc(to_local(p1), r, 0.0, TAU, 28, c, float(fx["width"]), false)
+			draw_arc(to_local(p1), r * 0.68, 0.0, TAU, 20, Color(1.0, 0.96, 0.88, c.a * 0.75), maxf(1.5, float(fx["width"]) * 0.55), false)
+		elif kind == "hook_pulse":
+			var r := float(fx["radius"]) * lerpf(0.32, 1.02, t)
+			draw_arc(to_local(p1), r, 0.0, TAU, 20, c, float(fx["width"]), false)
+		elif kind == "blink_trail":
+			draw_line(to_local(p1), to_local(fx["pos2"]), c, float(fx["width"]) * (1.0 - 0.45 * t), false)
+			draw_circle(to_local(fx["pos2"]), 5.0 * (1.0 - t), c)
 		elif kind == "beam":
 			draw_line(to_local(p1), to_local(fx["pos2"]), c, float(fx["width"]) * (1.0 - 0.5 * t), false)
 		elif kind == "lightning":

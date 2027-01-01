@@ -54,6 +54,13 @@ func _run_all() -> void:
 	run.if_engine.enabled = true
 	if run.if_spawner != null:
 		run.if_spawner.enabled = false
+	run.if_engine.enemies_provider = func() -> Array:
+		var out: Array = []
+		if run._entities != null:
+			for c in run._entities.get_children():
+				if c is Enemy and (c as Enemy).is_alive():
+					out.append(c)
+		return out
 	if run.perspective_stage != null:
 		run.perspective_stage._ensure_shard_pool()
 
@@ -220,6 +227,9 @@ func _run_95_card_scan(run: Node) -> void:
 
 func _reset_crowd(run: Node, target_enemies: int) -> void:
 	run.if_engine.clear_all()
+	if run._player != null:
+		run._player.max_hp = 999999.0
+		run._player.hp = 999999.0
 	if run._entities != null:
 		for c in run._entities.get_children():
 			if c is Enemy:
