@@ -76,6 +76,22 @@ const MAX_EVENTS_PER_FRAME := 16
 const MAX_AOE_CALLS_PER_FRAME := 20
 const MAX_CHAIN_CALLS_PER_FRAME := 12
 const MAX_SPAWNS_PER_FRAME := 24
+const SOFT_BULLET_CAP_BY_QUALITY := {
+	"high": 100,
+	"standard": 80,
+	"smooth": 60,
+}
+const MERGE_SIZE_BOOST_STEP := 0.03
+const MERGE_SIZE_BOOST_MAX := 0.15
+const MAX_TETHERS_PER_BULLET := 2
+const MAX_TETHERS_PER_FRAME := 32
+const MAX_CONTAGION_DEPTH := 2
+const HOOK_PULSE_MIN_INTERVAL := 0.12
+
+var _tethers_this_frame: int = 0
+var tethers_last_frame: int = 0
+var merged_overflow_count: int = 0
+var merged_overflow_damage: float = 0.0
 
 ## 轻量 2D 视觉特效（射线、冲击波、链雷、地面法阵等）：{kind, pos, pos2, radius, color, life, age, width}
 const VFX_DEDUP_WINDOW: float = 0.06
@@ -175,6 +191,10 @@ func clear_all() -> void:
 	_scheduled.clear()
 	_enemy_states.clear()
 	_fx_list.clear()
+	_tethers_this_frame = 0
+	tethers_last_frame = 0
+	merged_overflow_count = 0
+	merged_overflow_damage = 0.0
 	queue_redraw()
 
 
@@ -238,6 +258,8 @@ func _physics_process(delta: float) -> void:
 	_aoe_calls_this_frame = 0
 	_chain_calls_this_frame = 0
 	_spawns_this_frame = 0
+	tethers_last_frame = _tethers_this_frame
+	_tethers_this_frame = 0
 	var bucket := int(floor(_sim_time))
 	if bucket != _event_sec_bucket:
 		_event_sec_bucket = bucket
@@ -592,9 +614,15 @@ func fire_combo(
 			angles.resize(max_spawns_per_cast)
 
 	var spawned: Array[Dictionary] = []
-	for car_id in carriers:
-		for a in angles:
-			if _spawns_this_cast >= max_spawns_per_cast or _entities.size() >= max_active_entities:
+	var soft_cap := mini(max_active_entities, get_soft_bullet_cap())
+	for car_idx in range(carriers.size()):
+		var car_id := carriers[car_idx]
+		var car_dmg := float(catalog.get_item(car_id).get("params", {}).get("base_damage", 18.0))
+		for a_idx in range(angles.size()):
+			var a := angles[a_idx]
+			if _spawns_this_cast >= max_spawns_per_cast or _spawns_this_frame >= MAX_SPAWNS_PER_FRAME or _entities.size() >= max_active_entities or active_projectile_count() >= soft_cap:
+				var rem_for_car := angles.size() - a_idx
+				_merge_overflow_bullet(car_id, car_dmg * float(rem_for_car), rem_for_car)
 				break
 			var ent := _spawn_carrier(car_id, origin, a, depth, slot_pool, immediate_cards, enemies)
 			if ent.is_empty():
@@ -618,7 +646,7 @@ func fire_combo(
 				ent["if_hit_or_kill_payload"] = rerun_cards
 				ent["if_hit_or_kill_done"] = false
 			var targets := _resolve_hosts(immediate_host, ent, null, null, immediate_random_host, enemies)
-			_apply_cards_to_hosts(applied_cards, targets, ent, enemies, depth)
+			_apply_cards_to_hosts(applied_cards, targets, ent, enemies, depth, 1.0, immediate_host)
 			# 触发 on_spawn 钩子
 			_fire_entity_hooks(ent, "on_spawn", null, null, enemies)
 			# #6: 瞬发射线在所有钩子与元素/修饰卡挂载完毕后再统一结算伤害与命中钩子
@@ -631,6 +659,60 @@ func fire_combo(
 	return spawned
 
 
+func get_soft_bullet_cap() -> int:
+	var q := GameSettings.get_quality()
+	return int(SOFT_BULLET_CAP_BY_QUALITY.get(q, 80))
+
+
+func active_projectile_count() -> int:
+	var count := 0
+	for ent in _entities:
+		if bool(ent.get("alive", false)) and (ent.get("node", null) != null or str(ent.get("kind", "")) == "projectile"):
+			count += 1
+	return count
+
+
+func _merge_overflow_bullet(car_id: String, overflow_damage: float, merge_count: int = 1) -> Dictionary:
+	if overflow_damage <= 0.0:
+		return {}
+	var target: Dictionary = {}
+	# Prefer newest alive friendly projectile with same carrier_id; fallback to newest alive projectile/entity.
+	for i in range(_entities.size() - 1, -1, -1):
+		var ent := _entities[i]
+		if not bool(ent.get("alive", false)):
+			continue
+		if str(ent.get("carrier_id", "")) == car_id and str(ent.get("kind", "")) == "projectile":
+			target = ent
+			break
+		if target.is_empty() and str(ent.get("kind", "")) == "projectile":
+			target = ent
+	if target.is_empty():
+		for i in range(_entities.size() - 1, -1, -1):
+			var ent := _entities[i]
+			if bool(ent.get("alive", false)):
+				target = ent
+				break
+	if target.is_empty():
+		return {}
+	var dm := maxf(0.001, float(target.get("damage_mult", 1.0)))
+	target["damage"] = float(target.get("damage", 0.0)) + overflow_damage / dm
+	var prev_boost := float(target.get("merge_size_boost", 0.0))
+	var next_boost := minf(MERGE_SIZE_BOOST_MAX, prev_boost + MERGE_SIZE_BOOST_STEP * float(maxi(1, merge_count)))
+	target["merge_size_boost"] = next_boost
+	var new_r := float(target.get("base_radius", target.get("radius", 14.0))) * float(target.get("scale", 1.0)) * (1.0 + next_boost)
+	target["radius"] = new_r
+	var bn: Variant = target.get("node", null)
+	if bn != null and is_instance_valid(bn):
+		var b := bn as Bullet
+		if b != null:
+			b.radius = new_r
+			var fx_scale_val := clampf(new_r / 10.0, 0.65, 2.6)
+			b.set_meta("fx_scale", fx_scale_val)
+	merged_overflow_count += maxi(1, merge_count)
+	merged_overflow_damage += overflow_damage
+	return target
+
+
 func _spawn_carrier(
 	car_id: String,
 	origin: Vector2,
@@ -638,19 +720,22 @@ func _spawn_carrier(
 	depth: int,
 	source_slots: Array,
 	immediate_cards: Array[String],
-	enemies: Array
+	enemies: Array,
+	damage_scale: float = 1.0
 ) -> Dictionary:
-	if _entities.size() >= max_active_entities or _spawns_this_cast >= max_spawns_per_cast or _spawns_this_frame >= MAX_SPAWNS_PER_FRAME:
+	var item := catalog.get_item(car_id)
+	var p: Dictionary = item.get("params", {})
+	var base_dmg := float(p.get("base_damage", 18.0)) * maxf(0.01, damage_scale)
+	var soft_cap := mini(max_active_entities, get_soft_bullet_cap())
+	if _entities.size() >= max_active_entities or active_projectile_count() >= soft_cap or _spawns_this_cast >= max_spawns_per_cast or _spawns_this_frame >= MAX_SPAWNS_PER_FRAME:
+		_merge_overflow_bullet(car_id, base_dmg, 1)
 		return {}
 	_spawns_this_cast += 1
 	_spawns_this_frame += 1
 
-	var item := catalog.get_item(car_id)
-	var p: Dictionary = item.get("params", {})
 	var speed := float(p.get("speed", 560.0))
 	var radius := float(p.get("radius", 14.0))
 	var lifetime := float(p.get("lifetime", 2.0))
-	var base_dmg := float(p.get("base_damage", 18.0))
 	var dir := Vector2.from_angle(angle)
 
 	# 决定融合后的液滴外观（元素 > 伤害/终结 > 载体）
@@ -765,6 +850,7 @@ func _make_entity_dict(
 		"radius": radius,
 		"base_radius": radius,
 		"scale": 1.0,
+		"merge_size_boost": 0.0,
 		"damage": base_dmg,
 		"damage_mult": 1.0,
 		"lifetime": lifetime,
@@ -791,6 +877,9 @@ func _make_entity_dict(
 		"wave_phase": _rng.randf() * TAU,
 		"blink_timer": 0.35,
 		"pulse_timer": 0.28,
+		"last_pulse_time": -999.0,
+		"pulse_accum_mult": 1.0,
+		"pulse_suppressed_count": 0,
 		"timer_fired": false,
 		"spiral_timer": 0.16,
 		"spawner_timer": 0.45,
@@ -920,10 +1009,10 @@ func _resolve_hosts(
 	return [{"type": "entity", "ref": source}] if bool(source.get("alive", false)) else []
 
 
-func _apply_cards_to_hosts(cards: Array, targets: Array, source: Dictionary, enemies: Array, depth: int) -> void:
+func _apply_cards_to_hosts(cards: Array, targets: Array, source: Dictionary, enemies: Array, depth: int, base_power_mult: float = 1.0, host_selector: String = "") -> void:
 	if cards.is_empty() or targets.is_empty():
 		return
-	var power_mult := 1.0
+	var power_mult := maxf(0.01, base_power_mult)
 	for raw_cid in cards:
 		var cid := str(raw_cid)
 		if not catalog.has_item(cid):
@@ -933,25 +1022,37 @@ func _apply_cards_to_hosts(cards: Array, targets: Array, source: Dictionary, ene
 			continue
 		var cat := catalog.item_category(cid)
 		if cat == "carrier":
-			# 钩子负载里直接带载体：在宿主位置发射子载体
-			var spawn_cap := mini(targets.size(), mini(12, max_broadcast_spawn_targets))
+			# 钩子负载里直接带载体：在宿主位置发射子载体；host_all_projs 超 32 弹时折算增伤保 DPS
+			var spawn_cap := mini(targets.size(), max_broadcast_spawn_targets if host_selector == "host_all_projs" else mini(12, max_broadcast_spawn_targets))
+			var excess_mult := float(targets.size()) / float(spawn_cap) if targets.size() > spawn_cap and spawn_cap > 0 else 1.0
+			var dmg_scale := minf(max_damage_mult, power_mult * excess_mult)
 			for t_i in range(spawn_cap):
 				var tpos := _target_pos(targets[t_i])
 				var near := _find_nearest_enemy(tpos, enemies, 600.0)
 				var ang := (near.global_position - tpos).angle() if near != null else _rng.randf() * TAU
-				_spawn_carrier(cid, tpos, ang, depth + 1, source["source_slots"], [], enemies)
-			power_mult = 1.0
+				_spawn_carrier(cid, tpos, ang, depth + 1, source["source_slots"], [], enemies, dmg_scale)
+			power_mult = maxf(0.01, base_power_mult)
 			continue
 		if cat == "hook" or cat == "host":
 			continue
 
 		var is_heavy_aoe := cid in ["dmg_shockwave", "dmg_chain_jump", "dmg_stun_quake", "dmg_pull_slam", "elem_catalyze", "fin_meteor_storm", "fin_omega_beam", "fin_super_nuke", "geo_split"]
-		var is_spawn_like := cid in ["dmg_spawner", "life_larpa"]
-		var max_t := 8 if is_heavy_aoe else (mini(12, max_broadcast_spawn_targets) if is_spawn_like else max_broadcast_stat_targets)
+		var is_spawn_or_contagion := cid in ["dmg_spawner", "life_larpa", "meta_contagion", "geo_split"]
+		var max_t := 8 if is_heavy_aoe else (mini(max_broadcast_spawn_targets, 32) if (host_selector == "host_all_projs" and is_spawn_or_contagion) else (mini(12, max_broadcast_spawn_targets) if is_spawn_or_contagion else max_broadcast_stat_targets))
+		if host_selector == "host_all_projs" and is_spawn_or_contagion:
+			max_t = mini(max_broadcast_spawn_targets, 32)
 		var cap := mini(targets.size(), max_t)
+		var eff_power := power_mult
+		if host_selector == "host_all_projs" and is_spawn_or_contagion and targets.size() > cap and cap > 0:
+			var excess_ratio := float(targets.size()) / float(cap)
+			eff_power = minf(max_damage_mult, power_mult * excess_ratio)
+			for t_i in range(cap):
+				if str((targets[t_i] as Dictionary).get("type", "")) == "entity":
+					var tent: Dictionary = targets[t_i]["ref"]
+					tent["damage_mult"] = minf(max_damage_mult, float(tent.get("damage_mult", 1.0)) * excess_ratio)
 		for t_i in range(cap):
-			_attach_card_to_target(targets[t_i], cid, power_mult, source, enemies, depth)
-		power_mult = 1.0
+			_attach_card_to_target(targets[t_i], cid, eff_power, source, enemies, depth)
+		power_mult = maxf(0.01, base_power_mult)
 
 
 func _attach_card_to_target(target: Dictionary, cid: String, power_mult: float, source: Dictionary, enemies: Array, depth: int) -> void:
@@ -1373,24 +1474,42 @@ func _step_entity_components(ent: Dictionary, delta: float, enemies: Array) -> v
 				ent["grind_timer"] = float(ent["grind_timer"]) - delta
 				if float(ent["grind_timer"]) <= 0.0:
 					ent["grind_timer"] = 0.16
-					var partner: Dictionary = {}
-					var best_d2 := 340.0 * 340.0
-					for other in _entities:
-						if other == ent or not bool(other["alive"]):
-							continue
-						var od2: float = (other["pos"] as Vector2).distance_squared_to(pos)
-						if od2 < best_d2:
-							best_d2 = od2
-							partner = other
-					if not partner.is_empty():
-						var p2: Vector2 = partner["pos"]
-						_add_fx("beam", pos, p2, 6.0, Color.html("#FF73C6"), 0.16, 4.0)
-						for e in _query_enemies_in_radius((pos + p2) * 0.5, sqrt(best_d2) * 0.5 + 32.0, enemies):
-							if _point_to_segment_dist((e as Enemy).global_position, pos, p2) <= (e as Enemy).radius + 14.0:
-								_deal_damage_to_enemy(e, float(p.get("damage", 20.0)) * pm, ent, enemies)
+					if _tethers_this_frame < MAX_TETHERS_PER_FRAME:
+						var max_r2 := 340.0 * 340.0
+						var best1: Dictionary = {}
+						var best1_d2 := max_r2
+						var best2: Dictionary = {}
+						var best2_d2 := max_r2
+						for other in _entities:
+							if other == ent or not bool(other["alive"]):
+								continue
+							var od2: float = (other["pos"] as Vector2).distance_squared_to(pos)
+							if od2 < best1_d2:
+								best2 = best1
+								best2_d2 = best1_d2
+								best1 = other
+								best1_d2 = od2
+							elif od2 < best2_d2:
+								best2 = other
+								best2_d2 = od2
+						var partners: Array = []
+						if not best1.is_empty():
+							partners.append({"ent": best1, "d2": best1_d2})
+						if not best2.is_empty() and partners.size() < MAX_TETHERS_PER_BULLET:
+							partners.append({"ent": best2, "d2": best2_d2})
+						for pinfo in partners:
+							if _tethers_this_frame >= MAX_TETHERS_PER_FRAME:
+								break
+							_tethers_this_frame += 1
+							var p2: Vector2 = (pinfo["ent"] as Dictionary)["pos"]
+							var pd2: float = float(pinfo["d2"])
+							_add_fx("beam", pos, p2, 6.0, Color.html("#FF73C6"), 0.16, 4.0)
+							for e in _query_enemies_in_radius((pos + p2) * 0.5, sqrt(pd2) * 0.5 + 32.0, enemies):
+								if _point_to_segment_dist((e as Enemy).global_position, pos, p2) <= (e as Enemy).radius + 14.0:
+									_deal_damage_to_enemy(e, float(p.get("damage", 20.0)) * pm, ent, enemies)
 			"geo_grow":
 				ent["scale"] = minf(2.8, float(ent["scale"]) + 0.9 * pm * delta)
-				ent["radius"] = float(ent["base_radius"]) * float(ent["scale"])
+				ent["radius"] = float(ent["base_radius"]) * float(ent["scale"]) * (1.0 + float(ent.get("merge_size_boost", 0.0)))
 			"dmg_grind_field":
 				ent["grind_timer"] = float(ent["grind_timer"]) - delta
 				if float(ent["grind_timer"]) <= 0.0:
@@ -1651,6 +1770,17 @@ func _fire_entity_hooks(ent: Dictionary, event: String, hit_enemy: Enemy, killed
 	var hooks: Array = ent.get("hooks", [])
 	if hooks.is_empty():
 		return
+	var pulse_power_mult := 1.0
+	if event == "on_pulse":
+		var elapsed := _sim_time - float(ent.get("last_pulse_time", -999.0))
+		if elapsed < HOOK_PULSE_MIN_INTERVAL:
+			ent["pulse_suppressed_count"] = int(ent.get("pulse_suppressed_count", 0)) + 1
+			ent["pulse_accum_mult"] = minf(8.0, float(ent.get("pulse_accum_mult", 1.0)) + 1.0)
+			return
+		ent["last_pulse_time"] = _sim_time
+		pulse_power_mult = float(ent.get("pulse_accum_mult", 1.0))
+		ent["pulse_accum_mult"] = 1.0
+		ent["pulse_suppressed_count"] = 0
 	var fired_any_non_relay := false
 	for hb in hooks:
 		if str(hb.get("event", "")) != event:
@@ -1663,7 +1793,7 @@ func _fire_entity_hooks(ent: Dictionary, event: String, hit_enemy: Enemy, killed
 			fired_any_non_relay = true
 		if str(hb.get("hook_id", "")) == "hook_echo" and _scheduled.size() < 64:
 			_scheduled.append({"time": _sim_time + 0.65, "kind": "echo_hook", "hb": hb, "source": ent, "trigger_pos": ent["pos"]})
-		_execute_hook_binding(hb, ent, hit_enemy, killed_enemy, enemies)
+		_execute_hook_binding(hb, ent, hit_enemy, killed_enemy, enemies, pulse_power_mult)
 	# R2-4: 任意前序钩子触发时，向同宿主上的 hook_relay (on_chain_relay) 广播一次（带防递归保护）
 	if fired_any_non_relay and event != "on_chain_relay" and _relay_depth < 1:
 		_relay_depth += 1
@@ -1671,7 +1801,7 @@ func _fire_entity_hooks(ent: Dictionary, event: String, hit_enemy: Enemy, killed
 		_relay_depth -= 1
 
 
-func _execute_hook_binding(hb: Dictionary, source: Dictionary, hit_enemy: Enemy, killed_enemy: Enemy, enemies: Array) -> void:
+func _execute_hook_binding(hb: Dictionary, source: Dictionary, hit_enemy: Enemy, killed_enemy: Enemy, enemies: Array, extra_power_mult: float = 1.0) -> void:
 	var depth := int(hb.get("depth", 0))
 	if depth >= max_recursion_depth:
 		return
@@ -1696,17 +1826,21 @@ func _execute_hook_binding(hb: Dictionary, source: Dictionary, hit_enemy: Enemy,
 			payload_slots = runtime.slots_for_cards(cards, raw) if not raw.is_empty() else []
 		runtime.hook_triggered.emit(hook_kind, payload_slots)
 	hook_triggered.emit(hook_kind, payload_slots)
-	_apply_cards_to_hosts(payload, targets, source, enemies, depth + 1)
+	_apply_cards_to_hosts(payload, targets, source, enemies, depth + 1, extra_power_mult, sel)
 
 
-func _spread_contagion(origin_enemy: Enemy, source: Dictionary, enemies: Array) -> void:
+func _spread_contagion(origin_enemy: Enemy, source: Dictionary, enemies: Array, contagion_depth: int = -1) -> void:
 	if origin_enemy == null or not is_instance_valid(origin_enemy):
 		return
 	var st := _get_enemy_state(origin_enemy)
+	var cur_depth := contagion_depth if contagion_depth >= 0 else int(st.get("contagion_depth", 0))
+	if cur_depth >= MAX_CONTAGION_DEPTH:
+		return
 	var elems: Dictionary = st.get("elements", {})
 	var comps: Array = st.get("components", [])
 	if elems.is_empty() and comps.is_empty():
 		return
+	var next_depth := cur_depth + 1
 	var oid := origin_enemy.get_instance_id()
 	var spread_count := 0
 	for other in _query_enemies_in_radius(origin_enemy.global_position, 180.0, enemies):
@@ -1716,10 +1850,13 @@ func _spread_contagion(origin_enemy: Enemy, source: Dictionary, enemies: Array) 
 			continue
 		if (other as Enemy).global_position.distance_squared_to(origin_enemy.global_position) > 180.0 * 180.0:
 			continue
+		var ost := _get_enemy_state(other)
+		if int(ost.get("contagion_depth", 0)) >= MAX_CONTAGION_DEPTH:
+			continue
 		spread_count += 1
+		ost["contagion_depth"] = maxi(int(ost.get("contagion_depth", 0)), next_depth)
 		for ek in elems.keys():
 			_apply_element_to_enemy(other, str(ek), source, enemies)
-		var ost := _get_enemy_state(other)
 		var ocomps: Array = ost["components"]
 		for c in comps:
 			if ocomps.size() < max_attached_components_per_host:
@@ -1900,6 +2037,7 @@ func _get_enemy_state(e: Enemy) -> Dictionary:
 			"armor_shred": 0.0,
 			"fragile_mult": 1.0,
 			"heavy_timer": 0.0,
+			"contagion_depth": 0,
 		}
 	return _enemy_states[eid]
 

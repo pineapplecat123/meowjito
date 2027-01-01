@@ -131,6 +131,9 @@ var _cloud_time: float = 0.0
 ## Pooled dynamic entity billboards
 var _entity_root: Node3D
 var _enemy_pool: Array[EnemyVis3D] = []
+var _mm_enemy_hp_bg: MultiMeshInstance3D
+var _mm_enemy_hp_fill: MultiMeshInstance3D
+const ENEMY_HP_BAR_MAX_INSTANCES := 192
 var _turret_pool: Array[Sprite3D] = []
 var _pickup_pool: Array[Sprite3D] = []
 var _bullet_pool: Array[BulletVis3D] = []
@@ -176,8 +179,7 @@ class EnemyVis3D:
 	var shadow: MeshInstance3D
 	var shadow_mat: StandardMaterial3D
 	var elite_ring: MeshInstance3D
-	var hp_bg: MeshInstance3D
-	var hp_fill: MeshInstance3D
+	# hp_bg & hp_fill consolidated into _mm_enemy_hp_bg / _mm_enemy_hp_fill MultiMeshInstance3D
 	var bottle: Sprite3D
 	var last_tex: Texture2D = null
 	var last_mod: Color = Color(-1.0, -1.0, -1.0, -1.0)
@@ -203,6 +205,7 @@ func _ready() -> void:
 	_build_camp_nodes()
 	_build_cat_mirror()
 	_build_dynamic_roots()
+	_ensure_shard_pool()
 	_quality_cb = _apply_quality_profile
 	GameSettings.connect_quality_changed(_quality_cb)
 	_apply_quality_profile()
@@ -427,8 +430,8 @@ func _trim_decals_to_cap() -> void:
 		if oldest == null:
 			break
 		oldest.active = false
-		oldest.node.visible = false
 		_decal_active_count -= 1
+		_fx_batches_dirty = true
 
 
 func _apply_palette_to_ground() -> void:
@@ -971,6 +974,9 @@ func _make_enemy_flash_material() -> ShaderMaterial:
 func _sync_enemies(delta: float = 0.0) -> void:
 	_ensure_death_watch_container()
 	var idx := 0
+	var hp_idx := 0
+	var mm_hp_bg: MultiMesh = _mm_enemy_hp_bg.multimesh if _mm_enemy_hp_bg != null else null
+	var mm_hp_fill: MultiMesh = _mm_enemy_hp_fill.multimesh if _mm_enemy_hp_fill != null else null
 	if entities_node != null and is_instance_valid(entities_node):
 		for n in entities_node.get_children():
 			if not (n is Enemy):
@@ -1025,16 +1031,16 @@ func _sync_enemies(delta: float = 0.0) -> void:
 				vis.elite_ring.scale = Vector3(er_s, 1.0, er_s)
 				vis.elite_ring.rotation.y = _cloud_time * 0.9
 
-			# HP bar when damaged
+			# HP bar when damaged (batched into MultiMeshInstance3D)
 			var show_hp := e.hp < e.max_hp - 0.001 and e.max_hp > 0.0
-			vis.hp_bg.visible = show_hp
-			vis.hp_fill.visible = show_hp
-			if show_hp:
+			if show_hp and mm_hp_bg != null and mm_hp_fill != null and hp_idx < ENEMY_HP_BAR_MAX_INSTANCES:
 				var hp_y := r * 2.4 * WORLD_SCALE + 0.14
 				var frac := clampf(e.hp / e.max_hp, 0.0, 1.0)
-				vis.hp_bg.global_position = Vector3(pos.x, hp_y, pos.z)
-				vis.hp_fill.global_position = Vector3(pos.x - (1.0 - frac) * 0.24, hp_y + 0.005, pos.z + 0.01)
-				vis.hp_fill.scale = Vector3(maxf(0.02, frac), 1.0, 1.0)
+				mm_hp_bg.set_instance_transform(hp_idx, Transform3D(Basis.IDENTITY, Vector3(pos.x, hp_y, pos.z)))
+				mm_hp_bg.set_instance_color(hp_idx, Color("#2e2e2e"))
+				mm_hp_fill.set_instance_transform(hp_idx, Transform3D(Basis.from_scale(Vector3(maxf(0.02, frac), 1.0, 1.0)), Vector3(pos.x - (1.0 - frac) * 0.24, hp_y + 0.005, pos.z + 0.01)))
+				mm_hp_fill.set_instance_color(hp_idx, Color("#d33a3d"))
+				hp_idx += 1
 
 			_apply_enemy_locomotion(vis, e, eid, is_elite, bool(e.get("asleep")), r, pos, sh_s, delta)
 			_apply_enemy_hit_feedback(vis, e, mod, delta)
@@ -1050,9 +1056,12 @@ func _sync_enemies(delta: float = 0.0) -> void:
 		vis.sprite.visible = false
 		vis.shadow.visible = false
 		vis.elite_ring.visible = false
-		vis.hp_bg.visible = false
-		vis.hp_fill.visible = false
 		vis.bottle.visible = false
+	if _mm_enemy_hp_bg != null and _mm_enemy_hp_fill != null:
+		_mm_enemy_hp_bg.multimesh.visible_instance_count = hp_idx
+		_mm_enemy_hp_fill.multimesh.visible_instance_count = hp_idx
+		_mm_enemy_hp_bg.visible = hp_idx > 0
+		_mm_enemy_hp_fill.visible = hp_idx > 0
 	_prev_enemy_idx = idx
 	_prune_enemy_anim()
 	_scan_dead_enemies_for_burst()
@@ -1279,9 +1288,10 @@ func _step_hitstop_and_shake(delta: float) -> float:
 ## ---------------------------------------------------------------- Hit blood/sparks & death gore FX (all pooled)
 
 class ShardSlot:
-	var node: MeshInstance3D
-	var mat: StandardMaterial3D
 	var active: bool = false
+	var gib_variant: int = -1
+	var xform: Transform3D = Transform3D.IDENTITY
+	var render_color: Color = Color.WHITE
 	var age: float = 0.0
 	var life: float = 1.5
 	var rest_age: float = 0.0
@@ -1301,9 +1311,9 @@ class ShardSlot:
 
 
 class BloodSlot:
-	var node: MeshInstance3D
-	var mat: StandardMaterial3D
 	var active: bool = false
+	var xform: Transform3D = Transform3D.IDENTITY
+	var render_color: Color = Color("#d33a3d")
 	var age: float = 0.0
 	var rest_age: float = 0.0
 	var rest_duration: float = 0.50
@@ -1320,11 +1330,12 @@ class BloodSlot:
 
 
 class FlashSlot:
-	var node: MeshInstance3D
-	var mat: StandardMaterial3D
 	var active: bool = false
 	var age: float = 0.0
 	var size: float = 0.5
+	var pos: Vector3 = Vector3.ZERO
+	var xform: Transform3D = Transform3D.IDENTITY
+	var render_color: Color = Color.WHITE
 
 
 class TelegraphSlot:
@@ -1345,9 +1356,9 @@ class TelegraphSlot:
 
 
 class SparkSlot:
-	var node: MeshInstance3D
-	var mat: StandardMaterial3D
 	var active: bool = false
+	var xform: Transform3D = Transform3D.IDENTITY
+	var render_color: Color = Color.WHITE
 	var age: float = 0.0
 	var life: float = 0.14
 	var pos: Vector3 = Vector3.ZERO
@@ -1360,9 +1371,12 @@ class SparkSlot:
 
 
 class RingSlot:
-	var node: MeshInstance3D
-	var mat: StandardMaterial3D
 	var active: bool = false
+	var pos: Vector3 = Vector3.ZERO
+	var red_black: bool = false
+	var visible_now: bool = false
+	var xform: Transform3D = Transform3D.IDENTITY
+	var render_color: Color = Color.WHITE
 	var age: float = 0.0
 	var life: float = 0.18
 	var delay: float = 0.0
@@ -1373,9 +1387,9 @@ class RingSlot:
 
 
 class RaySlot:
-	var node: MeshInstance3D
-	var mat: StandardMaterial3D
 	var active: bool = false
+	var xform: Transform3D = Transform3D.IDENTITY
+	var render_color: Color = Color("#1a1a1a")
 	var age: float = 0.0
 	var life: float = 0.16
 	var origin: Vector3 = Vector3.ZERO
@@ -1389,9 +1403,10 @@ class RaySlot:
 
 
 class DecalSlot:
-	var node: MeshInstance3D
-	var mat: StandardMaterial3D
 	var active: bool = false
+	var variant: int = 0
+	var xform: Transform3D = Transform3D.IDENTITY
+	var render_color: Color = Color.WHITE
 	var age: float = 0.0
 	var life: float = 2.50
 	var size: float = 0.8
@@ -1407,9 +1422,30 @@ var _spark_pool: Array[SparkSlot] = []
 var _ring_pool: Array[RingSlot] = []
 var _ray_pool: Array[RaySlot] = []
 var _decal_pool: Array[DecalSlot] = []
+var _mm_shard_body: MultiMeshInstance3D
+var _mm_shard_gibs: Array[MultiMeshInstance3D] = []
+var _mm_blood_drop: MultiMeshInstance3D
+var _mm_blood_dot: MultiMeshInstance3D
+var _mm_flash: MultiMeshInstance3D
+var _mm_spark: MultiMeshInstance3D
+var _mm_ring_rb: MultiMeshInstance3D
+var _mm_ring_fx: MultiMeshInstance3D
+var _mm_ray: MultiMeshInstance3D
+var _mm_decals: Array[MultiMeshInstance3D] = []
+var _fx_batches_dirty: bool = false
 
 var _shard_mesh: QuadMesh
 var _plane_fx_mesh: PlaneMesh
+static var _cached_fx_textures_ready: bool = false
+static var _cached_tex_shard_outlined: Texture2D
+static var _cached_tex_gib_variants: Array[Texture2D] = []
+static var _cached_tex_blood_drop: Texture2D
+static var _cached_tex_blood_dot: Texture2D
+static var _cached_tex_ring_fx: Texture2D
+static var _cached_tex_ring_red_black: Texture2D
+static var _cached_tex_blood_pool_variants: Array[Texture2D] = []
+static var _cached_tex_flash_star: Texture2D
+
 var _tex_shard_outlined: Texture2D
 var _tex_gib_variants: Array[Texture2D] = []
 var _tex_blood_drop: Texture2D
@@ -1545,9 +1581,9 @@ func _spawn_hit_sparks(origin: Vector3, bounce_dir_2d: Vector2, armored: bool, s
 		sp.armored = armored
 		sp.born = _fx_serial
 		_fx_serial += 1
-		sp.node.visible = true
 		_spark_active_count += 1
 		_place_spark(sp)
+		_fx_batches_dirty = true
 
 
 func _spawn_hit_blood(origin: Vector3, hit_dir_2d: Vector2, seed_v: int) -> void:
@@ -1577,11 +1613,9 @@ func _spawn_hit_blood(origin: Vector3, hit_dir_2d: Vector2, seed_v: int) -> void
 		bl.color = colors[i % colors.size()]
 		bl.born = _fx_serial
 		_fx_serial += 1
-		bl.node.mesh = _shard_mesh
-		bl.mat.albedo_texture = _tex_blood_drop
-		bl.node.visible = true
 		_blood_active_count += 1
 		_place_blood(bl)
+		_fx_batches_dirty = true
 
 
 func _spawn_death_blood_spray(center: Vector3, hit_dir_2d: Vector2, r: float, big: bool, seed_v: int) -> void:
@@ -1616,11 +1650,9 @@ func _spawn_death_blood_spray(center: Vector3, hit_dir_2d: Vector2, r: float, bi
 		bl.color = colors[i % colors.size()]
 		bl.born = _fx_serial
 		_fx_serial += 1
-		bl.node.mesh = _shard_mesh
-		bl.mat.albedo_texture = _tex_blood_drop
-		bl.node.visible = true
 		_blood_active_count += 1
 		_place_blood(bl)
+		_fx_batches_dirty = true
 
 
 func _on_stage_enemy_died(e: Enemy) -> void:
@@ -1753,16 +1785,16 @@ func _execute_death_explosion(t_slot: TelegraphSlot) -> void:
 		px *= (1.26 if big else 1.0)
 		slot.size = px * WORLD_SCALE * clampf(r / 18.0, 0.85, 1.85)
 		if is_gib:
-			slot.mat.albedo_texture = _tex_gib_variants[rng.randi_range(0, _tex_gib_variants.size() - 1)]
+			slot.gib_variant = rng.randi_range(0, _tex_gib_variants.size() - 1)
 			slot.color = Color.WHITE
 		else:
-			slot.mat.albedo_texture = _tex_shard_outlined
+			slot.gib_variant = -1
 			slot.color = palette[rng.randi_range(0, palette.size() - 1)]
 		slot.born = _fx_serial
 		_fx_serial += 1
-		slot.node.visible = true
 		_shard_active_count += 1
 		_place_shard(slot)
+		_fx_batches_dirty = true
 
 	# 2. Directional high-speed blood spray along killing bullet direction
 	_spawn_death_blood_spray(center, t_slot.hit_dir, r, big, id)
@@ -1803,7 +1835,6 @@ func _acquire_blood() -> BloodSlot:
 		if oldest == null or bl.born < oldest.born:
 			oldest = bl
 	oldest.active = false
-	oldest.node.visible = false
 	_blood_active_count -= 1
 	return oldest
 
@@ -1829,7 +1860,6 @@ func _acquire_spark() -> SparkSlot:
 		if oldest == null or sp.born < oldest.born:
 			oldest = sp
 	oldest.active = false
-	oldest.node.visible = false
 	_spark_active_count -= 1
 	return oldest
 
@@ -1842,7 +1872,6 @@ func _acquire_ring() -> RingSlot:
 		if oldest == null or rg.born < oldest.born:
 			oldest = rg
 	oldest.active = false
-	oldest.node.visible = false
 	_ring_active_count -= 1
 	return oldest
 
@@ -1855,7 +1884,6 @@ func _acquire_ray() -> RaySlot:
 		if oldest == null or ry.born < oldest.born:
 			oldest = ry
 	oldest.active = false
-	oldest.node.visible = false
 	_ray_active_count -= 1
 	return oldest
 
@@ -1873,8 +1901,8 @@ func _acquire_decal() -> DecalSlot:
 		return free_slot
 	if oldest != null:
 		oldest.active = false
-		oldest.node.visible = false
 		_decal_active_count -= 1
+		_fx_batches_dirty = true
 		return oldest
 	return free_slot if free_slot != null else _decal_pool[0]
 
@@ -1895,9 +1923,10 @@ func _spawn_death_flash(center: Vector3, r: float) -> void:
 	pick.active = true
 	pick.age = 0.0
 	pick.size = r * 3.5 * WORLD_SCALE
-	pick.node.visible = true
-	pick.node.global_position = center
-	pick.mat.albedo_color = Color(1.0, 1.0, 1.0, 0.98)
+	pick.pos = center
+	pick.xform = Transform3D(_camera_basis() * Basis.from_scale(Vector3(pick.size, pick.size, 1.0)), center)
+	pick.render_color = Color(1.0, 1.0, 1.0, 0.98)
+	_fx_batches_dirty = true
 
 
 func _spawn_death_decal(pos: Vector3, r: float, big: bool, seed_v: int) -> void:
@@ -1909,13 +1938,12 @@ func _spawn_death_decal(pos: Vector3, r: float, big: bool, seed_v: int) -> void:
 	dc.color = Color.WHITE
 	dc.born = _fx_serial
 	_fx_serial += 1
-	dc.mat.albedo_texture = _tex_blood_pool_variants[absi(seed_v) % _tex_blood_pool_variants.size()]
-	dc.node.visible = true
-	dc.node.global_position = Vector3(pos.x, 0.017, pos.z)
-	dc.node.rotation = Vector3(0.0, float(absi(seed_v * 73) % 360) * PI / 180.0, 0.0)
-	dc.node.scale = Vector3(dc.size, 1.0, dc.size)
-	dc.mat.albedo_color = Color(1.0, 1.0, 1.0, 0.92)
+	dc.variant = absi(seed_v) % _tex_blood_pool_variants.size()
+	var yaw := float(absi(seed_v * 73) % 360) * PI / 180.0
+	dc.xform = Transform3D(Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3(dc.size, 1.0, dc.size)), Vector3(pos.x, 0.017, pos.z))
+	dc.render_color = Color(1.0, 1.0, 1.0, 0.92)
 	_decal_active_count += 1
+	_fx_batches_dirty = true
 
 
 func _spawn_death_ring(pos: Vector3, start_s: float, end_s: float, col: Color, delay: float, red_black: bool = false) -> void:
@@ -1929,12 +1957,13 @@ func _spawn_death_ring(pos: Vector3, start_s: float, end_s: float, col: Color, d
 	rg.color = col
 	rg.born = _fx_serial
 	_fx_serial += 1
-	rg.mat.albedo_texture = _tex_ring_red_black if red_black else _tex_ring_fx
-	rg.node.global_position = Vector3(pos.x, 0.036, pos.z)
-	rg.node.scale = Vector3(start_s, 1.0, start_s)
-	rg.mat.albedo_color = Color(col.r, col.g, col.b, 0.96)
-	rg.node.visible = delay <= 0.0
+	rg.red_black = red_black
+	rg.pos = Vector3(pos.x, 0.036, pos.z)
+	rg.xform = Transform3D(Basis.from_scale(Vector3(start_s, 1.0, start_s)), rg.pos)
+	rg.render_color = Color(col.r, col.g, col.b, 0.96)
+	rg.visible_now = delay <= 0.0
 	_ring_active_count += 1
+	_fx_batches_dirty = true
 
 
 func _spawn_death_rays(center: Vector3, r: float, big: bool, primary_col: Color, accent_col: Color, seed_v: int) -> void:
@@ -1956,9 +1985,46 @@ func _spawn_death_rays(center: Vector3, r: float, big: bool, primary_col: Color,
 		ry.color = accent_col if (i % 2 == 1) else primary_col
 		ry.born = _fx_serial
 		_fx_serial += 1
-		ry.node.visible = true
 		_ray_active_count += 1
 		_place_ray(ry)
+		_fx_batches_dirty = true
+
+
+func _make_fx_multimesh(
+	batch_name: String,
+	mesh: Mesh,
+	max_instances: int,
+	tex: Texture2D = null,
+	depth_draw_disabled: bool = false,
+	billboard: bool = false
+) -> MultiMeshInstance3D:
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = batch_name
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = mesh
+	mm.instance_count = max_instances
+	mm.visible_instance_count = 0
+	mmi.multimesh = mm
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.vertex_color_use_as_albedo = true
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	if depth_draw_disabled:
+		mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	if billboard:
+		mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		mat.billboard_keep_scale = true
+	if tex != null:
+		mat.albedo_texture = tex
+	mmi.material_override = mat
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.visible = false
+	_entity_root.add_child(mmi)
+	return mmi
 
 
 func _ensure_shard_pool() -> void:
@@ -1968,65 +2034,49 @@ func _ensure_shard_pool() -> void:
 	_shard_mesh.size = Vector2.ONE
 	_plane_fx_mesh = PlaneMesh.new()
 	_plane_fx_mesh.size = Vector2.ONE
-	_tex_shard_outlined = _bake_outlined_shard_tex()
-	_tex_gib_variants = _bake_gib_textures()
-	_tex_blood_drop = _bake_blood_drop_tex()
-	_tex_blood_dot = _bake_blood_dot_tex()
-	_tex_ring_fx = _bake_ring_fx_tex()
-	_tex_ring_red_black = _bake_ring_red_black_tex()
-	_tex_blood_pool_variants = _bake_blood_pool_textures()
-	_tex_flash_star = _bake_flash_tex()
+	if not _cached_fx_textures_ready:
+		_cached_tex_shard_outlined = _bake_outlined_shard_tex()
+		_cached_tex_gib_variants = _bake_gib_textures()
+		_cached_tex_blood_drop = _bake_blood_drop_tex()
+		_cached_tex_blood_dot = _bake_blood_dot_tex()
+		_cached_tex_ring_fx = _bake_ring_fx_tex()
+		_cached_tex_ring_red_black = _bake_ring_red_black_tex()
+		_cached_tex_blood_pool_variants = _bake_blood_pool_textures()
+		_cached_tex_flash_star = _bake_flash_tex()
+		_cached_fx_textures_ready = true
+	_tex_shard_outlined = _cached_tex_shard_outlined
+	_tex_gib_variants = _cached_tex_gib_variants
+	_tex_blood_drop = _cached_tex_blood_drop
+	_tex_blood_dot = _cached_tex_blood_dot
+	_tex_ring_fx = _cached_tex_ring_fx
+	_tex_ring_red_black = _cached_tex_ring_red_black
+	_tex_blood_pool_variants = _cached_tex_blood_pool_variants
+	_tex_flash_star = _cached_tex_flash_star
 
-	for i in EnemyMotionFx.SHARD_POOL_CAP:
-		var s := ShardSlot.new()
-		s.node = MeshInstance3D.new()
-		s.node.mesh = _shard_mesh
-		s.mat = StandardMaterial3D.new()
-		s.mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		s.mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		s.mat.albedo_texture = _tex_shard_outlined
-		s.mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-		s.mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-		s.node.material_override = s.mat
-		s.node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		s.node.visible = false
-		_entity_root.add_child(s.node)
-		_shard_pool.append(s)
+	# Consolidate all 7 FX pools (~1,056 individual MeshInstance3D nodes) into 15 MultiMeshInstance3D batches.
+	_mm_shard_body = _make_fx_multimesh("FxShardBodyBatch", _shard_mesh, EnemyMotionFx.SHARD_POOL_CAP, _tex_shard_outlined)
+	_mm_shard_gibs.clear()
+	for gv in range(_tex_gib_variants.size()):
+		_mm_shard_gibs.append(_make_fx_multimesh("FxShardGibBatch_%d" % gv, _shard_mesh, EnemyMotionFx.SHARD_POOL_CAP, _tex_gib_variants[gv]))
+	_mm_blood_drop = _make_fx_multimesh("FxBloodDropBatch", _shard_mesh, EnemyMotionFx.BLOOD_POOL_CAP, _tex_blood_drop, true)
+	_mm_blood_dot = _make_fx_multimesh("FxBloodDotBatch", _plane_fx_mesh, EnemyMotionFx.BLOOD_POOL_CAP, _tex_blood_dot, true)
+	_mm_flash = _make_fx_multimesh("FxFlashBatch", _shard_mesh, EnemyMotionFx.FLASH_POOL_CAP, _tex_flash_star)
+	_mm_spark = _make_fx_multimesh("FxSparkBatch", _shard_mesh, EnemyMotionFx.HIT_SPARK_POOL_CAP, _tex_flash_star)
+	_mm_ring_rb = _make_fx_multimesh("FxRingRedBlackBatch", _plane_fx_mesh, EnemyMotionFx.RING_POOL_CAP, _tex_ring_red_black, true)
+	_mm_ring_fx = _make_fx_multimesh("FxRingBatch", _plane_fx_mesh, EnemyMotionFx.RING_POOL_CAP, _tex_ring_fx, true)
+	_mm_ray = _make_fx_multimesh("FxRayBatch", _plane_fx_mesh, EnemyMotionFx.RAY_POOL_CAP, null, true)
+	_mm_decals.clear()
+	for dv in range(_tex_blood_pool_variants.size()):
+		_mm_decals.append(_make_fx_multimesh("FxDecalBatch_%d" % dv, _plane_fx_mesh, EnemyMotionFx.DECAL_POOL_CAP, _tex_blood_pool_variants[dv], true))
 
-	for b_idx in EnemyMotionFx.BLOOD_POOL_CAP:
-		var bl := BloodSlot.new()
-		bl.node = MeshInstance3D.new()
-		bl.node.mesh = _shard_mesh
-		bl.mat = StandardMaterial3D.new()
-		bl.mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		bl.mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		bl.mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		bl.mat.albedo_texture = _tex_blood_drop
-		bl.mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-		bl.mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-		bl.node.material_override = bl.mat
-		bl.node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		bl.node.visible = false
-		_entity_root.add_child(bl.node)
-		_blood_pool.append(bl)
+	for _i in EnemyMotionFx.SHARD_POOL_CAP:
+		_shard_pool.append(ShardSlot.new())
+	for _b in EnemyMotionFx.BLOOD_POOL_CAP:
+		_blood_pool.append(BloodSlot.new())
+	for _j in EnemyMotionFx.FLASH_POOL_CAP:
+		_flash_pool.append(FlashSlot.new())
 
-	for j in EnemyMotionFx.FLASH_POOL_CAP:
-		var f := FlashSlot.new()
-		f.node = MeshInstance3D.new()
-		f.node.mesh = _shard_mesh
-		f.mat = StandardMaterial3D.new()
-		f.mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		f.mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		f.mat.albedo_texture = _tex_flash_star
-		f.mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-		f.mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-		f.node.material_override = f.mat
-		f.node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		f.node.visible = false
-		_entity_root.add_child(f.node)
-		_flash_pool.append(f)
-
-	for t in EnemyMotionFx.DEATH_TELEGRAPH_POOL_CAP:
+	for _t in EnemyMotionFx.DEATH_TELEGRAPH_POOL_CAP:
 		var ts := TelegraphSlot.new()
 		ts.sprite = Sprite3D.new()
 		ts.sprite.texture = _tex_enemy
@@ -2042,71 +2092,14 @@ func _ensure_shard_pool() -> void:
 		_entity_root.add_child(ts.sprite)
 		_telegraph_pool.append(ts)
 
-	for k in EnemyMotionFx.HIT_SPARK_POOL_CAP:
-		var sp := SparkSlot.new()
-		sp.node = MeshInstance3D.new()
-		sp.node.mesh = _shard_mesh
-		sp.mat = StandardMaterial3D.new()
-		sp.mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		sp.mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		sp.mat.albedo_texture = _tex_flash_star
-		sp.mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-		sp.mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-		sp.node.material_override = sp.mat
-		sp.node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		sp.node.visible = false
-		_entity_root.add_child(sp.node)
-		_spark_pool.append(sp)
-
-	for m in EnemyMotionFx.RING_POOL_CAP:
-		var rg := RingSlot.new()
-		rg.node = MeshInstance3D.new()
-		rg.node.mesh = _plane_fx_mesh
-		rg.mat = StandardMaterial3D.new()
-		rg.mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		rg.mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		rg.mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		rg.mat.albedo_texture = _tex_ring_red_black
-		rg.mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-		rg.mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-		rg.node.material_override = rg.mat
-		rg.node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		rg.node.visible = false
-		_entity_root.add_child(rg.node)
-		_ring_pool.append(rg)
-
-	for q in EnemyMotionFx.RAY_POOL_CAP:
-		var ry := RaySlot.new()
-		ry.node = MeshInstance3D.new()
-		ry.node.mesh = _plane_fx_mesh
-		ry.mat = StandardMaterial3D.new()
-		ry.mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		ry.mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		ry.mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		ry.mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-		ry.mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-		ry.node.material_override = ry.mat
-		ry.node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		ry.node.visible = false
-		_entity_root.add_child(ry.node)
-		_ray_pool.append(ry)
-
-	for d in EnemyMotionFx.DECAL_POOL_CAP:
-		var dc := DecalSlot.new()
-		dc.node = MeshInstance3D.new()
-		dc.node.mesh = _plane_fx_mesh
-		dc.mat = StandardMaterial3D.new()
-		dc.mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		dc.mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		dc.mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		dc.mat.albedo_texture = _tex_blood_pool_variants[0]
-		dc.mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-		dc.mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-		dc.node.material_override = dc.mat
-		dc.node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		dc.node.visible = false
-		_entity_root.add_child(dc.node)
-		_decal_pool.append(dc)
+	for _k in EnemyMotionFx.HIT_SPARK_POOL_CAP:
+		_spark_pool.append(SparkSlot.new())
+	for _m in EnemyMotionFx.RING_POOL_CAP:
+		_ring_pool.append(RingSlot.new())
+	for _q in EnemyMotionFx.RAY_POOL_CAP:
+		_ray_pool.append(RaySlot.new())
+	for _d in EnemyMotionFx.DECAL_POOL_CAP:
+		_decal_pool.append(DecalSlot.new())
 
 
 static func _bake_flash_tex() -> Texture2D:
@@ -2323,8 +2316,8 @@ func _place_shard(s: ShardSlot) -> void:
 	var b := _camera_basis() * Basis(Vector3(0.0, 0.0, 1.0), s.roll)
 	var w := s.size * shrink
 	var h := s.size * shrink * (0.90 if s.is_large else 0.78)
-	s.node.global_transform = Transform3D(b * Basis.from_scale(Vector3(w, h, 1.0)), s.pos)
-	s.mat.albedo_color = Color(s.color.r, s.color.g, s.color.b, fade)
+	s.xform = Transform3D(b * Basis.from_scale(Vector3(w, h, 1.0)), s.pos)
+	s.render_color = Color(s.color.r, s.color.g, s.color.b, fade)
 
 
 func _place_blood(bl: BloodSlot) -> void:
@@ -2332,16 +2325,14 @@ func _place_blood(bl: BloodSlot) -> void:
 		var rt := clampf(bl.rest_age / maxf(0.01, bl.rest_duration), 0.0, 1.0)
 		var fade := 0.92 if rt < 0.65 else 0.92 * clampf(1.0 - (rt - 0.65) / 0.35, 0.0, 1.0)
 		var dot_s := bl.size * 1.45
-		bl.node.global_position = Vector3(bl.pos.x, 0.020, bl.pos.z)
-		bl.node.rotation = Vector3(0.0, bl.yaw, 0.0)
-		bl.node.scale = Vector3(dot_s, 1.0, dot_s)
-		bl.mat.albedo_color = Color(bl.color.r, bl.color.g, bl.color.b, fade)
+		bl.xform = Transform3D(Basis(Vector3.UP, bl.yaw) * Basis.from_scale(Vector3(dot_s, 1.0, dot_s)), Vector3(bl.pos.x, 0.020, bl.pos.z))
+		bl.render_color = Color(bl.color.r, bl.color.g, bl.color.b, fade)
 	else:
 		var b := _camera_basis() * Basis(Vector3(0.0, 0.0, 1.0), bl.roll)
 		var w := bl.size * 1.95
 		var h := bl.size * 0.72
-		bl.node.global_transform = Transform3D(b * Basis.from_scale(Vector3(w, h, 1.0)), bl.pos)
-		bl.mat.albedo_color = Color(bl.color.r, bl.color.g, bl.color.b, 0.96)
+		bl.xform = Transform3D(b * Basis.from_scale(Vector3(w, h, 1.0)), bl.pos)
+		bl.render_color = Color(bl.color.r, bl.color.g, bl.color.b, 0.96)
 
 
 func _place_spark(sp: SparkSlot) -> void:
@@ -2350,8 +2341,8 @@ func _place_spark(sp: SparkSlot) -> void:
 	var shrink := lerpf(1.15, 0.25, t)
 	var b := _camera_basis() * Basis(Vector3(0.0, 0.0, 1.0), sp.roll)
 	var w := sp.size * shrink
-	sp.node.global_transform = Transform3D(b * Basis.from_scale(Vector3(w, w, 1.0)), sp.pos)
-	sp.mat.albedo_color = Color(sp.color.r, sp.color.g, sp.color.b, fade)
+	sp.xform = Transform3D(b * Basis.from_scale(Vector3(w, w, 1.0)), sp.pos)
+	sp.render_color = Color(sp.color.r, sp.color.g, sp.color.b, fade)
 
 
 func _place_ray(ry: RaySlot) -> void:
@@ -2360,10 +2351,8 @@ func _place_ray(ry: RaySlot) -> void:
 	var p := ry.origin + ry.dir_3d * (dist + ry.length * 0.5)
 	var cur_len := ry.length * lerpf(1.18, 0.45, t)
 	var cur_thick := ry.thickness * (1.0 - t * 0.72)
-	ry.node.global_position = p
-	ry.node.rotation = Vector3(0.0, ry.yaw, 0.0)
-	ry.node.scale = Vector3(cur_len, 1.0, maxf(0.008, cur_thick))
-	ry.mat.albedo_color = Color(ry.color.r, ry.color.g, ry.color.b, (1.0 - t) * 0.96)
+	ry.xform = Transform3D(Basis(Vector3.UP, ry.yaw) * Basis.from_scale(Vector3(cur_len, 1.0, maxf(0.008, cur_thick))), p)
+	ry.render_color = Color(ry.color.r, ry.color.g, ry.color.b, (1.0 - t) * 0.96)
 
 
 func _step_death_fx(delta: float) -> void:
@@ -2373,6 +2362,8 @@ func _step_death_fx(delta: float) -> void:
 	if _shard_pool.is_empty():
 		return
 	if _telegraph_active_count == 0 and _spark_active_count == 0 and _blood_active_count == 0 and _shard_active_count == 0 and _flash_active_count == 0 and _ring_active_count == 0 and _ray_active_count == 0 and _decal_active_count == 0:
+		if _fx_batches_dirty:
+			_flush_fx_multimeshes()
 		return
 
 	# 1. Pre-burst death telegraphs (0.07s swell to 1.25x + solid white / 1-frame invert)
@@ -2399,7 +2390,6 @@ func _step_death_fx(delta: float) -> void:
 		sp.age += delta
 		if sp.age >= sp.life:
 			sp.active = false
-			sp.node.visible = false
 			_spark_active_count -= 1
 			continue
 		sp.vel.y -= 7.5 * delta
@@ -2417,14 +2407,12 @@ func _step_death_fx(delta: float) -> void:
 			bl.rest_age += delta
 			if bl.rest_age >= bl.rest_duration or bl.age >= bl.max_life:
 				bl.active = false
-				bl.node.visible = false
 				_blood_active_count -= 1
 				continue
 			_place_blood(bl)
 		else:
 			if bl.age >= bl.max_life:
 				bl.active = false
-				bl.node.visible = false
 				_blood_active_count -= 1
 				continue
 			bl.vel.y -= EnemyMotionFx.BLOOD_GRAVITY * delta
@@ -2434,8 +2422,6 @@ func _step_death_fx(delta: float) -> void:
 				bl.vel = Vector3.ZERO
 				bl.landed = true
 				bl.rest_age = 0.0
-				bl.node.mesh = _plane_fx_mesh
-				bl.mat.albedo_texture = _tex_blood_dot
 			_place_blood(bl)
 
 	# 3. Chunky 2px-outlined meat gibs & body shards: bounce 1~2x, slide, rest 1.2~1.8s, fade
@@ -2447,14 +2433,12 @@ func _step_death_fx(delta: float) -> void:
 			s.rest_age += delta
 			if s.rest_age >= s.rest_duration or s.age >= s.max_life:
 				s.active = false
-				s.node.visible = false
 				_shard_active_count -= 1
 				continue
 			_place_shard(s)
 		else:
 			if s.age >= s.max_life:
 				s.active = false
-				s.node.visible = false
 				_shard_active_count -= 1
 				continue
 			s.vel.y -= EnemyMotionFx.SHARD_GRAVITY * delta
@@ -2488,13 +2472,12 @@ func _step_death_fx(delta: float) -> void:
 		f.age += delta
 		if f.age >= EnemyMotionFx.FLASH_LIFE:
 			f.active = false
-			f.node.visible = false
 			_flash_active_count = maxi(0, _flash_active_count - 1)
 			continue
 		var k := 1.0 + f.age / EnemyMotionFx.FLASH_LIFE * 0.78
 		var b := _camera_basis()
-		f.node.global_transform = Transform3D(b * Basis.from_scale(Vector3(f.size * k, f.size * k, 1.0)), f.node.global_position)
-		f.mat.albedo_color = Color(1.0, 1.0, 1.0, 0.98 * (1.0 - f.age / EnemyMotionFx.FLASH_LIFE))
+		f.xform = Transform3D(b * Basis.from_scale(Vector3(f.size * k, f.size * k, 1.0)), f.pos)
+		f.render_color = Color(1.0, 1.0, 1.0, 0.98 * (1.0 - f.age / EnemyMotionFx.FLASH_LIFE))
 
 	# 5. Red-black shockwave rings
 	for rg in _ring_pool:
@@ -2503,19 +2486,19 @@ func _step_death_fx(delta: float) -> void:
 		if rg.delay > 0.0:
 			rg.delay -= delta
 			if rg.delay <= 0.0:
-				rg.node.visible = true
+				rg.visible_now = true
 			continue
 		rg.age += delta
 		if rg.age >= rg.life:
 			rg.active = false
-			rg.node.visible = false
+			rg.visible_now = false
 			_ring_active_count -= 1
 			continue
 		var t := clampf(rg.age / rg.life, 0.0, 1.0)
 		var ease_out := 1.0 - (1.0 - t) * (1.0 - t)
 		var sc := lerpf(rg.start_size, rg.end_size, ease_out)
-		rg.node.scale = Vector3(sc, 1.0, sc)
-		rg.mat.albedo_color = Color(rg.color.r, rg.color.g, rg.color.b, (1.0 - t) * 0.96)
+		rg.xform = Transform3D(Basis.from_scale(Vector3(sc, 1.0, sc)), rg.pos)
+		rg.render_color = Color(rg.color.r, rg.color.g, rg.color.b, (1.0 - t) * 0.96)
 
 	# 6. Radial burst rays
 	for ry in _ray_pool:
@@ -2524,7 +2507,6 @@ func _step_death_fx(delta: float) -> void:
 		ry.age += delta
 		if ry.age >= ry.life:
 			ry.active = false
-			ry.node.visible = false
 			_ray_active_count -= 1
 			continue
 		_place_ray(ry)
@@ -2536,12 +2518,147 @@ func _step_death_fx(delta: float) -> void:
 		dc.age += delta
 		if dc.age >= dc.life:
 			dc.active = false
-			dc.node.visible = false
 			_decal_active_count -= 1
 			continue
 		var t := clampf(dc.age / dc.life, 0.0, 1.0)
 		var alpha := 0.92 if t < 0.70 else 0.92 * clampf(1.0 - (t - 0.70) / 0.30, 0.0, 1.0)
-		dc.mat.albedo_color = Color(dc.color.r, dc.color.g, dc.color.b, alpha)
+		dc.render_color = Color(dc.color.r, dc.color.g, dc.color.b, alpha)
+
+	_flush_fx_multimeshes()
+
+
+func _flush_fx_multimeshes() -> void:
+	_fx_batches_dirty = false
+	if _mm_shard_body == null:
+		return
+
+	# Shards & Gibs
+	var sb_n := 0
+	var gib_counts: PackedInt32Array = PackedInt32Array()
+	gib_counts.resize(_mm_shard_gibs.size())
+	var sb_mm := _mm_shard_body.multimesh
+	if _shard_active_count > 0:
+		for s in _shard_pool:
+			if not s.active:
+				continue
+			if s.gib_variant >= 0 and s.gib_variant < _mm_shard_gibs.size():
+				var gv := s.gib_variant
+				var gi := gib_counts[gv]
+				var gmm := _mm_shard_gibs[gv].multimesh
+				gmm.set_instance_transform(gi, s.xform)
+				gmm.set_instance_color(gi, s.render_color)
+				gib_counts[gv] = gi + 1
+			else:
+				sb_mm.set_instance_transform(sb_n, s.xform)
+				sb_mm.set_instance_color(sb_n, s.render_color)
+				sb_n += 1
+	sb_mm.visible_instance_count = sb_n
+	_mm_shard_body.visible = sb_n > 0
+	for gv in range(_mm_shard_gibs.size()):
+		var cnt := gib_counts[gv]
+		_mm_shard_gibs[gv].multimesh.visible_instance_count = cnt
+		_mm_shard_gibs[gv].visible = cnt > 0
+
+	# Blood droplets & landed dots
+	var bd_n := 0
+	var bt_n := 0
+	var bd_mm := _mm_blood_drop.multimesh
+	var bt_mm := _mm_blood_dot.multimesh
+	if _blood_active_count > 0:
+		for bl in _blood_pool:
+			if not bl.active:
+				continue
+			if bl.landed:
+				bt_mm.set_instance_transform(bt_n, bl.xform)
+				bt_mm.set_instance_color(bt_n, bl.render_color)
+				bt_n += 1
+			else:
+				bd_mm.set_instance_transform(bd_n, bl.xform)
+				bd_mm.set_instance_color(bd_n, bl.render_color)
+				bd_n += 1
+	bd_mm.visible_instance_count = bd_n
+	_mm_blood_drop.visible = bd_n > 0
+	bt_mm.visible_instance_count = bt_n
+	_mm_blood_dot.visible = bt_n > 0
+
+	# Flashes
+	var fl_n := 0
+	var fl_mm := _mm_flash.multimesh
+	if _flash_active_count > 0:
+		for f in _flash_pool:
+			if not f.active:
+				continue
+			fl_mm.set_instance_transform(fl_n, f.xform)
+			fl_mm.set_instance_color(fl_n, f.render_color)
+			fl_n += 1
+	fl_mm.visible_instance_count = fl_n
+	_mm_flash.visible = fl_n > 0
+
+	# Sparks
+	var sp_n := 0
+	var sp_mm := _mm_spark.multimesh
+	if _spark_active_count > 0:
+		for sp in _spark_pool:
+			if not sp.active:
+				continue
+			sp_mm.set_instance_transform(sp_n, sp.xform)
+			sp_mm.set_instance_color(sp_n, sp.render_color)
+			sp_n += 1
+	sp_mm.visible_instance_count = sp_n
+	_mm_spark.visible = sp_n > 0
+
+	# Rings
+	var rrb_n := 0
+	var rfx_n := 0
+	var rrb_mm := _mm_ring_rb.multimesh
+	var rfx_mm := _mm_ring_fx.multimesh
+	if _ring_active_count > 0:
+		for rg in _ring_pool:
+			if not rg.active or not rg.visible_now:
+				continue
+			if rg.red_black:
+				rrb_mm.set_instance_transform(rrb_n, rg.xform)
+				rrb_mm.set_instance_color(rrb_n, rg.render_color)
+				rrb_n += 1
+			else:
+				rfx_mm.set_instance_transform(rfx_n, rg.xform)
+				rfx_mm.set_instance_color(rfx_n, rg.render_color)
+				rfx_n += 1
+	rrb_mm.visible_instance_count = rrb_n
+	_mm_ring_rb.visible = rrb_n > 0
+	rfx_mm.visible_instance_count = rfx_n
+	_mm_ring_fx.visible = rfx_n > 0
+
+	# Rays
+	var ry_n := 0
+	var ry_mm := _mm_ray.multimesh
+	if _ray_active_count > 0:
+		for ry in _ray_pool:
+			if not ry.active:
+				continue
+			ry_mm.set_instance_transform(ry_n, ry.xform)
+			ry_mm.set_instance_color(ry_n, ry.render_color)
+			ry_n += 1
+	ry_mm.visible_instance_count = ry_n
+	_mm_ray.visible = ry_n > 0
+
+	# Decals
+	var dc_counts: PackedInt32Array = PackedInt32Array()
+	dc_counts.resize(_mm_decals.size())
+	if _decal_active_count > 0:
+		for dc in _decal_pool:
+			if not dc.active:
+				continue
+			var dv := clampi(dc.variant, 0, _mm_decals.size() - 1)
+			var di := dc_counts[dv]
+			var dmm := _mm_decals[dv].multimesh
+			dmm.set_instance_transform(di, dc.xform)
+			dmm.set_instance_color(di, dc.render_color)
+			dc_counts[dv] = di + 1
+	for dv in range(_mm_decals.size()):
+		var cnt := dc_counts[dv]
+		_mm_decals[dv].multimesh.visible_instance_count = cnt
+		_mm_decals[dv].visible = cnt > 0
 
 
 func _get_enemy_vis(idx: int) -> EnemyVis3D:
@@ -2568,10 +2685,13 @@ func _get_enemy_vis(idx: int) -> EnemyVis3D:
 		v.elite_ring.visible = false
 		_entity_root.add_child(v.elite_ring)
 
-		v.hp_bg = _make_billboard_bar(0.48, 0.07, Color("#2e2e2e"))
-		v.hp_fill = _make_billboard_bar(0.46, 0.05, Color("#d33a3d"))
-		_entity_root.add_child(v.hp_bg)
-		_entity_root.add_child(v.hp_fill)
+		if _mm_enemy_hp_bg == null:
+			var q_bg := QuadMesh.new()
+			q_bg.size = Vector2(0.48, 0.07)
+			_mm_enemy_hp_bg = _make_fx_multimesh("EnemyHpBgBatch", q_bg, ENEMY_HP_BAR_MAX_INSTANCES, null, false, true)
+			var q_fill := QuadMesh.new()
+			q_fill.size = Vector2(0.46, 0.05)
+			_mm_enemy_hp_fill = _make_fx_multimesh("EnemyHpFillBatch", q_fill, ENEMY_HP_BAR_MAX_INSTANCES, null, false, true)
 
 		v.bottle = Sprite3D.new()
 		v.bottle.texture = _tex_bottle

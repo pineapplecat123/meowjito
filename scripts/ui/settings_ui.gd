@@ -20,6 +20,8 @@ var _button: Button
 var _root: Control
 var _dim: ColorRect
 var _panel: PanelContainer
+var _panel_built: bool = false
+var _last_paste_status: String = ""
 var _title: Label
 var _close: Button
 var _palette_page: Control
@@ -73,7 +75,7 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	V.sync_palette()
 	_build_button()
-	_build_panel()
+	_build_panel_shell()
 	_palette_cb = _on_palette_changed
 	ThemePalette.connect_changed(_palette_cb)
 	_quality_cb = _on_quality_changed
@@ -188,8 +190,8 @@ func _build_button() -> void:
 	_button.pressed.connect(toggle_panel)
 
 
-# ---------------------------------------------------------------- 面板
-func _build_panel() -> void:
+# ---------------------------------------------------------------- 面板（懒加载，首次打开或访问子控件时再建）
+func _build_panel_shell() -> void:
 	_root = Control.new()
 	_root.name = "SettingsPanel"
 	_root.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -213,6 +215,19 @@ func _build_panel() -> void:
 	_panel.offset_right = PANEL_HALF_W
 	_panel.offset_bottom = PANEL_HALF_H
 	_root.add_child(_panel)
+	_root.resized.connect(_layout_responsive)
+
+
+func is_panel_built() -> bool:
+	return _panel_built
+
+
+func _ensure_panel_built() -> void:
+	if _panel_built:
+		return
+	if _root == null or _panel == null:
+		_build_panel_shell()
+	_panel_built = true
 	V.attach_dither_shadow(_panel, ThemePalette.get_color("shadow"), 7.0)
 
 	var vbox := VBoxContainer.new()
@@ -234,7 +249,8 @@ func _build_panel() -> void:
 	vbox.add_child(_close)
 
 	_apply_panel_style()
-	_root.resized.connect(_layout_responsive)
+	_refresh_palette_controls()
+	_layout_responsive()
 
 
 func _layout_responsive() -> void:
@@ -333,6 +349,8 @@ func _build_quality_bar(parent: VBoxContainer) -> void:
 
 
 func _on_quality_changed(_profile: Dictionary) -> void:
+	if not _panel_built:
+		return
 	_style_quality_buttons()
 	if _check_update_btn != null:
 		_style_ink_button(_check_update_btn)
@@ -753,6 +771,7 @@ func _draw_preview() -> void:
 
 # ---------------------------------------------------------------- 配色交互
 func toggle_editor(key: String) -> void:
+	_ensure_panel_built()
 	_expanded_key = "" if _expanded_key == key else key
 	for k in _color_rows:
 		var ed: Control = _color_rows[k]["editor"]
@@ -766,6 +785,7 @@ func expanded_key() -> String:
 
 
 func color_row(key: String) -> Dictionary:
+	_ensure_panel_built()
 	return _color_rows.get(key, {})
 
 
@@ -878,6 +898,7 @@ func copy_palette() -> String:
 
 
 func _show_paste_status(msg: String, is_error: bool) -> void:
+	_last_paste_status = msg
 	if _paste_status == null:
 		return
 	_paste_status.set_meta("is_error", is_error)
@@ -887,7 +908,7 @@ func _show_paste_status(msg: String, is_error: bool) -> void:
 
 
 func paste_status_text() -> String:
-	return _paste_status.text if _paste_status != null else ""
+	return _paste_status.text if _paste_status != null else _last_paste_status
 
 
 ## 复制单个色槽的颜色到游戏内暂存，并尽量写入系统剪贴板。
@@ -998,8 +1019,12 @@ func _refresh_presets() -> void:
 
 func _on_palette_changed() -> void:
 	V.sync_palette()
-	_apply_panel_style()
-	_refresh_palette_controls()
+	if _button != null:
+		_style_ink_button(_button)
+		V.set_shadow_color(_button, ThemePalette.get_color("shadow"))
+	if _panel_built:
+		_apply_panel_style()
+		_refresh_palette_controls()
 
 
 func _apply_panel_style() -> void:
@@ -1073,6 +1098,7 @@ func is_open() -> bool:
 func open_panel() -> void:
 	if is_open():
 		return
+	_ensure_panel_built()
 	_root.visible = true
 	_refresh_palette_controls()
 	opened.emit()
@@ -1113,6 +1139,7 @@ func _input(event: InputEvent) -> void:
 
 # ---------------------------------------------------------------- 色板列表拖动滚动
 func palette_scroll() -> ScrollContainer:
+	_ensure_panel_built()
 	return _scroll
 
 
