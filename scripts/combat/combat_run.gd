@@ -41,9 +41,9 @@ var _pending_pickup_pos: Vector2 = Vector2.ZERO
 var sandbox_mode: bool = false
 var _sandbox_button: Button
 var _sandbox_dummy: Enemy
+var if_sandbox: IFSandboxController = null
 ## Sandbox: props taken from the ground, waiting for the player to leave their
 ## pickup range before a fresh copy respawns in place. Each entry: {"id", "pos"}.
-var _sandbox_pending_respawns: Array = []
 var _bag_delete_button: Button
 var _selected_backpack_id: String = ""
 
@@ -474,7 +474,6 @@ func _physics_process(delta: float) -> void:
 	if infinite_firepower_mode:
 		_tick_infinite_firepower(delta)
 		return
-	_try_sandbox_respawns()
 	_try_pickup_nearby()
 	_try_loot_pickup()
 	if not sandbox_mode:
@@ -483,24 +482,6 @@ func _physics_process(delta: float) -> void:
 		_apply_prep_fence_clamp()
 		_try_wine_bottle_pickup()
 		_update_turret_preview_follow()
-
-
-## Sandbox: respawn a queued prop in place only after the player center is
-## farther than the pickup reach (player radius + PICKUP_REACH) from that spot.
-func _try_sandbox_respawns() -> void:
-	if not sandbox_mode or _sandbox_pending_respawns.is_empty():
-		return
-	if _player == null:
-		return
-	var reach := _player._radius + PICKUP_REACH
-	var still_waiting: Array = []
-	for entry in _sandbox_pending_respawns:
-		var pos: Vector2 = entry["pos"]
-		if _player.global_position.distance_to(pos) > reach:
-			spawn_ground_pickup(str(entry["id"]), pos)
-		else:
-			still_waiting.append(entry)
-	_sandbox_pending_respawns = still_waiting
 
 
 ## Walk-over pickup: nearest ground prop within reach opens the close-up.
@@ -570,8 +551,6 @@ func _finish_pickup_showcase(keep: bool) -> void:
 	# Sandbox: after the ground copy is truly gone, queue a fresh one in place.
 	# It only respawns once the player has walked out of that spot's pickup range,
 	# so standing still never re-triggers the close-up.
-	if sandbox_mode and id != "" and not put_back:
-		_sandbox_pending_respawns.append({"id": id, "pos": pos})
 	# Stays paused if the backpack panel is still open.
 	_sync_pause()
 	_refresh_hud()
@@ -1369,53 +1348,34 @@ func choose_start_shaker(id: String) -> void:
 	_refresh_hud()
 
 
-## Enter sandbox from the opening screen: all props on the ground + one dummy.
+## 沙盘入口（开局按钮 / 旧底部按钮）：直接进入新 95 卡无限火力沙盘。
 func enter_sandbox() -> void:
-	if sandbox_mode:
+	enter_if_sandbox()
+
+
+## 进入新 95 卡沙盘：保留无限火力战斗（真猫真怪真子弹），叠加沙盘控制层与新沙盘 UI。
+func enter_if_sandbox() -> void:
+	if if_sandbox != null and is_instance_valid(if_sandbox) and if_sandbox.active:
 		return
-	if infinite_firepower_mode:
-		_teardown_infinite_firepower()
-	if not awaiting_start_pick and _sandbox_dummy != null:
-		return
-	sandbox_mode = true
-	if cloud_ground:
-		cloud_ground.sandbox_mode = true
-	if perspective_stage:
-		perspective_stage.sandbox_mode = true
+	if not infinite_firepower_mode:
+		enter_infinite_firepower()
 	awaiting_start_pick = false
-	_set_day_night_ui_visible(false)
-	_bar_panel_open = false
-	if _bar_panel:
-		_bar_panel.visible = false
-	var cup := design.default_shaker_id() if design else "tin"
-	if _player:
-		_player.equip_shaker(cup)
-		_player.combat_locked = false
-	if phase_spawner:
-		phase_spawner.enabled = false
-	if turret_system:
-		turret_system.cancel_placement()
-		turret_system.visible = false
-	_refresh_turret_mode_buttons()
-	if camp_layout:
-		camp_layout.visible = false
-	if _bottle_layer:
-		for child in _bottle_layer.get_children():
-			child.queue_free()
-	if _spawner:
-		_spawner.enabled = false
-		_spawner.stop()
-		for enemy in _spawner.get_alive_enemies():
-			if enemy != null and is_instance_valid(enemy):
-				enemy.queue_free()
-	if _ground_layer:
-		for child in _ground_layer.get_children():
-			child.queue_free()
+	_close_start_pick_layer()
 	if _sandbox_button:
 		_sandbox_button.visible = false
-	_close_start_pick_layer()
-	_spawn_sandbox_layout()
-	_refresh_hud()
+	if if_sandbox == null or not is_instance_valid(if_sandbox):
+		if_sandbox = IFSandboxController.new()
+		if_sandbox.setup(self)
+		add_child(if_sandbox)
+	if_sandbox.enter_sandbox()
+	if _hud_label:
+		_hud_label.text = "沙盘"
+
+
+## 「回正式局」：退出沙盘，恢复正式无限火力局（正常刷怪、猫猫可受伤）。
+func exit_if_sandbox() -> void:
+	if if_sandbox != null and is_instance_valid(if_sandbox):
+		if_sandbox.exit_sandbox()
 
 
 func _teardown_infinite_firepower() -> void:
@@ -1471,8 +1431,7 @@ func _teardown_infinite_firepower() -> void:
 
 
 func exit_infinite_firepower_to_sandbox() -> void:
-	_teardown_infinite_firepower()
-	enter_sandbox()
+	enter_if_sandbox()
 
 
 func enter_classic_mode() -> void:
@@ -1500,54 +1459,14 @@ func _close_start_pick_layer() -> void:
 
 
 func sandbox_dummy() -> Enemy:
-	return _sandbox_dummy
+	if if_sandbox != null and is_instance_valid(if_sandbox):
+		return if_sandbox.sandbox_dummy()
+	return null
 
 
+## 旧地上捡道具沙盘已删除：新沙盘不再往地上摆道具。
 func sandbox_ground_item_ids() -> PackedStringArray:
-	var out := PackedStringArray()
-	for p in ground_pickups():
-		out.append((p as GroundPickup).item_id)
-	out.sort()
-	return out
-
-
-func _spawn_sandbox_layout() -> void:
-	_spawn_sandbox_dummy()
-	_spawn_sandbox_props()
-
-
-func _spawn_sandbox_dummy() -> void:
-	if _entities == null or _player == null or balance == null:
-		return
-	var e := Enemy.new()
-	e.name = "SandboxDummy"
-	e.setup_training_dummy(balance, _player, Vector2(0, -220), SANDBOX_DUMMY_HP)
-	_entities.add_child(e)
-	if _spawner:
-		_spawner.track_enemy(e)
-	# Sandbox dummy should not feed the normal drop table.
-	e.died.connect(func(_ee: Enemy) -> void:
-		_sandbox_dummy = null
-		_refresh_hud()
-	, CONNECT_ONE_SHOT)
-	_sandbox_dummy = e
-
-
-func _spawn_sandbox_props() -> void:
-	if design == null:
-		return
-	var ids := design.all_ingredient_ids()
-	# Wider than two pickup reaches (player radius 30 + reach 26, doubled = 112),
-	# so walking up to one prop does not also enter a neighbor's pickup range.
-	var cols := 4
-	var spacing := 216.0
-	var start_x := -float(cols - 1) * spacing * 0.5
-	var start_y := 160.0
-	for i in ids.size():
-		var col := i % cols
-		var row := int(i / cols)
-		var pos := Vector2(start_x + float(col) * spacing, start_y + float(row) * spacing)
-		spawn_ground_pickup(str(ids[i]), pos)
+	return PackedStringArray()
 
 
 func _restart() -> void:

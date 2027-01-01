@@ -6,6 +6,9 @@ class_name Enemy
 ## 仍完整支持 charm 魅惑、freeze 冰冻、burn/poison 持续伤、mark 易伤、血条与伤害数字。
 
 signal died(enemy: Enemy)
+
+## 沙盘遥测钩子：非空时每次实际受伤都会回调（正式局保持为空，零开销）。
+static var sandbox_damage_hook: Callable = Callable()
 signal damaged(enemy: Enemy, amount: float, hit_dir: Vector2, armor_reduced: bool)
 signal escaped(enemy: Enemy)
 signal wine_dropped(enemy: Enemy, drop_pos: Vector2)
@@ -1376,6 +1379,8 @@ func receive_hit(amount: float, show_popup: bool = true, hit_dir: Vector2 = Vect
 	if knockback > 0.0:
 		var kdir := hit_dir.normalized() if hit_dir.length_squared() > 0.0001 else -facing_dir
 		apply_knockback(kdir, knockback)
+	if final_dmg > 0.0 and sandbox_damage_hook.is_valid():
+		sandbox_damage_hook.call(final_dmg)
 	if final_dmg > 0.0:
 		_show_hp_bar(before)
 		if show_popup:

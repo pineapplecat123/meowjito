@@ -44,6 +44,8 @@ var _shaker_cache: Dictionary = {}
 var _shot_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 ## 开局选杯期间暂停装填/射击循环；选定后解除。
 var combat_locked: bool = false
+## 沙盘模式无敌：受伤直接忽略，血量不掉。
+var sandbox_invincible: bool = false
 var _external_slow_mul: float = 1.0
 var _external_slow_timer: float = 0.0
 var _invert_timer: float = 0.0
@@ -231,6 +233,9 @@ func _tick_external_effects(delta: float) -> void:
 
 func receive_hit(amount: float) -> void:
 	if not _alive:
+		return
+	if sandbox_invincible:
+		hp = max_hp
 		return
 	hp = maxf(0.0, hp - amount)
 	_play_hurt_feedback()

@@ -207,6 +207,12 @@ func active_entity_count() -> int:
 	return _entities.size()
 
 
+## 沙盘编辑杯后同步杯液体特效。
+func sandbox_refresh_cup_fx() -> void:
+	if runtime != null:
+		_sync_liquid_field_cup_fx(runtime.current_product.get("cup_liquid_fx", {}))
+
+
 func clear_all() -> void:
 	for ent in _entities:
 		_free_entity_node(ent)
@@ -366,7 +372,10 @@ func _perform_shaker_cast(enemies: Array, allow_empty_fire: bool = false) -> voi
 		_sync_liquid_field_cup_fx(product.get("cup_liquid_fx", {}))
 		fire_product(product, player.global_position, aim_dir.angle(), enemies)
 
-	if bool(res.get("cup_finished", false)) and runtime.reshuffle_after_cast:
+	if bool(res.get("cup_finished", false)) and runtime.cup_locked:
+		runtime.cup_shots_fired = 0
+		runtime.cup_elapsed = 0.0
+	elif bool(res.get("cup_finished", false)) and runtime.reshuffle_after_cast:
 		runtime.draw_new_cup()
 		_sync_liquid_field_cup_fx(runtime.current_product.get("cup_liquid_fx", {}))
 		res["cup_swapped"] = true

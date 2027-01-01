@@ -67,6 +67,8 @@ var base_cast_delay: float = 0.22
 var base_recharge_time: float = 0.45
 var shaker_load_max: int = 10
 var reshuffle_after_cast: bool = true
+## 沙盘「锁杯」：为 true 时整杯打完 / 到期都不自动重摇，只重置本杯计数继续打当前杯。
+var cup_locked: bool = false
 
 var total_casts: int = 0
 var total_cups_drawn: int = 0
@@ -866,11 +868,16 @@ func tick_cup(delta: float) -> bool:
 		advance_cup_presentation(delta)
 		return false
 	if current_product.is_empty():
+		if cup_locked:
+			return false
 		draw_new_cup()
 		return true
 	cup_elapsed += maxf(0.0, delta)
 	if cup_elapsed >= cup_duration:
-		if reshuffle_after_cast:
+		if cup_locked:
+			cup_elapsed = 0.0
+			cup_shots_fired = 0
+		elif reshuffle_after_cast:
 			draw_new_cup()
 		return true
 	return false
@@ -886,7 +893,7 @@ func cup_time_remaining() -> float:
 
 ## 使用当前编译好的 CocktailProduct 发射 1 枪（整杯每一枪发射完全一致的产物）。
 func consume_cup_shot() -> Dictionary:
-	if current_product.is_empty():
+	if current_product.is_empty() and not cup_locked:
 		draw_new_cup()
 	if current_product.is_empty():
 		return {"fired": false, "wait_time": BASE_FIRE_INTERVAL, "cup_finished": false}

@@ -519,7 +519,9 @@ func test_main_scene_defaults_directly_to_infinite_firepower() -> void:
 	sb_btn.pressed.emit()
 	await get_tree().process_frame
 	assert_true(run.sandbox_mode, "点击沙盘按钮应切换到沙盘模式")
-	assert_false(run.infinite_firepower_mode, "切到沙盘后应退出无限火力模式")
+	assert_true(run.infinite_firepower_mode, "新 95 卡沙盘保留无限火力战斗")
+	assert_not_null(run.if_sandbox, "新沙盘控制层已挂载")
+	assert_true(run.if_sandbox.active, "点击沙盘按钮应进入新 95 卡沙盘")
 
 
 func test_whole_cup_every_shot_identical_and_swaps_after_8_shots() -> void:
