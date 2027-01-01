@@ -2695,8 +2695,9 @@ func _begin_proj_frame() -> void:
 	_proj_cam = _overlay_camera()
 	_proj_world_scale = _overlay_world_scale()
 	_proj_vp_to_scr = _overlay_vp_to_screen()
+	var has_live_actor := (_if_engine != null) or (_pstage != null and _pstage.get("player") != null)
 	var vr := get_viewport_rect()
-	if vr.size.x > 64.0 and vr.size.y > 64.0:
+	if has_live_actor and vr.size.x > 64.0 and vr.size.y > 64.0:
 		_proj_cull_rect = vr.grow(SCREEN_CULL_MARGIN)
 		_proj_cull_active = true
 	else:
