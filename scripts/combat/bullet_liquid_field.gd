@@ -2648,7 +2648,9 @@ func _sync_bullet_ground_shadows() -> void:
 		if shape is Dictionary:
 			sx = float((shape as Dictionary).get("sx", 1.0))
 			sy = float((shape as Dictionary).get("sy", 1.0))
-		shadow.scale = Vector3(base * sx, 1.0, base * sy)
+		var lift_px := maxf(0.0, float(b.get_meta("visual_y_offset"))) if b.has_meta("visual_y_offset") else 0.0
+		var lift_s := lerpf(1.0, 0.42, clampf(lift_px / 220.0, 0.0, 1.0)) if lift_px > 0.5 else 1.0
+		shadow.scale = Vector3(base * sx * lift_s, 1.0, base * sy * lift_s)
 		var mat := shadow.material_override as StandardMaterial3D
 		if mat != null and not is_equal_approx(mat.albedo_color.a, LC_BULLET_SHADOW_ALPHA):
 			var c := mat.albedo_color
@@ -2728,12 +2730,12 @@ func _end_cup_fx_frame() -> void:
 
 ## Zero-allocation fast projection using the per-frame cached camera & transform.
 ## Returns Vector2(NAN, NAN) when camera is missing or point is behind camera.
-func _fast_project_screen(p: Vector2) -> Vector2:
+func _fast_project_screen(p: Vector2, y_px: float = 0.0) -> Vector2:
 	var cam := _proj_cam if _proj_frame_active else _overlay_camera()
 	if cam == null:
 		return Vector2(NAN, NAN)
 	var s := _proj_world_scale if _proj_frame_active else _overlay_world_scale()
-	var p3 := Vector3(p.x * s, OVERLAY_HEIGHT, p.y * s)
+	var p3 := Vector3(p.x * s, OVERLAY_HEIGHT + y_px * s, p.y * s)
 	if cam.is_position_behind(p3):
 		return Vector2(NAN, NAN)
 	var xform := _proj_vp_to_scr if _proj_frame_active else _overlay_vp_to_screen()
@@ -2755,7 +2757,7 @@ func _fast_iso_scale_from_screen(p: Vector2, s0: Vector2) -> float:
 
 
 ## Zero-allocation fast Jacobian reusing the already-projected center screen point s0.
-func _fast_jacobian_from_screen(p: Vector2, s0: Vector2) -> Transform2D:
+func _fast_jacobian_from_screen(p: Vector2, s0: Vector2, y_px: float = 0.0) -> Transform2D:
 	var cam := _proj_cam if _proj_frame_active else _overlay_camera()
 	if cam == null:
 		return Transform2D.IDENTITY
@@ -2763,9 +2765,10 @@ func _fast_jacobian_from_screen(p: Vector2, s0: Vector2) -> Transform2D:
 	var xform := _proj_vp_to_scr if _proj_frame_active else _overlay_vp_to_screen()
 	var px := p.x * s
 	var py := p.y * s
+	var hy := OVERLAY_HEIGHT + y_px * s
 	var eps_s := OVERLAY_JAC_EPS * s
-	var p3x := Vector3(px + eps_s, OVERLAY_HEIGHT, py)
-	var p3y := Vector3(px, OVERLAY_HEIGHT, py + eps_s)
+	var p3x := Vector3(px + eps_s, hy, py)
+	var p3y := Vector3(px, hy, py + eps_s)
 	if cam.is_position_behind(p3x) or cam.is_position_behind(p3y):
 		return Transform2D.IDENTITY
 	var sx: Vector2 = xform * cam.unproject_position(p3x)
@@ -3348,9 +3351,71 @@ class _OverlaySplashFx extends Node2D:
 				var sp1: Vector2 = pr1["screen"]
 				var sp2: Vector2 = pr2["screen"]
 				var w_beam := maxf(1.4, base_w * (1.0 - 0.45 * t))
-				draw_line(sp1, sp2, Color(base_col.r, base_col.g, base_col.b, alpha * 0.35), w_beam * 1.8, true)
-				draw_line(sp1, sp2, Color(base_col.r, base_col.g, base_col.b, alpha), w_beam, true)
-				draw_line(sp1, sp2, Color(lerpf(base_col.r, 1.0, 0.72), lerpf(base_col.g, 1.0, 0.72), lerpf(base_col.b, 1.0, 0.72), minf(1.0, alpha * 1.05)), maxf(1.0, w_beam * 0.42), true)
+				draw_line(sp1, sp2, Color(base_col.r, base_col.g, base_col.b, alpha * 0.35), w_beam * 1.8, false)
+				draw_line(sp1, sp2, Color(base_col.r, base_col.g, base_col.b, alpha), w_beam, false)
+				draw_line(sp1, sp2, Color(lerpf(base_col.r, 1.0, 0.72), lerpf(base_col.g, 1.0, 0.72), lerpf(base_col.b, 1.0, 0.72), minf(1.0, alpha * 1.05)), maxf(1.0, w_beam * 0.42), false)
+				drawn += 1
+			elif kind == "lob_target":
+				var r_tgt := maxf(14.0, float(fx.get("radius", 52.0)))
+				var pr_t: Dictionary = field.project_world_to_overlay(p1)
+				if not bool(pr_t["ok"]):
+					continue
+				var st_pt: Vector2 = pr_t["screen"]
+				var jt: Transform2D = field.overlay_jacobian(p1)
+				var ws_t := maxf(0.35, sqrt(absf(jt.x.x * jt.y.y - jt.y.x * jt.x.y)))
+				var alpha_t := clampf((0.45 + 0.55 * t) * fx_alpha, 0.15, 0.95)
+				var c_ring := Color(base_col.r, base_col.g, base_col.b, alpha_t)
+				var c_fill := Color(base_col.r, base_col.g, base_col.b, alpha_t * 0.24)
+				_arc(p1, r_tgt, 0.0, TAU, segs, c_ring, maxf(1.6, 2.8 * ws_t))
+				_arc(p1, r_tgt * lerpf(0.22, 0.96, t), 0.0, TAU, maxi(12, segs - 6), c_fill, maxf(2.0, 5.0 * ws_t))
+				var tick := r_tgt * 0.28 * ws_t
+				var rr := r_tgt * ws_t
+				draw_line(st_pt + Vector2(-rr - tick * 0.5, 0.0), st_pt + Vector2(-rr + tick, 0.0), c_ring, 2.0, false)
+				draw_line(st_pt + Vector2(rr - tick, 0.0), st_pt + Vector2(rr + tick * 0.5, 0.0), c_ring, 2.0, false)
+				draw_line(st_pt + Vector2(0.0, -rr - tick * 0.5), st_pt + Vector2(0.0, -rr + tick), c_ring, 2.0, false)
+				draw_line(st_pt + Vector2(0.0, rr - tick), st_pt + Vector2(0.0, rr + tick * 0.5), c_ring, 2.0, false)
+				drawn += 1
+			elif kind == "blink_trail":
+				var p2b: Vector2 = fx.get("pos2", p1)
+				var pr1b: Dictionary = field.project_world_to_overlay(p1)
+				var pr2b: Dictionary = field.project_world_to_overlay(p2b)
+				if not bool(pr1b["ok"]) or not bool(pr2b["ok"]):
+					continue
+				var sp1b: Vector2 = pr1b["screen"]
+				var sp2b: Vector2 = pr2b["screen"]
+				var wb := maxf(1.8, base_w * (1.0 - 0.5 * t))
+				draw_circle(sp1b, maxf(3.0, 9.0 * (1.0 - t)), Color(base_col.r, base_col.g, base_col.b, alpha * 0.45))
+				draw_line(sp1b, sp2b, Color(base_col.r, base_col.g, base_col.b, alpha * 0.40), wb * 2.2, false)
+				draw_line(sp1b, sp2b, Color(1.0, 1.0, 1.0, minf(1.0, alpha * 0.95)), maxf(1.2, wb * 0.65), false)
+				var star_r := maxf(4.0, 14.0 * (1.0 - t * 0.7))
+				var c_st := Color(base_col.r, base_col.g, base_col.b, alpha)
+				draw_line(sp2b + Vector2(-star_r, 0.0), sp2b + Vector2(star_r, 0.0), c_st, 2.2, false)
+				draw_line(sp2b + Vector2(0.0, -star_r), sp2b + Vector2(0.0, star_r), c_st, 2.2, false)
+				drawn += 1
+			elif kind == "slam_wave":
+				var r_sw := maxf(24.0, float(fx.get("radius", 90.0))) * lerpf(0.28, 1.12, 1.0 - pow(1.0 - t, 2.0))
+				var jsw: Transform2D = field.overlay_jacobian(p1)
+				var ws_sw := maxf(0.35, sqrt(absf(jsw.x.x * jsw.y.y - jsw.y.x * jsw.x.y)))
+				var w_sw := maxf(1.8, 4.6 * ws_sw * (1.0 - 0.55 * t))
+				var c_sw1 := Color(base_col.r, base_col.g, base_col.b, alpha)
+				var c_sw2 := Color(0.0, 0.0, 0.0, alpha * 0.72)
+				_arc(p1, r_sw, 0.0, TAU, segs, c_sw2, w_sw + 2.0)
+				_arc(p1, r_sw, 0.0, TAU, segs, c_sw1, w_sw)
+				_arc(p1, r_sw * 0.68, 0.0, TAU, maxi(12, segs - 6), Color(1.0, 1.0, 1.0, alpha * 0.75), maxf(1.2, w_sw * 0.5))
+				drawn += 1
+			elif kind == "hook_pulse":
+				var r_hp := maxf(16.0, float(fx.get("radius", 48.0))) * lerpf(0.35, 1.08, t)
+				var pr_hp: Dictionary = field.project_world_to_overlay(p1)
+				if not bool(pr_hp["ok"]):
+					continue
+				var sp_hp: Vector2 = pr_hp["screen"]
+				var jhp: Transform2D = field.overlay_jacobian(p1)
+				var ws_hp := maxf(0.35, sqrt(absf(jhp.x.x * jhp.y.y - jhp.y.x * jhp.x.y)))
+				var c_hp := Color(base_col.r, base_col.g, base_col.b, alpha)
+				_arc(p1, r_hp, 0.0, TAU, maxi(12, segs - 4), c_hp, maxf(1.5, 2.6 * ws_hp))
+				var sr := maxf(4.0, r_hp * 0.45 * ws_hp * (1.0 - 0.5 * t))
+				draw_line(sp_hp + Vector2(-sr, 0.0), sp_hp + Vector2(sr, 0.0), Color(1.0, 1.0, 1.0, alpha), 2.0, false)
+				draw_line(sp_hp + Vector2(0.0, -sr), sp_hp + Vector2(0.0, sr), Color(1.0, 1.0, 1.0, alpha), 2.0, false)
 				drawn += 1
 
 	const PRINT_BAYER := [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
@@ -4251,6 +4316,7 @@ func _update_overlay_low_cost() -> void:
 	var cand_scr: PackedVector2Array = PackedVector2Array()
 	var cand_fx: Array[Dictionary] = []
 	var cand_pri: PackedFloat32Array = PackedFloat32Array()
+	var cand_y: PackedFloat32Array = PackedFloat32Array()
 	var parent := get_parent()
 	if parent != null:
 		for c in parent.get_children():
@@ -4260,7 +4326,8 @@ func _update_overlay_low_cost() -> void:
 			if b.has_meta("liquid_absorbed"):
 				continue
 			var wp := b.global_position
-			var scr := _fast_project_screen(wp)
+			var y_off := float(b.get_meta("visual_y_offset")) if b.has_meta("visual_y_offset") else 0.0
+			var scr := _fast_project_screen(wp, y_off)
 			if is_nan(scr.x):
 				continue
 			if _proj_cull_active and not _proj_cull_rect.has_point(scr):
@@ -4281,6 +4348,7 @@ func _update_overlay_low_cost() -> void:
 			cand_scr.append(scr)
 			cand_fx.append(fx)
 			cand_pri.append(pri)
+			cand_y.append(y_off)
 	var cand_count := cand_b.size()
 	_last_active_bullets = cand_count
 	_last_density_lod = density_lod(_last_active_bullets)
@@ -4352,7 +4420,7 @@ func _update_overlay_low_cost() -> void:
 			dir = Vector2.from_angle(b.rotation)
 		dir = dir.normalized()
 		var vis_r := _effective_bullet_visual_radius(b, fx, lod_r)
-		var j := _fast_jacobian_from_screen(wp, scr)
+		var j := _fast_jacobian_from_screen(wp, scr, cand_y[idx])
 		var scr_scale := sqrt(absf(j.x.x * j.y.y - j.y.x * j.x.y))
 		var sdir := _screen_dir(j, dir)
 		var op := clampf(b.liquid_opacity() * float(fx.get("opacity_mul", 1.0)) * lod_a, 0.08, 1.0)
