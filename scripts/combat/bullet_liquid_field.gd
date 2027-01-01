@@ -1340,7 +1340,8 @@ func _detect_bursts(bullets: Array[Bullet], live_ids: Dictionary) -> void:
 		if bool(_tracked.get(bid, {}).get("burst", false)):
 			continue
 		var prev_det := bool(_tracked.get(bid, {}).get("bomb_detonated", false))
-		var b_fx := _fx_cached(b)
+		var bid_b := b.get_instance_id()
+		var b_fx: Dictionary = _frame_fx_by_id[bid_b] if _frame_fx_by_id.has(bid_b) else _fx_cached(b)
 		_tracked[bid] = {
 			"pos": b.global_position,
 			"radius": b.radius,
@@ -2674,29 +2675,99 @@ func _world_to_3d(p: Vector2) -> Vector3:
 	return Vector3(p.x * s, OVERLAY_HEIGHT, p.y * s)
 
 
+var _proj_frame_active: bool = false
+var _proj_cam: Camera3D = null
+var _proj_world_scale: float = 0.01
+var _proj_vp_to_scr: Transform2D = Transform2D.IDENTITY
+var _frame_cup_active: bool = false
+var _frame_cup_fx: Dictionary = {}
+var _frame_cup_key: String = ""
+var _frame_palette_rgba: int = 0
+var _frame_fx_by_id: Dictionary = {}
+
+
+func _begin_proj_frame() -> void:
+	_proj_cam = _overlay_camera()
+	_proj_world_scale = _overlay_world_scale()
+	_proj_vp_to_scr = _overlay_vp_to_screen()
+	_proj_frame_active = true
+
+
+func _end_proj_frame() -> void:
+	_proj_frame_active = false
+	_proj_cam = null
+
+
+func _begin_cup_fx_frame() -> void:
+	_frame_cup_fx = {}
+	_frame_cup_key = ""
+	if has_method("_resolve_active_cup_fx"):
+		var cv: Variant = call("_resolve_active_cup_fx")
+		if cv is Dictionary:
+			_frame_cup_fx = cv
+			_frame_cup_key = "|u" + str(_frame_cup_fx.get("cup_signature", "")) + ":" + str(_frame_cup_fx.get("cup_id", ""))
+	_frame_palette_rgba = IFUITheme.palette_color("bullet_primary", IFUITheme.CRIMSON).to_rgba32()
+	_frame_cup_active = true
+
+
+func _end_cup_fx_frame() -> void:
+	_frame_cup_active = false
+
+
+## Zero-allocation fast projection using the per-frame cached camera & transform.
+## Returns Vector2(NAN, NAN) when camera is missing or point is behind camera.
+func _fast_project_screen(p: Vector2) -> Vector2:
+	var cam := _proj_cam if _proj_frame_active else _overlay_camera()
+	if cam == null:
+		return Vector2(NAN, NAN)
+	var s := _proj_world_scale if _proj_frame_active else _overlay_world_scale()
+	var p3 := Vector3(p.x * s, OVERLAY_HEIGHT, p.y * s)
+	if cam.is_position_behind(p3):
+		return Vector2(NAN, NAN)
+	var xform := _proj_vp_to_scr if _proj_frame_active else _overlay_vp_to_screen()
+	return xform * cam.unproject_position(p3)
+
+
+## Zero-allocation fast Jacobian reusing the already-projected center screen point s0.
+func _fast_jacobian_from_screen(p: Vector2, s0: Vector2) -> Transform2D:
+	var cam := _proj_cam if _proj_frame_active else _overlay_camera()
+	if cam == null:
+		return Transform2D.IDENTITY
+	var s := _proj_world_scale if _proj_frame_active else _overlay_world_scale()
+	var xform := _proj_vp_to_scr if _proj_frame_active else _overlay_vp_to_screen()
+	var px := p.x * s
+	var py := p.y * s
+	var eps_s := OVERLAY_JAC_EPS * s
+	var p3x := Vector3(px + eps_s, OVERLAY_HEIGHT, py)
+	var p3y := Vector3(px, OVERLAY_HEIGHT, py + eps_s)
+	if cam.is_position_behind(p3x) or cam.is_position_behind(p3y):
+		return Transform2D.IDENTITY
+	var sx: Vector2 = xform * cam.unproject_position(p3x)
+	var sy: Vector2 = xform * cam.unproject_position(p3y)
+	var inv_eps := 1.0 / OVERLAY_JAC_EPS
+	return Transform2D((sx - s0) * inv_eps, (sy - s0) * inv_eps, Vector2.ZERO)
+
+
 ## Project a 2D world point to overlay screen px. Returns {"ok", "behind", "screen"}.
 func project_world_to_overlay(p: Vector2) -> Dictionary:
-	var cam := _overlay_camera()
+	var cam := _proj_cam if _proj_frame_active else _overlay_camera()
 	if cam == null:
 		return {"ok": false, "behind": false, "screen": Vector2.ZERO}
-	var p3 := _world_to_3d(p)
+	var s := _proj_world_scale if _proj_frame_active else _overlay_world_scale()
+	var p3 := Vector3(p.x * s, OVERLAY_HEIGHT, p.y * s)
 	if cam.is_position_behind(p3):
 		return {"ok": false, "behind": true, "screen": Vector2.ZERO}
-	var scr: Vector2 = _overlay_vp_to_screen() * cam.unproject_position(p3)
+	var xform := _proj_vp_to_scr if _proj_frame_active else _overlay_vp_to_screen()
+	var scr: Vector2 = xform * cam.unproject_position(p3)
 	return {"ok": true, "behind": false, "screen": scr}
 
 
 ## Local affine map from world offsets (px) to overlay screen offsets (px).
 func overlay_jacobian(p: Vector2) -> Transform2D:
-	var c := project_world_to_overlay(p)
-	var ex := project_world_to_overlay(p + Vector2(OVERLAY_JAC_EPS, 0.0))
-	var ey := project_world_to_overlay(p + Vector2(0.0, OVERLAY_JAC_EPS))
-	if not bool(c["ok"]) or not bool(ex["ok"]) or not bool(ey["ok"]):
+	var s0 := _fast_project_screen(p)
+	if is_nan(s0.x):
 		return Transform2D.IDENTITY
-	var s0: Vector2 = c["screen"]
-	var jx: Vector2 = ((ex["screen"] as Vector2) - s0) / OVERLAY_JAC_EPS
-	var jy: Vector2 = ((ey["screen"] as Vector2) - s0) / OVERLAY_JAC_EPS
-	return Transform2D(jx, jy, Vector2.ZERO)
+	return _fast_jacobian_from_screen(p, s0)
 
 
 func _skin_lookup(skin: PackedFloat32Array, ang: float) -> float:
@@ -3446,36 +3517,29 @@ func spawn_enemy_hit_fx(world_pos: Vector2, fx_flags: int, bullet_dir: Vector2 =
 ## the cup-liquid feature (set_cup_liquid_fx / merge_with_cup) is present.
 func _fx_cached(b: Bullet) -> Dictionary:
 	var id := b.get_instance_id()
-	var key := str(b.color.to_rgba32())
-	if b.has_meta("liquid_fx_cards"):
-		key += "|c" + str(b.get_meta("liquid_fx_cards"))
-	if b.has_meta("liquid_fx"):
-		key += "|f" + str(b.get_meta("liquid_fx"))
-	if b.has_meta("cup_liquid_fx"):
-		key += "|m" + str(b.get_meta("cup_liquid_fx"))
-	if b.has_meta("fx_flags"):
-		key += "|ff" + str(b.get_meta("fx_flags"))
-	if b.has_meta("fx_colors"):
-		key += "|fc" + str(b.get_meta("fx_colors"))
-	if b.has_meta("bomb_urgency"):
-		key += "|bu" + str(b.get_meta("bomb_urgency"))
-	if b.has_meta("fx_scale"):
-		key += "|fs" + str(b.get_meta("fx_scale"))
-	if b.has_meta("fuse_ratio"):
-		key += "|fr" + str(b.get_meta("fuse_ratio"))
-	if b.has_meta("fuse_time_left"):
-		key += "|ft" + str(b.get_meta("fuse_time_left"))
-	if b.has_meta("is_compress"):
-		key += "|ic" + str(b.get_meta("is_compress"))
+	var col_rgba := b.color.to_rgba32()
 	var cup: Dictionary = {}
-	if has_method("_resolve_active_cup_fx"):
+	var cup_key := ""
+	if _frame_cup_active:
+		cup = _frame_cup_fx
+		cup_key = _frame_cup_key
+	elif has_method("_resolve_active_cup_fx"):
 		var cv: Variant = call("_resolve_active_cup_fx")
 		if cv is Dictionary:
 			cup = cv
-			key += "|u" + str(cup.get("cup_signature", "")) + ":" + str(cup.get("cup_id", ""))
+			cup_key = "|u" + str(cup.get("cup_signature", "")) + ":" + str(cup.get("cup_id", ""))
+	var m_cards: Variant = b.get_meta("liquid_fx_cards") if b.has_meta("liquid_fx_cards") else null
+	var m_lfx: Variant = b.get_meta("liquid_fx") if b.has_meta("liquid_fx") else null
+	var m_clfx: Variant = b.get_meta("cup_liquid_fx") if b.has_meta("cup_liquid_fx") else null
+	var m_ff: Variant = b.get_meta("fx_flags") if b.has_meta("fx_flags") else null
+	var m_fc: Variant = b.get_meta("fx_colors") if b.has_meta("fx_colors") else null
+	var m_fs: Variant = b.get_meta("fx_scale") if b.has_meta("fx_scale") else null
+	var m_ic: Variant = b.get_meta("is_compress") if b.has_meta("is_compress") else null
+	var lfx_sz := (m_lfx as Dictionary).size() if m_lfx is Dictionary else -1
+	var cards_sz := (m_cards as Array).size() if m_cards is Array else -1
 	if _fx_cache.has(id):
 		var e: Dictionary = _fx_cache[id]
-		if str(e["key"]) == key:
+		if int(e["col"]) == col_rgba and str(e["cup"]) == cup_key 			and e["ff"] == m_ff and e["fs"] == m_fs and e["ic"] == m_ic 			and is_same(e["lfx"], m_lfx) and int(e["lfx_sz"]) == lfx_sz 			and is_same(e["cards"], m_cards) and int(e["cards_sz"]) == cards_sz 			and is_same(e["clfx"], m_clfx) and is_same(e["fc"], m_fc):
 			fx_cache_hits += 1
 			return e["fx"]
 	fx_cache_misses += 1
@@ -3485,7 +3549,11 @@ func _fx_cached(b: Bullet) -> Dictionary:
 		if merged is Dictionary:
 			fx = merged
 	fx = _merge_multi_fx_fields(b, fx, cup)
-	_fx_cache[id] = {"key": key, "fx": fx}
+	_fx_cache[id] = {
+		"col": col_rgba, "cup": cup_key, "ff": m_ff, "fs": m_fs, "ic": m_ic,
+		"lfx": m_lfx, "lfx_sz": lfx_sz, "cards": m_cards, "cards_sz": cards_sz,
+		"clfx": m_clfx, "fc": m_fc, "fx": fx,
+	}
 	return fx
 
 
@@ -3772,7 +3840,8 @@ func _lc_state(b: Bullet, target_dir: Vector2, speed: float, dt: float, fx: Dict
 	var landing := b.is_landing()
 	var shape := _lc_shape(st, 0.0 if landing else speed, landing, b.landing_progress() if landing else 0.0)
 	st["shape"] = shape
-	st["skin"] = _lc_skin(lagged, shape, fx, id)
+	if not st.has("skin"):
+		st["skin"] = _circle_skin()
 	_vis[id] = st
 	return st
 
@@ -3794,6 +3863,8 @@ func _collect_live_bullets() -> Array[Bullet]:
 
 func _sync_field_low_cost(delta: float) -> void:
 	_apply_low_cost_visibility()
+	_begin_cup_fx_frame()
+	_frame_fx_by_id.clear()
 	var bullets := _collect_live_bullets()
 	var dt := clampf(delta, 0.0, 0.05)
 	var live_ids: Dictionary = {}
@@ -3805,7 +3876,9 @@ func _sync_field_low_cost(delta: float) -> void:
 			speed = float(b.get_meta("liquid_speed_override"))
 		var dir := b.velocity
 		dir = Vector2.from_angle(b.rotation) if dir.length_squared() < 0.0001 else dir.normalized()
-		_lc_state(b, dir, speed, dt, _fx_cached(b))
+		var bfx := _fx_cached(b)
+		_frame_fx_by_id[id] = bfx
+		_lc_state(b, dir, speed, dt, bfx)
 	var keep: Array = live_ids.keys()
 	_prune_vis(keep)
 	_prune_fx_cache(live_ids)
@@ -3828,8 +3901,10 @@ func _sync_field_low_cost(delta: float) -> void:
 			_lc.mm_2d.visible = false
 		if _fx_batch_2d != null and is_instance_valid(_fx_batch_2d):
 			_fx_batch_2d.clear_entries()
+		_end_cup_fx_frame()
 		return
 	_draw_low_cost_2d(bullets)
+	_end_cup_fx_frame()
 
 
 ## Wall splash without a soft ring: leading edge ~= centre distance - visual radius.
@@ -3870,6 +3945,9 @@ func _detect_wall_impacts_low_cost(bullets: Array[Bullet]) -> void:
 
 
 func _resolve_bullet_cocktail(b: Bullet, fx: Dictionary) -> Dictionary:
+	var pal_rgba := _frame_palette_rgba if _frame_cup_active else IFUITheme.palette_color("bullet_primary", IFUITheme.CRIMSON).to_rgba32()
+	if fx.has("_cached_cocktail") and int(fx.get("_cached_cocktail_pal", -1)) == pal_rgba:
+		return fx["_cached_cocktail"]
 	var fx_flags := int(fx.get("fx_flags", 0))
 	var has_cocktail_data := fx.has("fx_colors") or fx.has("fx_color_primary") or fx.has("fx_color_secondary")
 	var cocktail: Dictionary
@@ -3911,6 +3989,8 @@ func _resolve_bullet_cocktail(b: Bullet, fx: Dictionary) -> Dictionary:
 			cocktail["primary"] = FxBatchLayer.TOXIC_EDGE
 			cocktail["secondary"] = FxBatchLayer.TOXIC_BUBBLE
 			cocktail["raw_tint"] = true
+	fx["_cached_cocktail"] = cocktail
+	fx["_cached_cocktail_pal"] = pal_rgba
 	return cocktail
 
 
@@ -3931,8 +4011,14 @@ func _build_fx_batch_entry(b: Bullet, pos: Vector2, dir: Vector2, radius: float,
 	if (bm | dm | fm | sm) == 0 and color_count < 3:
 		return {}
 	var bid := b.get_instance_id()
-	var urgency := clampf(float(fx.get("bomb_urgency", 0.0)), 0.0, 1.0)
-	var fuse_ratio := float(fx.get("fuse_ratio", -1.0))
+	var urgency := clampf(float(b.get_meta("bomb_urgency")) if b.has_meta("bomb_urgency") else float(fx.get("bomb_urgency", 0.0)), 0.0, 1.0)
+	var fuse_ratio := -1.0
+	if b.has_meta("fuse_ratio"):
+		fuse_ratio = clampf(float(b.get_meta("fuse_ratio")), 0.0, 1.0)
+	elif b.has_meta("fuse_time_left") and b.has_meta("fuse_duration") and float(b.get_meta("fuse_duration")) > 0.001:
+		fuse_ratio = clampf(float(b.get_meta("fuse_time_left")) / float(b.get_meta("fuse_duration")), 0.0, 1.0)
+	else:
+		fuse_ratio = float(fx.get("fuse_ratio", -1.0))
 	if fuse_ratio < 0.0:
 		var st: Dictionary = _vis.get(bid, {})
 		var age := float(st.get("age", 0.0))
@@ -4127,12 +4213,18 @@ func _update_overlay_low_cost() -> void:
 	_ensure_overlay()
 	_apply_low_cost_visibility()
 	_ov_layer.visible = true
+	_begin_proj_frame()
+	_begin_cup_fx_frame()
 	var lc := _lc_renderer()
 	lc.ensure_overlay(_ov_root)
 	overlay_bullets = []
 	_overlay_fx_auras = []
 	_overlay_fx_tethers = []
-	var candidates: Array = []
+	var cand_b: Array[Bullet] = []
+	var cand_wp: PackedVector2Array = PackedVector2Array()
+	var cand_scr: PackedVector2Array = PackedVector2Array()
+	var cand_fx: Array[Dictionary] = []
+	var cand_pri: PackedFloat32Array = PackedFloat32Array()
 	var parent := get_parent()
 	if parent != null:
 		for c in parent.get_children():
@@ -4142,20 +4234,27 @@ func _update_overlay_low_cost() -> void:
 			if b.has_meta("liquid_absorbed"):
 				continue
 			var wp := b.global_position
-			var pr := project_world_to_overlay(wp)
-			if not bool(pr["ok"]):
+			var scr := _fast_project_screen(wp)
+			if is_nan(scr.x):
 				continue
-			var fx := _fx_cached(b)
+			var bid := b.get_instance_id()
+			var fx: Dictionary = _frame_fx_by_id[bid] if _frame_fx_by_id.has(bid) else _fx_cached(b)
 			var pri := float(fx.get("metaball_scale", 1.0))
 			var sfx: Array = fx.get("special_fx", [])
-			if sfx.has("ultimate"):
-				pri += 4.0
-			if sfx.has("vortex"):
-				pri += 2.5
-			if sfx.has("tether") or sfx.has("nova"):
-				pri += 1.2
-			candidates.append({"b": b, "wp": wp, "pr": pr, "fx": fx, "pri": pri})
-	_last_active_bullets = candidates.size()
+			if not sfx.is_empty():
+				if sfx.has("ultimate"):
+					pri += 4.0
+				if sfx.has("vortex"):
+					pri += 2.5
+				if sfx.has("tether") or sfx.has("nova"):
+					pri += 1.2
+			cand_b.append(b)
+			cand_wp.append(wp)
+			cand_scr.append(scr)
+			cand_fx.append(fx)
+			cand_pri.append(pri)
+	var cand_count := cand_b.size()
+	_last_active_bullets = cand_count
 	_last_density_lod = density_lod(_last_active_bullets)
 	var lod_r: float = float(_last_density_lod["radius_mul"])
 	var lod_a: float = float(_last_density_lod["opacity_mul"])
@@ -4167,19 +4266,23 @@ func _update_overlay_low_cost() -> void:
 	elif _last_active_bullets > 36:
 		aura_cap = mini(aura_cap, 18)
 		tether_cap = mini(tether_cap, 12)
-	if candidates.size() > LOW_COST_MAX_BULLETS:
-		candidates.sort_custom(func(a: Dictionary, d: Dictionary) -> bool:
-			return float(a["pri"]) > float(d["pri"]))
+	var order: Array[int] = []
+	order.resize(cand_count)
+	for oi in cand_count:
+		order[oi] = oi
+	if cand_count > LOW_COST_MAX_BULLETS:
+		order.sort_custom(func(ia: int, ib: int) -> bool:
+			return cand_pri[ia] > cand_pri[ib])
 	var items: Array = []
 	for s in _lc_splash_items_world():
 		var sw: Vector2 = s["world"]
-		var prs := project_world_to_overlay(sw)
-		if not bool(prs["ok"]):
+		var sscr := _fast_project_screen(sw)
+		if is_nan(sscr.x):
 			continue
-		var js := overlay_jacobian(sw)
+		var js := _fast_jacobian_from_screen(sw, sscr)
 		var sc := sqrt(absf(js.x.x * js.y.y - js.y.x * js.x.y))
 		var sd := _screen_dir(js, Vector2.from_angle(float(s["angle_w"])))
-		var splash_item := _lc_drop_item(prs["screen"], sd.angle(),
+		var splash_item := _lc_drop_item(sscr, sd.angle(),
 			float(s["radius"]) * sc, float(s["stretch"]), float(s["alpha"]), s["color"], int(s.get("variant", 0)))
 		if bool(s.get("star", false)):
 			splash_item["variant"] = LCRenderer.STAR_VARIANT
@@ -4192,55 +4295,56 @@ func _update_overlay_low_cost() -> void:
 	overlay_splash_count = items.size()
 	for d in _drops:
 		var dc := to_global(_drop_center(d))
-		var prd := project_world_to_overlay(dc)
-		if not bool(prd["ok"]):
+		var dscr := _fast_project_screen(dc)
+		if is_nan(dscr.x):
 			continue
-		var jd := overlay_jacobian(dc)
+		var jd := _fast_jacobian_from_screen(dc, dscr)
 		var scd := sqrt(absf(jd.x.x * jd.y.y - jd.y.x * jd.x.y))
 		var dd: Vector2 = d.get("dir", Vector2.RIGHT)
 		dd = dd.normalized() if dd.length_squared() > 0.0001 else Vector2.RIGHT
 		var bead_age := float(d.get("age", 0.0))
 		var bead_phase := fposmod(dd.angle(), TAU)
-		items.append(_lc_drop_item(prd["screen"], _screen_dir(jd, dd).angle(), _drop_radius(d) * scd, _lc_bead_stretch(bead_age, bead_phase),
+		items.append(_lc_drop_item(dscr, _screen_dir(jd, dd).angle(), _drop_radius(d) * scd, _lc_bead_stretch(bead_age, bead_phase),
 			float(d.get("opacity", 1.0)), d["color"], LCRenderer.variant_for_wobble(bead_age, bead_phase)))
 	var vfx_lod := get_vfx_lod_level()
 	var fx_entries: Array = []
 	var tether_nodes: Array = []
-	for ci in mini(candidates.size(), LOW_COST_MAX_BULLETS):
-		var cand: Dictionary = candidates[ci]
-		var b: Bullet = cand["b"]
-		var wp: Vector2 = cand["wp"]
-		var pr: Dictionary = cand["pr"]
-		var fx: Dictionary = cand["fx"]
-		var st: Dictionary = _vis.get(b.get_instance_id(), {})
+	for ci in mini(cand_count, LOW_COST_MAX_BULLETS):
+		var idx := order[ci]
+		var b: Bullet = cand_b[idx]
+		var wp: Vector2 = cand_wp[idx]
+		var scr: Vector2 = cand_scr[idx]
+		var fx: Dictionary = cand_fx[idx]
+		var bid := b.get_instance_id()
+		var st: Dictionary = _vis.get(bid, {})
 		var dir: Vector2 = st.get("dir", b.velocity)
 		if dir.length_squared() < 0.0001:
 			dir = Vector2.from_angle(b.rotation)
 		dir = dir.normalized()
 		var vis_r := _effective_bullet_visual_radius(b, fx, lod_r)
-		var j := overlay_jacobian(wp)
+		var j := _fast_jacobian_from_screen(wp, scr)
 		var scr_scale := sqrt(absf(j.x.x * j.y.y - j.y.x * j.x.y))
 		var sdir := _screen_dir(j, dir)
 		var op := clampf(b.liquid_opacity() * float(fx.get("opacity_mul", 1.0)) * lod_a, 0.08, 1.0)
 		var screen_r := vis_r * scr_scale
 		var cocktail := _resolve_bullet_cocktail(b, fx)
-		items.append(_lc_bullet_item(b, pr["screen"], sdir.angle(), screen_r, op, fx, cocktail))
-		var entry := _build_fx_batch_entry(b, pr["screen"], sdir, screen_r, op, fx, cocktail)
+		items.append(_lc_bullet_item(b, scr, sdir.angle(), screen_r, op, fx, cocktail))
+		var entry := _build_fx_batch_entry(b, scr, sdir, screen_r, op, fx, cocktail)
 		if not entry.is_empty():
 			fx_entries.append(entry)
-		overlay_bullets.append({"screen": pr["screen"], "radius": screen_r, "nose": sdir,
-			"id": b.get_instance_id(), "world": wp, "fx": fx, "low_cost": true})
+		overlay_bullets.append({"screen": scr, "radius": screen_r, "nose": sdir,
+			"id": bid, "world": wp, "fx": fx, "low_cost": true})
 		if bool(fx.get("has_fx", false)):
 			var sfx2: Array = fx.get("special_fx", [])
 			var st_name := str(fx.get("surface_style", "glossy"))
 			if _overlay_fx_auras.size() < aura_cap and (not sfx2.is_empty() or st_name != "glossy"):
 				_overlay_fx_auras.append({
-					"world": wp, "screen": pr["screen"], "world_r": vis_r, "screen_r": screen_r,
+					"world": wp, "screen": scr, "world_r": vis_r, "screen_r": screen_r,
 					"style": st_name, "special": sfx2, "tint": fx["tint"], "core": fx["core_color"],
-					"rim": fx["rim_color"], "rarity": fx.get("rarity_max", "common"), "seed": b.get_instance_id(),
+					"rim": fx["rim_color"], "rarity": fx.get("rarity_max", "common"), "seed": bid,
 				})
 			if sfx2.has("tether"):
-				tether_nodes.append({"world": wp, "screen": pr["screen"], "color": fx["rim_color"], "core": fx["core_color"]})
+				tether_nodes.append({"world": wp, "screen": scr, "color": fx["rim_color"], "core": fx["core_color"]})
 	_last_rendered_metaballs = overlay_bullets.size()
 	var max_d2 := tether_max_dist * tether_max_dist
 	for i in tether_nodes.size():
@@ -4255,6 +4359,8 @@ func _update_overlay_low_cost() -> void:
 			if d2 <= max_d2 and d2 > 16.0:
 				_overlay_fx_tethers.append({"a": a_n["screen"], "b": b_n["screen"], "color": a_n["color"],
 					"core": a_n["core"], "frac": 1.0 - sqrt(d2) / tether_max_dist})
+	_end_cup_fx_frame()
+	_end_proj_frame()
 	low_cost_drawn_instances = lc.upload(lc.mm_ov, items)
 	if not fx_entries.is_empty():
 		_ensure_fx_batch_overlay().set_entries(fx_entries, vfx_lod, _fx_time)

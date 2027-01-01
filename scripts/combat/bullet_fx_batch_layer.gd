@@ -490,6 +490,10 @@ func set_entries(entries: Array, lod_level: int, anim_time: float) -> void:
 		var dm := int(e.get("deco_mask", 0))
 		var fm := int(e.get("field_mask", 0))
 		var sm := int(e.get("shape_mask", 0))
+		if _lod_level >= 1 and (bm != 0 or dm != 0):
+			var capped := _cap_element_masks_for_lod(bm, dm, 2 if _lod_level == 1 else 1)
+			bm = int(capped.x)
+			dm = int(capped.y)
 		if bm != 0:
 			body_drawn += 1
 			if _lod_level == 0 and (bm & (BODY_FIRE | BODY_TOXIC | BODY_OIL)) != 0:
@@ -618,6 +622,24 @@ func _draw() -> void:
 	# 3. Pooled enemy-hit elemental FX (fire burn, poison splash/bubbles, ice burst, fragile bleed, bomb explosion)
 	if not _hit_fx.is_empty():
 		_draw_hit_fx_pool(ink_col)
+
+
+
+## Cap combined body+deco elemental overlays under high bullet density (LOD 1 -> 2, LOD 2 -> 1)
+## while preserving gameplay-critical force-field and geometric-shape channels.
+static func _cap_element_masks_for_lod(bm: int, dm: int, max_layers: int) -> Vector2i:
+	var kept_bm := 0
+	var kept_dm := 0
+	var count := 0
+	for bit in [BODY_FIRE, BODY_TOXIC, BODY_OIL, BODY_HEAVY]:
+		if (bm & bit) != 0 and count < max_layers:
+			kept_bm |= bit
+			count += 1
+	for bit in [DECO_LIGHTNING, DECO_ICE, DECO_CHARM, DECO_FRAGILE]:
+		if (dm & bit) != 0 and count < max_layers:
+			kept_dm |= bit
+			count += 1
+	return Vector2i(kept_bm, kept_dm)
 
 
 func _draw_oil_drips(ink: Color) -> void:
