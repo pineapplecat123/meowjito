@@ -177,21 +177,40 @@ func test_perspective_stage_3d_subviewport_resizes_and_adjusts_fov() -> void:
 	var sub_vp := stage.get("_viewport") as SubViewport
 	var cam := stage.get("_camera_3d") as Camera3D
 	var q_scale := float(stage.get("_quality_scale_3d"))
+	var max_edge := int(GameSettings.get_quality_profile().get("max_3d_long_edge", 1280))
 
 	vp.size = Vector2i(720, 1600)
 	stage.call("_sync_viewport_size")
-	assert_eq(sub_vp.size, Vector2i(int(round(720.0 * q_scale)), int(round(1600.0 * q_scale))), "SubViewport should resize to 20:9")
+	var scale_720 := minf(q_scale, float(max_edge) / 1600.0)
+	assert_eq(sub_vp.size, Vector2i(int(round(720.0 * scale_720)), int(round(1600.0 * scale_720))), "SubViewport should resize to 20:9")
 	assert_true(cam.fov > Stage3D.CAMERA_FOV + 1.0, "Tall 20:9 should widen vertical FOV to preserve horizontal framing")
 
 	vp.size = Vector2i(960, 1280)
 	stage.call("_sync_viewport_size")
-	assert_eq(sub_vp.size, Vector2i(int(round(960.0 * q_scale)), int(round(1280.0 * q_scale))), "SubViewport should resize to 4:3")
+	var scale_960 := minf(q_scale, float(max_edge) / 1280.0)
+	assert_eq(sub_vp.size, Vector2i(int(round(960.0 * scale_960)), int(round(1280.0 * scale_960))), "SubViewport should resize to 4:3")
 	assert_almost_eq(cam.fov, Stage3D.CAMERA_FOV, 0.01, "4:3 should keep base vertical FOV")
 
 	vp.size = Vector2i(1280, 720)
 	stage.call("_sync_viewport_size")
-	assert_eq(sub_vp.size, Vector2i(int(round(1280.0 * q_scale)), int(round(720.0 * q_scale))), "SubViewport should resize to 16:9 landscape")
+	var scale_1280 := minf(q_scale, float(max_edge) / 1280.0)
+	assert_eq(sub_vp.size, Vector2i(int(round(1280.0 * scale_1280)), int(round(720.0 * scale_1280))), "SubViewport should resize to 16:9 landscape")
 	assert_almost_eq(cam.fov, Stage3D.CAMERA_FOV, 0.01, "16:9 landscape should keep base vertical FOV")
+
+	var prev_path := GameSettings.path_override
+	var prev_quality := GameSettings.get_quality()
+	GameSettings.path_override = "user://test_responsive_viewport_quality.cfg"
+	GameSettings.reload_quality()
+	for tier in [["high", 1280], ["standard", 960], ["smooth", 720]]:
+		GameSettings.set_quality(str(tier[0]))
+		stage.call("_apply_quality_profile")
+		vp.size = Vector2i(2160, 3840)
+		stage.call("_sync_viewport_size")
+		assert_eq(sub_vp.size.y, int(tier[1]), "%s quality caps 3D SubViewport long edge" % str(tier[0]))
+		assert_almost_eq(float(sub_vp.size.x) / float(sub_vp.size.y), 2160.0 / 3840.0, 0.002)
+	GameSettings.set_quality(prev_quality)
+	GameSettings.path_override = prev_path
+	GameSettings.reload_quality()
 
 
 func test_boot_loading_overlay_adapts_to_arbitrary_aspect_ratios() -> void:

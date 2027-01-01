@@ -384,6 +384,18 @@ func test_elite_and_boss_kill_giant_gibs_blood_pool_double_ring_strong_shake_and
 
 
 func test_dense_kills_and_hits_strictly_respect_all_pool_caps() -> void:
+	var prev_path := GameSettings.path_override
+	var prev_quality := GameSettings.get_quality()
+	GameSettings.path_override = "user://test_enemy_pool_quality.cfg"
+	GameSettings.reload_quality()
+	GameSettings.set_quality("high")
+	_check_dense_kills_and_hits_strictly_respect_all_pool_caps()
+	GameSettings.set_quality(prev_quality)
+	GameSettings.path_override = prev_path
+	GameSettings.reload_quality()
+
+
+func _check_dense_kills_and_hits_strictly_respect_all_pool_caps() -> void:
 	var pair := _stage_with_entities()
 	var stage: PerspectiveStage3D = pair[0]
 	var entities: Node2D = pair[1]

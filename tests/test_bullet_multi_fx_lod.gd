@@ -151,6 +151,18 @@ func test_four_channels_superpose_in_single_batch_node_with_zero_bullet_children
 
 
 func test_dynamic_lod_tiers_10_55_95_and_external_override() -> void:
+	var prev_path := GameSettings.path_override
+	var prev_quality := GameSettings.get_quality()
+	GameSettings.path_override = "user://test_lod_quality.cfg"
+	GameSettings.reload_quality()
+	GameSettings.set_quality("high")
+	_check_dynamic_lod_tiers_10_55_95_and_external_override()
+	GameSettings.set_quality(prev_quality)
+	GameSettings.path_override = prev_path
+	GameSettings.reload_quality()
+
+
+func _check_dynamic_lod_tiers_10_55_95_and_external_override() -> void:
 	var w := _make_world()
 	var root: Node2D = w["root"]
 	var field: BulletLiquidField = w["field"]

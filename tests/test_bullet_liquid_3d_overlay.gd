@@ -56,6 +56,10 @@ func test_overlay_projects_bullets_through_camera3d() -> void:
 	await _frames(4)
 	var cam := run.perspective_stage.camera_3d()
 	var expect := cam.unproject_position(Vector3(b.global_position.x * 0.01, 0.28, b.global_position.y * 0.01))
+	# Camera3D returns SubViewport pixels; the overlay stores full-screen coordinates.
+	var sub_vp := run.perspective_stage.get("_viewport") as SubViewport
+	var container := run.perspective_stage.get("_container") as Control
+	expect = container.global_position + expect * container.size / Vector2(sub_vp.size)
 	var found := false
 	for ob in field.overlay_bullets:
 		if int(ob["id"]) == b.get_instance_id():
