@@ -569,6 +569,9 @@ func _draw() -> void:
 	var ink_col := IFUITheme.palette_color("ink", INK)
 	var dc_budget := _max_draw_calls
 	var dc_used := 0
+	var vr := get_viewport_rect()
+	var cull_on := vr.size.x > 64.0 and vr.size.y > 64.0
+	var cull_rect := vr.grow(80.0) if cull_on else Rect2()
 
 	# 0. Persistent charred ground scorch marks from timed-bomb explosions
 	if not _scorch_marks.is_empty():
@@ -585,6 +588,8 @@ func _draw() -> void:
 			break
 		var e: Dictionary = e_var
 		var pos: Vector2 = e["pos"]
+		if cull_on and not cull_rect.has_point(pos):
+			continue
 		var dir: Vector2 = e["dir"]
 		if dir.length_squared() < 0.0001:
 			dir = Vector2.RIGHT
@@ -999,9 +1004,14 @@ func _draw_shape_channel(pos: Vector2, dir: Vector2, r: float, mask: int, alpha:
 
 
 func _draw_hit_fx_pool(ink: Color) -> void:
+	var vr := get_viewport_rect()
+	var cull_on := vr.size.x > 64.0 and vr.size.y > 64.0
+	var cull_rect := vr.grow(96.0) if cull_on else Rect2()
 	for h_var in _hit_fx:
 		var h: Dictionary = h_var
 		var pos: Vector2 = h["pos"]
+		if cull_on and not cull_rect.has_point(pos):
+			continue
 		var dir: Vector2 = h["dir"]
 		var flags := int(h["flags"])
 		var age := float(h["age"])

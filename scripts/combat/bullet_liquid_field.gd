@@ -2499,11 +2499,13 @@ func _active_if_engine_fx() -> Array:
 
 
 func _overlay_engine_fx_cap() -> int:
+	var tier_cap := maxi(4, int(GameSettings.get_quality_profile().get("max_engine_fx", 10)))
+	var cap := mini(MAX_OVERLAY_ENGINE_FX, tier_cap)
 	if _last_active_bullets > 60:
-		return mini(MAX_OVERLAY_ENGINE_FX, 16)
+		return maxi(4, cap / 2)
 	if _last_active_bullets > 36:
-		return mini(MAX_OVERLAY_ENGINE_FX, 24)
-	return MAX_OVERLAY_ENGINE_FX
+		return maxi(5, int(round(float(cap) * 0.75)))
+	return cap
 
 
 func perspective_overlay_active() -> bool:
@@ -2679,6 +2681,9 @@ var _proj_frame_active: bool = false
 var _proj_cam: Camera3D = null
 var _proj_world_scale: float = 0.01
 var _proj_vp_to_scr: Transform2D = Transform2D.IDENTITY
+var _proj_cull_active: bool = false
+var _proj_cull_rect: Rect2 = Rect2()
+const SCREEN_CULL_MARGIN := 80.0
 var _frame_cup_active: bool = false
 var _frame_cup_fx: Dictionary = {}
 var _frame_cup_key: String = ""
@@ -2690,6 +2695,12 @@ func _begin_proj_frame() -> void:
 	_proj_cam = _overlay_camera()
 	_proj_world_scale = _overlay_world_scale()
 	_proj_vp_to_scr = _overlay_vp_to_screen()
+	var vr := get_viewport_rect()
+	if vr.size.x > 64.0 and vr.size.y > 64.0:
+		_proj_cull_rect = vr.grow(SCREEN_CULL_MARGIN)
+		_proj_cull_active = true
+	else:
+		_proj_cull_active = false
 	_proj_frame_active = true
 
 
@@ -4251,6 +4262,8 @@ func _update_overlay_low_cost() -> void:
 			var scr := _fast_project_screen(wp)
 			if is_nan(scr.x):
 				continue
+			if _proj_cull_active and not _proj_cull_rect.has_point(scr):
+				continue
 			var bid := b.get_instance_id()
 			var fx: Dictionary = _frame_fx_by_id[bid] if _frame_fx_by_id.has(bid) else _fx_cached(b)
 			var pri := float(fx.get("metaball_scale", 1.0))
@@ -4293,6 +4306,8 @@ func _update_overlay_low_cost() -> void:
 		var sscr := _fast_project_screen(sw)
 		if is_nan(sscr.x):
 			continue
+		if _proj_cull_active and not _proj_cull_rect.has_point(sscr):
+			continue
 		var sc := _fast_iso_scale_from_screen(sw, sscr)
 		var sd := Vector2.from_angle(float(s["angle_w"]))
 		var splash_item := _lc_drop_item(sscr, sd.angle(),
@@ -4310,6 +4325,8 @@ func _update_overlay_low_cost() -> void:
 		var dc := to_global(_drop_center(d))
 		var dscr := _fast_project_screen(dc)
 		if is_nan(dscr.x):
+			continue
+		if _proj_cull_active and not _proj_cull_rect.has_point(dscr):
 			continue
 		var scd := _fast_iso_scale_from_screen(dc, dscr)
 		var dd: Vector2 = d.get("dir", Vector2.RIGHT)
