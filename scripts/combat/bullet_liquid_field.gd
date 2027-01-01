@@ -2728,6 +2728,20 @@ func _fast_project_screen(p: Vector2) -> Vector2:
 	return xform * cam.unproject_position(p3)
 
 
+## Single-unproject isotropic screen scale for small splashes & drops (50% fewer projections).
+func _fast_iso_scale_from_screen(p: Vector2, s0: Vector2) -> float:
+	var cam := _proj_cam if _proj_frame_active else _overlay_camera()
+	if cam == null:
+		return 1.0
+	var s := _proj_world_scale if _proj_frame_active else _overlay_world_scale()
+	var xform := _proj_vp_to_scr if _proj_frame_active else _overlay_vp_to_screen()
+	var p3x := Vector3((p.x + OVERLAY_JAC_EPS) * s, OVERLAY_HEIGHT, p.y * s)
+	if cam.is_position_behind(p3x):
+		return 1.0
+	var sx: Vector2 = xform * cam.unproject_position(p3x)
+	return maxf(0.15, (sx - s0).length() / OVERLAY_JAC_EPS)
+
+
 ## Zero-allocation fast Jacobian reusing the already-projected center screen point s0.
 func _fast_jacobian_from_screen(p: Vector2, s0: Vector2) -> Transform2D:
 	var cam := _proj_cam if _proj_frame_active else _overlay_camera()
@@ -4279,9 +4293,8 @@ func _update_overlay_low_cost() -> void:
 		var sscr := _fast_project_screen(sw)
 		if is_nan(sscr.x):
 			continue
-		var js := _fast_jacobian_from_screen(sw, sscr)
-		var sc := sqrt(absf(js.x.x * js.y.y - js.y.x * js.x.y))
-		var sd := _screen_dir(js, Vector2.from_angle(float(s["angle_w"])))
+		var sc := _fast_iso_scale_from_screen(sw, sscr)
+		var sd := Vector2.from_angle(float(s["angle_w"]))
 		var splash_item := _lc_drop_item(sscr, sd.angle(),
 			float(s["radius"]) * sc, float(s["stretch"]), float(s["alpha"]), s["color"], int(s.get("variant", 0)))
 		if bool(s.get("star", false)):
@@ -4298,13 +4311,12 @@ func _update_overlay_low_cost() -> void:
 		var dscr := _fast_project_screen(dc)
 		if is_nan(dscr.x):
 			continue
-		var jd := _fast_jacobian_from_screen(dc, dscr)
-		var scd := sqrt(absf(jd.x.x * jd.y.y - jd.y.x * jd.x.y))
+		var scd := _fast_iso_scale_from_screen(dc, dscr)
 		var dd: Vector2 = d.get("dir", Vector2.RIGHT)
 		dd = dd.normalized() if dd.length_squared() > 0.0001 else Vector2.RIGHT
 		var bead_age := float(d.get("age", 0.0))
 		var bead_phase := fposmod(dd.angle(), TAU)
-		items.append(_lc_drop_item(dscr, _screen_dir(jd, dd).angle(), _drop_radius(d) * scd, _lc_bead_stretch(bead_age, bead_phase),
+		items.append(_lc_drop_item(dscr, dd.angle(), _drop_radius(d) * scd, _lc_bead_stretch(bead_age, bead_phase),
 			float(d.get("opacity", 1.0)), d["color"], LCRenderer.variant_for_wobble(bead_age, bead_phase)))
 	var vfx_lod := get_vfx_lod_level()
 	var fx_entries: Array = []

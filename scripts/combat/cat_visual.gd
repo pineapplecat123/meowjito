@@ -1025,7 +1025,7 @@ func _brew_ellipse(ci: CanvasItem, center: Vector2, radii: Vector2, color: Color
 	for i in 33:
 		var a := TAU * float(i) / 32.0
 		pts.append(center + Vector2(cos(a), sin(a)) * radii)
-	ci.draw_polyline(pts, color, width, true)
+	ci.draw_polyline(pts, color, width, false)
 
 
 func _draw_brew_effects(ci: CanvasItem) -> void:
@@ -1056,7 +1056,7 @@ func _draw_brew_effects(ci: CanvasItem) -> void:
 				if k % 2 == 1:
 					_brew_star(ci, dp, 4.0, dc)
 				else:
-					ci.draw_circle(dp, 2.5, dc, true, -1.0, true)
+					ci.draw_circle(dp, 2.5, dc, true, -1.0, false)
 
 	if _cup_shake_time >= 0.0 and _spr.has("shaker"):
 		var shaker: Sprite2D = _spr["shaker"]
@@ -1087,7 +1087,7 @@ func _draw_brew_effects(ci: CanvasItem) -> void:
 			if k % 3 == 0:
 				_brew_star(ci, dp2, 5.0, Color(Color("#ffe078"), (1.0 - u2) * 0.95))
 			else:
-				ci.draw_circle(dp2, 2.5, dc2, true, -1.0, true)
+				ci.draw_circle(dp2, 2.5, dc2, true, -1.0, false)
 
 ## ---- Mini blueprint tickets (same 5-rarity palette as the 3-pick cards) ----
 const TICKET_W := 36.0

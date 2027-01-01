@@ -879,19 +879,19 @@ func _pulse_progress(p: Dictionary) -> float:
 func _trace(pts: PackedVector2Array, color: Color, w: float = LINE_W) -> void:
 	if pts.size() < 2:
 		return
-	draw_polyline(pts, color, w, true)
+	draw_polyline(pts, color, w, false)
 
 
 ## PCB solder pad: filled ring with a paper-colored hole; the hole flashes bright when lit.
 func _solder_pad(center: Vector2, ring: Color, lit: float) -> void:
 	var ink := IFUITheme.palette_color("ink", Color("#000000"))
-	draw_circle(center, PAD_OUTER_R + 0.9, ink, true, -1.0, true)
-	draw_circle(center, PAD_OUTER_R, ring, true, -1.0, true)
+	draw_circle(center, PAD_OUTER_R + 0.9, ink, true, -1.0, false)
+	draw_circle(center, PAD_OUTER_R, ring, true, -1.0, false)
 	var hole := _paper()
 	if lit > 0.0:
 		var hot := Color.WHITE if ring.get_luminance() < 0.75 else ring.lightened(0.5)
 		hole = hole.lerp(hot, clampf(lit, 0.0, 1.0))
-	draw_circle(center, PAD_HOLE_R, hole, true, -1.0, true)
+	draw_circle(center, PAD_HOLE_R, hole, true, -1.0, false)
 
 
 func _draw_current_beam(p: Dictionary) -> void:
@@ -912,10 +912,10 @@ func _draw_current_beam(p: Dictionary) -> void:
 		fade = clampf((1.0 - prog) / 0.15, 0.25, 1.0)
 	var glow := col
 	glow.a = 0.32 * fade
-	draw_polyline(seg, glow, LINE_W + 4.0, true)
+	draw_polyline(seg, glow, LINE_W + 4.0, false)
 	var mid := col.lightened(0.35)
 	mid.a = 0.9 * fade
-	draw_polyline(seg, mid, LINE_W + 1.4, true)
+	draw_polyline(seg, mid, LINE_W + 1.4, false)
 	var core := Color.WHITE.lerp(col.lightened(0.6), 0.15)
 	core.a = fade
 	draw_polyline(seg, core, 1.6, false)
@@ -931,7 +931,7 @@ func _draw_ambient(path: PackedVector2Array, color: Color, offset: float) -> voi
 		return
 	var c := color.lerp(Color.WHITE, 0.45)
 	c.a = AMBIENT_ALPHA
-	draw_polyline(seg, c, LINE_W + 0.6, true)
+	draw_polyline(seg, c, LINE_W + 0.6, false)
 
 
 ## Beam flash for a pad: source pads flash at launch, target pads flash on arrival.

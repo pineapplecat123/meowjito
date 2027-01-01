@@ -74,6 +74,7 @@ var _container: TextureRect
 var _viewport: SubViewport
 var _quality_cb: Callable
 var _quality_scale_3d: float = 1.0
+var _quality_max_3d_long_edge: int = 1280
 var _quality_max_blood_decals: int = 48
 var _quality_cloud_detail: int = 2
 var _prev_enemy_idx: int = 0
@@ -354,6 +355,10 @@ func _build_viewport() -> void:
 	_viewport.name = "PerspectiveSubViewport"
 	_viewport.own_world_3d = true
 	_viewport.transparent_bg = false
+	_viewport.msaa_3d = Viewport.MSAA_DISABLED
+	_viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+	_viewport.use_debanding = false
+	_viewport.positional_shadow_atlas_size = 0
 	_viewport.handle_input_locally = false
 	_viewport.msaa_3d = Viewport.MSAA_DISABLED
 	_viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
@@ -441,6 +446,7 @@ func _exit_tree() -> void:
 func _apply_quality_profile(_prof: Variant = null) -> void:
 	var prof := GameSettings.get_quality_profile()
 	_quality_scale_3d = clampf(float(prof.get("scale_3d", 1.0)), 0.5, 1.0)
+	_quality_max_3d_long_edge = maxi(480, int(prof.get("max_3d_long_edge", 1280)))
 	var q_id := str(prof.get("id", "high"))
 	var prof_decals := maxi(4, int(prof.get("max_blood_decals", 48)))
 	_quality_max_blood_decals = maxi(96, prof_decals) if q_id == "high" else prof_decals
@@ -671,9 +677,16 @@ func _sync_viewport_size() -> void:
 	var sz := root_vp.get_visible_rect().size
 	if sz.x <= 0.0 or sz.y <= 0.0:
 		return
+	var tw := sz.x * _quality_scale_3d
+	var th := sz.y * _quality_scale_3d
+	var long_edge := maxf(tw, th)
+	if long_edge > float(_quality_max_3d_long_edge):
+		var shrink := float(_quality_max_3d_long_edge) / long_edge
+		tw *= shrink
+		th *= shrink
 	var target := Vector2i(
-		maxi(64, int(round(sz.x * _quality_scale_3d))),
-		maxi(64, int(round(sz.y * _quality_scale_3d)))
+		maxi(64, int(round(tw))),
+		maxi(64, int(round(th)))
 	)
 	if _viewport.size != target:
 		_viewport.size = target

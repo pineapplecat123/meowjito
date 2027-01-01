@@ -2296,7 +2296,10 @@ func _add_fx(kind: String, pos: Vector2, pos2: Vector2, radius: float, color: Co
 			_vfx_high_lod_sample_counter += 1
 			if (_vfx_high_lod_sample_counter & 1) == 1 and not _fx_list.is_empty():
 				return _fx_list[_fx_list.size() - 1]
-	var max_fx := get_fx_cap()
+	var prof: Dictionary = GameSettings.get_quality_profile()
+	var tier_fx := mini(get_fx_cap(), maxi(1, int(prof.get("max_engine_fx", 10))))
+	var max_fx := tier_fx if _vfx_lod_level == 0 else (maxi(6, int(round(float(tier_fx) * 0.75))) if _vfx_lod_level == 1 else maxi(5, tier_fx / 2))
+	max_fx = mini(max_fx, tier_fx)
 	while _fx_list.size() >= max_fx:
 		_fx_list.pop_front()
 	var entry := {
@@ -2380,8 +2383,8 @@ func _draw_lightning_arc(a: Vector2, b: Vector2, col: Color, width: float, t: fl
 	var glow := Color(1.0, 0.72, 0.05, alpha * 0.42)
 	var main_c := Color(col.r, col.g, col.b, alpha * 0.96)
 	var core_c := Color(1.0, 0.99, 0.88, alpha)
-	draw_polyline(pts, glow, w * 2.4, true)
-	draw_polyline(pts, main_c, w, true)
+	draw_polyline(pts, glow, w * 2.4, false)
+	draw_polyline(pts, main_c, w, false)
 	draw_polyline(pts, core_c, maxf(1.0, w * 0.45), true)
 	# 1-2 forked thin branches crawling off middle vertices
 	var branch_count := 2 if segs >= 5 else 1

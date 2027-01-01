@@ -586,7 +586,7 @@ func _draw() -> void:
 	# Rim.
 	var closed := PackedVector2Array(smooth)
 	closed.append(smooth[0])
-	draw_polyline(closed, rim_color, 6.5, true)
+	draw_polyline(closed, rim_color, 6.5, false)
 	# Highlight blob near upper-left of body.
 	var hi_c := c + Vector2(-rest_radius * 0.18, -rest_radius * 0.28)
 	var hi := _scaled_about(smooth, c, 0.38)

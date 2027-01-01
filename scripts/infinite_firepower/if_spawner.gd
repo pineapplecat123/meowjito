@@ -343,4 +343,4 @@ class _EliteHalo extends Node2D:
 		var fill := halo_color
 		fill.a = 0.22
 		draw_circle(Vector2.ZERO, halo_radius * pulse, fill)
-		draw_arc(Vector2.ZERO, halo_radius * pulse, 0.0, TAU, 28, halo_color, 3.0, true)
+		draw_arc(Vector2.ZERO, halo_radius * pulse, 0.0, TAU, 28, halo_color, 3.0, false)

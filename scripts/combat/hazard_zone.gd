@@ -143,10 +143,10 @@ func _draw() -> void:
 		var mid_r := (inner_radius + radius) * 0.5
 		var band_w := maxf(6.0, radius - inner_radius)
 		var c := Color(tint.r, tint.g, tint.b, tint.a * fade)
-		draw_arc(Vector2.ZERO, mid_r, start_a, end_a, 44, c, band_w, true)
+		draw_arc(Vector2.ZERO, mid_r, start_a, end_a, 44, c, band_w, false)
 		var edge := Color(1.0, 0.65, 0.2, 0.85 * fade)
-		draw_arc(Vector2.ZERO, radius, start_a, end_a, 44, edge, 3.0, true)
-		draw_arc(Vector2.ZERO, inner_radius, start_a, end_a, 36, edge, 2.5, true)
+		draw_arc(Vector2.ZERO, radius, start_a, end_a, 44, edge, 3.0, false)
+		draw_arc(Vector2.ZERO, inner_radius, start_a, end_a, 36, edge, 2.5, false)
 		# 安全缺口辅助虚线提示
 		var gap_dir := Vector2.from_angle(gap_angle_rad)
 		draw_line(gap_dir * inner_radius, gap_dir * radius, Color(0.4, 0.95, 0.6, 0.45 * fade), 2.0)
@@ -155,7 +155,7 @@ func _draw() -> void:
 	var c := Color(tint.r, tint.g, tint.b, tint.a * fade)
 	draw_circle(Vector2.ZERO, radius * pulse, c)
 	var border := Color(tint.r, tint.g, tint.b, minf(0.95, (tint.a + 0.35) * fade))
-	draw_arc(Vector2.ZERO, radius * pulse, 0.0, TAU, 36, border, 2.5, true)
+	draw_arc(Vector2.ZERO, radius * pulse, 0.0, TAU, 36, border, 2.5, false)
 	if kind == "fire_pool":
 		draw_circle(Vector2.ZERO, radius * 0.58 * pulse, Color(1.0, 0.72, 0.2, 0.35 * fade))
 	else:

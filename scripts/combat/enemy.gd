@@ -1473,7 +1473,7 @@ func _draw() -> void:
 	# 3. 身体主轮廓（按挤压形变缩放）
 	draw_set_transform(Vector2.ZERO, 0.0, _body_squash)
 	draw_circle(Vector2.ZERO, r, fill_c)
-	draw_arc(Vector2.ZERO, r, 0.0, TAU, 32, outline_c, 2.5, true)
+	draw_arc(Vector2.ZERO, r, 0.0, TAU, 32, outline_c, 2.5, false)
 	draw_circle(Vector2(-r * 0.28, -r * 0.3), r * 0.26, Color(1.0, 1.0, 1.0, 0.24))
 
 	# 4. 阵营与原型特征轮廓
@@ -1552,7 +1552,7 @@ func _draw() -> void:
 		elif btype == "shell_guard" and not is_shell_guard_active():
 			shield_c = Color(0.75, 0.82, 0.88, 0.35)
 		var w := 5.0 if is_shell_guard_active() else 2.5
-		draw_arc(Vector2.ZERO, r + 4.0, f_ang - half_a, f_ang + half_a, 24, shield_c, w, true)
+		draw_arc(Vector2.ZERO, r + 4.0, f_ang - half_a, f_ang + half_a, 24, shield_c, w, false)
 
 	# 6. 抱酒视觉
 	if carrying_bottle:

@@ -142,6 +142,8 @@ var _rng := RandomNumberGenerator.new()
 var _quality_rev: int = -1
 var _max_scorch_marks: int = MAX_SCORCH_MARKS
 var _max_hit_fx: int = MAX_HIT_FX
+var _max_draw_calls: int = 300
+var last_draw_call_estimate: int = 0
 var _max_oil_drips: int = MAX_OIL_DRIPS
 
 var last_draw_stats: Dictionary = {
@@ -173,6 +175,7 @@ func _sync_quality_caps() -> void:
 	var prof := GameSettings.get_quality_profile()
 	_max_scorch_marks = maxi(4, int(prof.get("max_scorch_marks", MAX_SCORCH_MARKS)))
 	_max_hit_fx = maxi(6, int(prof.get("max_hit_fx", MAX_HIT_FX)))
+	_max_draw_calls = clampi(int(prof.get("max_vfx_draw_calls", 300)), 80, 300)
 	var q := str(prof.get("id", "high"))
 	_max_oil_drips = MAX_OIL_DRIPS if q == "high" else (32 if q == "standard" else 18)
 	while _scorch_marks.size() > _max_scorch_marks:
@@ -560,9 +563,12 @@ func clear_entries() -> void:
 
 
 func _draw() -> void:
+	last_draw_call_estimate = 0
 	if _entries.is_empty() and _oil_drips.is_empty() and _hit_fx.is_empty() and _scorch_marks.is_empty():
 		return
 	var ink_col := IFUITheme.palette_color("ink", INK)
+	var dc_budget := _max_draw_calls
+	var dc_used := 0
 
 	# 0. Persistent charred ground scorch marks from timed-bomb explosions
 	if not _scorch_marks.is_empty():
@@ -572,8 +578,11 @@ func _draw() -> void:
 	if not _oil_drips.is_empty():
 		_draw_oil_drips(ink_col)
 
-	# 2. Per-bullet batched overlays
+	# 2. Per-bullet batched overlays (hard-capped to <= 300/220/140 draw calls per frame for mobile 60-120fps)
+	dc_used += _scorch_marks.size() * 6 + _oil_drips.size() * 2 + _hit_fx.size() * 8
 	for e_var in _entries:
+		if dc_used >= dc_budget:
+			break
 		var e: Dictionary = e_var
 		var pos: Vector2 = e["pos"]
 		var dir: Vector2 = e["dir"]
@@ -619,9 +628,16 @@ func _draw() -> void:
 		if dm != 0:
 			_draw_deco_channel(pos, dir, r, dm, alpha, phase, ink_col)
 
+		var est := 0
+		if fm != 0: est += 6
+		if bm != 0: est += (5 if _lod_level >= 1 else 9)
+		if sm != 0: est += 4
+		if dm != 0: est += (4 if _lod_level >= 1 else 8)
+		dc_used += maxi(2, est)
 	# 3. Pooled enemy-hit elemental FX (fire burn, poison splash/bubbles, ice burst, fragile bleed, bomb explosion)
 	if not _hit_fx.is_empty():
 		_draw_hit_fx_pool(ink_col)
+	last_draw_call_estimate = mini(dc_used, dc_budget)
 
 
 

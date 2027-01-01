@@ -35,6 +35,9 @@ const QUALITY_PROFILES := {
 		"max_hit_fx": 36,
 		"cloud_detail": 2,
 		"wire_idle_hz": 30.0,
+		"max_engine_fx": 24,
+		"max_vfx_draw_calls": 300,
+		"max_3d_long_edge": 1280,
 		"max_fps": TARGET_MAX_FPS,
 	},
 	"standard": {
@@ -49,6 +52,9 @@ const QUALITY_PROFILES := {
 		"max_hit_fx": 24,
 		"cloud_detail": 1,
 		"wire_idle_hz": 12.0,
+		"max_engine_fx": 14,
+		"max_vfx_draw_calls": 220,
+		"max_3d_long_edge": 960,
 		"max_fps": TARGET_MAX_FPS,
 	},
 	"smooth": {
@@ -63,6 +69,9 @@ const QUALITY_PROFILES := {
 		"max_hit_fx": 14,
 		"cloud_detail": 0,
 		"wire_idle_hz": 0.0,
+		"max_engine_fx": 8,
+		"max_vfx_draw_calls": 140,
+		"max_3d_long_edge": 720,
 		"max_fps": TARGET_MAX_FPS,
 	},
 }

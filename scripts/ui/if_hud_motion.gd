@@ -967,7 +967,7 @@ func _ellipse(center: Vector2, radii: Vector2, color: Color, width: float) -> vo
 		var a := TAU * float(i) / 40.0
 		pts.append(center + Vector2(cos(a) * radii.x, sin(a) * radii.y))
 	draw_polyline(pts, _alpha(color, 0.25), width * 3.0, true)
-	draw_polyline(pts, color, width, true)
+	draw_polyline(pts, color, width, false)
 
 
 func _glow_line(points: PackedVector2Array, color: Color, width: float) -> void:
@@ -976,7 +976,7 @@ func _glow_line(points: PackedVector2Array, color: Color, width: float) -> void:
 	var u := _u()
 	draw_polyline(points, _alpha(color, 0.16), (width + 7.0) * u, true)
 	draw_polyline(points, _alpha(color, 0.35), 5.0 * u, true)
-	draw_polyline(points, color, width * u, true)
+	draw_polyline(points, color, width * u, false)
 
 
 func _draw() -> void:
