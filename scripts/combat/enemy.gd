@@ -83,6 +83,7 @@ const DMG_POPUP_CULL_MARGIN_PX := 80.0
 static var popup_alloc_count: int = 0
 static var popup_coalesced_count: int = 0
 static var popup_culled_count: int = 0
+static var suppress_2d_draw: bool = false
 
 class _DamagePopupPool extends Node:
 	var labels: Array[Label] = []
@@ -94,6 +95,9 @@ class _DamagePopupPool extends Node:
 	var drifts: PackedVector2Array = PackedVector2Array()
 	var next_slot: int = 0
 	var active_count: int = 0
+	var _frame_id: int = -1
+	var _updates_this_frame: int = 0
+	const MAX_UPDATES_PER_FRAME := 4
 
 	func _ready() -> void:
 		set_process(false)
@@ -128,6 +132,20 @@ class _DamagePopupPool extends Node:
 		return labels[idx]
 
 	func show_popup(enemy_oid: int, amount: float, start_pos: Vector2, drift: Vector2) -> void:
+		var now_us := Time.get_ticks_usec()
+		if now_us - _frame_id >= 14000:
+			_frame_id = now_us
+			_updates_this_frame = 0
+		if _updates_this_frame >= MAX_UPDATES_PER_FRAME:
+			# Still coalesce amount silently if slot exists, avoid HarfBuzz Label.text reshapes
+			for i in range(labels.size()):
+				if active[i] == 1 and owner_ids[i] == enemy_oid and ages[i] <= Enemy.DMG_POPUP_COALESCE_WINDOW:
+					amounts[i] += amount
+					Enemy.popup_coalesced_count += 1
+					return
+			Enemy.popup_culled_count += 1
+			return
+		_updates_this_frame += 1
 		for i in range(labels.size()):
 			if active[i] == 1 and owner_ids[i] == enemy_oid and ages[i] <= Enemy.DMG_POPUP_COALESCE_WINDOW:
 				amounts[i] += amount
@@ -596,7 +614,8 @@ func _physics_process(delta: float) -> void:
 		_tick_catalog_behavior(btype, delta, spd)
 	if _alive:
 		_try_contact_damage()
-		queue_redraw()
+		if not suppress_2d_draw:
+			queue_redraw()
 
 
 func _tick_default_chase(spd: float) -> void:
@@ -1218,7 +1237,9 @@ func _tick_hp_bar(delta: float) -> void:
 
 
 func _show_hp_bar(hp_before: float = -1.0) -> void:
-	if not _alive:
+	if not _alive or suppress_2d_draw:
+		if _hp_bar != null and is_instance_valid(_hp_bar):
+			_hp_bar.visible = false
 		return
 	if _hp_bar == null or not is_instance_valid(_hp_bar):
 		_hp_bar = _HpBar.new()
@@ -1449,6 +1470,8 @@ func _refresh_charm_visual() -> void:
 
 
 func _draw() -> void:
+	if suppress_2d_draw:
+		return
 	var btype := behavior_type()
 	var base_c := _base_display_color()
 	var fill_c := base_c.lerp(Color.WHITE, _hit_flash * 0.75)

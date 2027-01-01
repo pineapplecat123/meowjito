@@ -434,6 +434,7 @@ func _build_ground() -> void:
 
 
 func _exit_tree() -> void:
+	Enemy.suppress_2d_draw = false
 	if _palette_cb.is_valid():
 		ThemePalette.disconnect_changed(_palette_cb)
 	if _quality_cb.is_valid():
@@ -649,6 +650,8 @@ func _build_dynamic_roots() -> void:
 
 func _process(delta: float) -> void:
 	var t0 := Time.get_ticks_usec()
+	if not Enemy.suppress_2d_draw:
+		Enemy.suppress_2d_draw = true
 	_sync_viewport_size()
 	_sync_palette()
 	var sim_delta := _step_hitstop_and_shake(delta)
@@ -664,6 +667,7 @@ func _process(delta: float) -> void:
 	_sync_turrets()
 	_sync_pickups_and_drops()
 	_sync_bullets()
+	_anim_frame += 1
 	if cloud_effect_enabled:
 		_cloud_time += delta
 		_sync_clouds(delta)
@@ -1128,7 +1132,7 @@ func _sync_enemies(delta: float = 0.0) -> void:
 			if not spr.visible:
 				spr.visible = true
 			var eid := e.enemy_id
-			var is_elite := EnemyStageVisuals.is_enemy_elite(e)
+			var is_elite := bool(e.get_meta("is_elite", false)) or e.tier == "elite"
 			var is_asleep := e.asleep
 			var mod := Color.WHITE
 			var base_s := 1.0
@@ -1152,7 +1156,8 @@ func _sync_enemies(delta: float = 0.0) -> void:
 					spr.flip_h = false
 				mod = Enemy.CHARM_TINT if e.is_charmed() else e.color
 			spr.scale = Vector3(base_s, base_s, 1.0)
-			spr.offset = base_off
+			if spr.offset != base_off:
+				spr.offset = base_off
 			vis.shadow.visible = true
 			vis.shadow.global_position = Vector3(pos.x, 0.022, pos.z)
 			var sh_s := (r * 2.1) * WORLD_SCALE
@@ -1228,7 +1233,8 @@ func _sync_enemies(delta: float = 0.0) -> void:
 		_mm_enemy_elite_ring.multimesh.visible_instance_count = er_idx
 		_mm_enemy_elite_ring.visible = er_idx > 0
 	_prev_enemy_idx = idx
-	_prune_enemy_anim()
+	if (_anim_frame % 30) == 0:
+		_prune_enemy_anim()
 	_scan_dead_enemies_for_burst()
 	_dead_scanned_frame = Engine.get_process_frames()
 
@@ -1242,6 +1248,10 @@ var _enemy_anim: Dictionary = {}
 var _enemy_hit_fx: Dictionary = {}
 var _enemy_hit_seen_seq: Dictionary = {}
 var _hit_fx_serial: int = 0
+var _hit_fx_budget_us: int = 0
+var _hit_fx_events_window: int = 0
+const MAX_HIT_FX_EVENTS_PER_FRAME := 8
+const MAX_HIT_PARTICLES_PER_FRAME := 4
 var _anim_frame: int = 0
 var _burst_done: Dictionary = {}
 
@@ -1260,41 +1270,108 @@ func _enemy_is_moving(e: Enemy, st: Dictionary) -> bool:
 
 func _apply_enemy_locomotion(vis: EnemyVis3D, e: Enemy, eid: String, is_elite: bool, asleep: bool, r: float, pos: Vector3, sh_s: float, delta: float) -> void:
 	var id := e.get_instance_id()
-	var st: Dictionary = _enemy_anim.get(id, {})
-	if st.is_empty():
-		st = {"phase": float(id % 97) / 97.0 * PI, "last_pos": e.global_position, "watched": false}
-		_enemy_anim[id] = st
-	if not bool(st["watched"]):
-		st["watched"] = true
+	var st: Variant = _enemy_anim.get(id, null)
+	var st_d: Dictionary
+	if st == null:
+		var arch := EnemyMotionFx.archetype_for(eid, e.tier, is_elite)
+		var prof: Dictionary = EnemyMotionFx.PROFILES[arch]
+		st_d = {
+			"phase": float(id % 97) / 97.0 * PI,
+			"last_pos": e.global_position,
+			"watched": true,
+			"seen_frame": _anim_frame,
+			"phase_spd": EnemyMotionFx.phase_speed(eid, e.tier, is_elite),
+			"is_float": bool(prof["float"]),
+			"freq": float(prof["freq"]),
+			"hop_px": float(prof["hop_px"]),
+			"air_s": float(prof["air_stretch"]),
+			"land_sq": float(prof["land_squash"]),
+			"sway_amp": float(prof["sway"]),
+			"sh_shrink": float(prof["shadow_shrink"]),
+			"sh_fade": float(prof["shadow_fade"]),
+			"id_ph": EnemyMotionFx._id_phase(eid),
+		}
+		_enemy_anim[id] = st_d
 		_watch_enemy_death(e)
-	var moving := _enemy_is_moving(e, st)
-	st["last_pos"] = e.global_position
-	st["seen_frame"] = _anim_frame
-	var tier := e.tier
+	else:
+		st_d = st as Dictionary
+	var cur_pos := e.global_position
+	var moving := false
+	if not e.immobile and not e.is_frozen():
+		if e.velocity.length_squared() > 36.0:
+			moving = true
+		else:
+			var lp: Vector2 = st_d["last_pos"]
+			if cur_pos.distance_squared_to(lp) > 0.000576:
+				moving = true
+	st_d["last_pos"] = cur_pos
+	st_d["seen_frame"] = _anim_frame
+	var phase: float = float(st_d["phase"])
 	if moving and not asleep:
-		st["phase"] = float(st["phase"]) + delta * EnemyMotionFx.phase_speed(eid, tier, is_elite)
-	var pose := EnemyMotionFx.locomotion_pose(eid, tier, is_elite, moving, asleep, float(st["phase"]), _anim_time)
-	var sx := float(pose["sx"])
-	var sy := float(pose["sy"])
+		phase += delta * float(st_d["phase_spd"])
+		st_d["phase"] = phase
+	# Zero-allocation inline scalar locomotion pose (identical math to EnemyMotionFx.locomotion_pose)
+	var lift_px := 0.0
+	var sx := 1.0
+	var sy := 1.0
+	var sway := 0.0
+	var sh_scale := 1.0
+	var sh_alpha := 1.0
+	var is_float: bool = bool(st_d["is_float"])
+	if asleep or not moving:
+		var b := sin(_anim_time * TAU * EnemyMotionFx.IDLE_BREATH_HZ + float(st_d["id_ph"]))
+		var amp := EnemyMotionFx.IDLE_BREATH_AMP * (0.6 if asleep else 1.0)
+		sy = 1.0 + amp * b
+		sx = 1.0 - amp * 0.6 * b
+		if is_float and not asleep:
+			var fb := 0.5 + 0.5 * sin(_anim_time * TAU * float(st_d["freq"]) + float(st_d["id_ph"]))
+			var fh := 0.35 + 0.3 * fb
+			lift_px = float(st_d["hop_px"]) * fh
+			sh_scale = 1.0 - float(st_d["sh_shrink"]) * fh
+			sh_alpha = 1.0 - float(st_d["sh_fade"]) * fh
+	else:
+		var h := 0.0
+		if is_float:
+			var s := sin(phase)
+			h = 0.55 + 0.45 * s
+			sy = 1.0 + float(st_d["air_s"]) * s
+			sx = 1.0 - float(st_d["air_s"]) * 0.7 * s
+			sway = float(st_d["sway_amp"]) * sin(phase * 0.5)
+		else:
+			h = absf(sin(phase))
+			var air := float(st_d["air_s"]) * h
+			var omh := 1.0 - h
+			var omh2 := omh * omh
+			var land := omh2 * omh2 * omh
+			var sq := float(st_d["land_sq"]) * land
+			sy = (1.0 + air) * (1.0 - sq)
+			sx = (1.0 - air * 0.8) * (1.0 + sq)
+			sway = float(st_d["sway_amp"]) * sin(phase)
+		lift_px = float(st_d["hop_px"]) * h
+		sh_scale = 1.0 - float(st_d["sh_shrink"]) * h
+		sh_alpha = 1.0 - float(st_d["sh_fade"]) * h
 	var spr := vis.sprite
 	var base := spr.scale
 	spr.scale = Vector3(base.x * sx, base.y * sy, 1.0)
-	spr.global_position = Vector3(pos.x, float(pose["lift_px"]) * WORLD_SCALE, pos.z)
-	var sway := float(pose["rot"])
-	spr.rotation.z = sway
+	spr.position = Vector3(pos.x, lift_px * WORLD_SCALE, pos.z)
+	if absf(spr.rotation.z - sway) > 0.0005:
+		spr.rotation.z = sway
 	if absf(sway) > 0.001:
 		var off := spr.offset
 		var sway_px := sin(sway) * float(spr.texture.get_height() if spr.texture != null else 64) * 0.35
 		spr.offset = Vector2(off.x + sway_px, off.y)
-	var ss := sh_s * float(pose["shadow_scale"])
+	var ss := sh_s * sh_scale
 	vis.shadow.scale = Vector3(ss, 1.0, ss)
-	vis.shadow.alpha = 0.55 * float(pose["shadow_alpha"])
+	vis.shadow.alpha = 0.55 * sh_alpha
 
 
 func _apply_enemy_hit_feedback(vis: EnemyVis3D, e: Enemy, mod: Color, delta: float) -> void:
 	var id := e.get_instance_id()
 	var seq: int = e._hit_seq
-	var st: Dictionary = _enemy_hit_fx.get(id, {})
+	var st_v: Variant = _enemy_hit_fx.get(id, null)
+	if seq == 0 and st_v == null and vis.last_invert_init and vis.last_tex == vis.sprite.texture and vis.last_mod == mod and vis.last_flash_amt <= 0.001:
+		return
+	var st: Dictionary = (st_v as Dictionary) if st_v != null else {}
 	if seq > 0 and seq > int(_enemy_hit_seen_seq.get(id, 0)):
 		_record_enemy_hit(e, e.last_hit_dir, e.last_hit_armored)
 		st = _enemy_hit_fx.get(id, {})
@@ -1337,7 +1414,6 @@ func _apply_enemy_hit_feedback(vis: EnemyVis3D, e: Enemy, mod: Color, delta: flo
 
 
 func _prune_enemy_anim() -> void:
-	_anim_frame += 1
 	if _enemy_anim.size() > 400:
 		for k in _enemy_anim.keys():
 			if int((_enemy_anim[k] as Dictionary).get("seen_frame", -10)) < _anim_frame - 3:
@@ -1695,20 +1771,33 @@ func _on_stage_enemy_damaged(e: Enemy, _amount: float, hit_dir: Vector2, armor_r
 
 func _record_enemy_hit(e: Enemy, hit_dir: Vector2, armor_reduced: bool) -> void:
 	var id := e.get_instance_id()
+	var seq := e._hit_seq
+	_enemy_hit_seen_seq[id] = seq
+	var now_us := Time.get_ticks_usec()
+	if now_us - _hit_fx_budget_us >= 14000:
+		_hit_fx_budget_us = now_us
+		_hit_fx_events_window = 0
+	_hit_fx_events_window += 1
+	if _hit_fx_events_window > MAX_HIT_FX_EVENTS_PER_FRAME:
+		return
+	var px := e.global_position.x * WORLD_SCALE
+	var pz := e.global_position.y * WORLD_SCALE
+	if not _is_pos_3d_visible_fast(px, pz, 0.8):
+		return
 	var dir := hit_dir.normalized() if hit_dir.length_squared() > 0.0001 else Vector2.RIGHT
 	_hit_fx_serial += 1
-	var seq := int(e.get("_hit_seq"))
-	_enemy_hit_seen_seq[id] = seq
 	_enemy_hit_fx[id] = {
 		"age": 0.0,
 		"dir": dir,
 		"seed": _hit_fx_serial,
 		"seq": seq,
 	}
-	_trigger_camera_kick(dir)
-	var eid := EnemyStageVisuals.enemy_visual_id(e)
-	var btype := str(e.behavior_type()) if e.has_method("behavior_type") else ""
-	var is_armored := armor_reduced or EnemyMotionFx.is_armored_enemy(eid, btype)
+	if _hit_fx_events_window == 1:
+		_trigger_camera_kick(dir)
+	if _hit_fx_events_window > MAX_HIT_PARTICLES_PER_FRAME:
+		return
+	var eid := e.enemy_id
+	var is_armored := armor_reduced or EnemyMotionFx.is_armored_enemy(eid, e.behavior_type())
 	var r := maxf(10.0, e.radius)
 	var impact_2d := e.global_position - dir * (r * 0.40)
 	var impact_3d := Vector3(impact_2d.x * WORLD_SCALE, r * 1.15 * WORLD_SCALE, impact_2d.y * WORLD_SCALE)
@@ -3088,15 +3177,19 @@ func _sync_clouds(delta: float) -> void:
 		var half_w_px := (depth_3d * half_tan_v * aspect) / WORLD_SCALE + CLOUD_COL_SPACING * 0.75
 		var col_min := int(floor((_cam_world.x - half_w_px) / CLOUD_COL_SPACING)) - 1
 		var col_max := int(ceil((_cam_world.x + half_w_px) / CLOUD_COL_SPACING))
+		var row_slice := (posmod(row, 4) == (_anim_frame & 3))
 		for col in range(col_min, col_max + 1):
 			var key := _cell_key(row, col)
 			needed[key] = true
+			var is_new := not _cloud_active.has(key)
 			var slot := _acquire_cloud_slot(key, row, col)
+			if not row_slice and not is_new:
+				continue
 
 			var target_press := 0.0
 			if dent_count > 0:
 				target_press = _eval_cloud_press(slot.world, slot.base_y, dents)
-			slot.press = lerpf(slot.press, target_press, press_k)
+			slot.press = lerpf(slot.press, target_press, minf(1.0, press_k * 4.0))
 
 			var drift := sin(_cloud_time * 0.52 + slot.phase) * 0.045
 			var bob := sin(_cloud_time * 0.88 + slot.phase * 1.3) * 0.014
@@ -3105,8 +3198,9 @@ func _sync_clouds(delta: float) -> void:
 			var y_pos := maxf(-0.18, bob - slot.press * CLOUD_PRESS_SINK) - _cloud_sea_sink()
 
 			var spr := slot.sprite
-			spr.visible = true
-			spr.global_position = Vector3(slot.world.x * WORLD_SCALE + drift, y_pos, slot.base_y * WORLD_SCALE)
+			if not spr.visible:
+				spr.visible = true
+			spr.position = Vector3(slot.world.x * WORLD_SCALE + drift, y_pos, slot.base_y * WORLD_SCALE)
 			spr.scale = Vector3(sx, sy, 1.0)
 			# Subtle row-to-row shading variation + gentle press darkening for lush volume
 			var shade := 1.0 - slot.press * 0.10
