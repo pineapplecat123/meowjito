@@ -208,7 +208,7 @@ func _sync_field(delta: float) -> void:
 	var dt := clampf(delta, 0.0, 0.05)
 	_merge_cooldown = maxf(_merge_cooldown - dt, 0.0)
 
-	var high_density := bullets.size() > 28
+	var high_density: bool = bullets.size() > 28
 	var soft_budget := MAX_BULLETS if high_density else bullets.size()
 	var soft_used := 0
 	for b in bullets:
@@ -2566,7 +2566,9 @@ func _ensure_overlay() -> void:
 	_ov_root.name = "OverlayRoot"
 	_ov_layer.add_child(_ov_root)
 	var bbc := BackBufferCopy.new()
-	bbc.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT
+	bbc.name = "OverlayBackBufferCopy"
+	bbc.copy_mode = BackBufferCopy.COPY_MODE_DISABLED if low_cost_mode else BackBufferCopy.COPY_MODE_VIEWPORT
+	bbc.visible = not low_cost_mode
 	_ov_root.add_child(bbc)
 	_ov_mat = _make_overlay_material(_mat)
 	_ov_rect = _make_overlay_rect(_ov_mat)
@@ -3123,7 +3125,20 @@ class _OverlaySplashFx extends Node2D:
 		_draw_fx_tethers()
 		_draw_fx_auras()
 		_draw_enemy_projectiles()
+		var ring_cap := 4 if GameSettings.get_quality() == "smooth" else (6 if GameSettings.get_quality() == "standard" else 10)
+		var ring_drawn := 0
+		var ring_vr := get_viewport_rect().grow(96.0)
+		var ring_cull := ring_vr.size.x > 64.0
+		var high_density: bool = field._splash_rings.size() > 4
 		for r in field._splash_rings:
+			if ring_drawn >= ring_cap:
+				break
+			var c: Vector2 = r["pos"]
+			if ring_cull:
+				var cpr: Dictionary = field.project_world_to_overlay(c)
+				if not bool(cpr["ok"]) or not ring_vr.has_point(cpr["screen"]):
+					continue
+			ring_drawn += 1
 			var t: float = clampf(float(r["age"]) / float(r["life"]), 0.0, 1.0)
 			var e := 1.0 - pow(1.0 - t, 2.2)
 			var rad: float = lerpf(float(r["r0"]), float(r["r1"]), e)
@@ -3132,18 +3147,20 @@ class _OverlaySplashFx extends Node2D:
 			var bright := Color(lerpf(col.r, 0.85, 0.6), lerpf(col.g, 0.97, 0.6), lerpf(col.b, 1.0, 0.6), a)
 			var faint := Color(col.r, col.g, col.b, a * 0.45)
 			var faint2 := Color(col.r, col.g, col.b, a * 0.4)
-			var c: Vector2 = r["pos"]
 			var wdt := lerpf(4.0, 1.2, t)
 			var j: Transform2D = field.overlay_jacobian(c)
 			var wscale := sqrt(absf(j.x.x * j.y.y - j.y.x * j.x.y))
 			wdt *= maxf(wscale, 0.05)
+			var segs := 20 if high_density else 32
 			if bool(r["wall"]):
 				var a0: float = (r["wn"] as Vector2).angle()
-				_arc(c, rad, a0 - PI * 0.5, a0 + PI * 0.5, 28, bright, wdt)
-				_arc(c, rad * 0.82, a0 - PI * 0.42, a0 + PI * 0.42, 24, faint, wdt * 0.8)
+				_arc(c, rad, a0 - PI * 0.5, a0 + PI * 0.5, segs, bright, wdt)
+				if not high_density:
+					_arc(c, rad * 0.82, a0 - PI * 0.42, a0 + PI * 0.42, 20, faint, wdt * 0.8)
 			else:
-				_arc(c, rad, 0.0, TAU, 40, bright, wdt)
-				_arc(c, rad * 0.84, 0.0, TAU, 36, faint2, wdt * 0.8)
+				_arc(c, rad, 0.0, TAU, segs, bright, wdt)
+				if not high_density:
+					_arc(c, rad * 0.84, 0.0, TAU, 24, faint2, wdt * 0.8)
 
 	func _arc(c: Vector2, rad: float, a0: float, a1: float, n: int, col: Color, wdt: float) -> void:
 		var pts := PackedVector2Array()
@@ -3182,7 +3199,12 @@ class _OverlaySplashFx extends Node2D:
 	func _draw_fx_auras() -> void:
 		var fx_alpha: float = float(field._last_density_lod.get("fx_alpha", 1.0))
 		var t_now: float = float(field._fx_time)
+		var aura_max := 6 if GameSettings.get_quality() == "smooth" else (10 if GameSettings.get_quality() == "standard" else 16)
+		var aura_i := 0
 		for entry in field._overlay_fx_auras:
+			if aura_i >= aura_max:
+				break
+			aura_i += 1
 			var sp: Vector2 = entry["screen"]
 			var sr: float = maxf(float(entry["screen_r"]), 4.0)
 			var wp: Vector2 = entry["world"]
@@ -3509,8 +3531,19 @@ func _ensure_fx_batch_overlay() -> BulletFxBatchLayer:
 		_fx_batch_ov = FxBatchLayer.new()
 		_fx_batch_ov.name = "BulletFxBatchOverlay"
 		_fx_batch_ov.z_index = 2
+		_fx_batch_ov.set_world_projector(Callable(self, "_project_world_fx_point"))
 		_ov_root.add_child(_fx_batch_ov)
 	return _fx_batch_ov
+
+
+func _project_world_fx_point(world_pos: Vector2) -> Dictionary:
+	var pr := project_world_to_overlay(world_pos)
+	if not bool(pr["ok"]):
+		return {"ok": false}
+	var scr: Vector2 = pr["screen"]
+	var scr2 := _fast_project_screen(world_pos + Vector2(10.0, 0.0))
+	var sc := clampf(scr.distance_to(scr2) * 0.1, 0.45, 2.2) if is_finite(scr2.x) else 1.0
+	return {"ok": true, "screen": scr, "scale": sc}
 
 
 func get_fx_batch_layer_2d() -> BulletFxBatchLayer:
@@ -3529,12 +3562,8 @@ func spawn_enemy_hit_fx(world_pos: Vector2, fx_flags: int, bullet_dir: Vector2 =
 		return
 	var d := bullet_dir.normalized() if bullet_dir.length_squared() > 0.0001 else Vector2.RIGHT
 	if perspective_overlay_active() and _ov_root != null and is_instance_valid(_ov_root):
-		var pr := project_world_to_overlay(world_pos)
-		if bool(pr["ok"]):
-			var j := overlay_jacobian(world_pos)
-			var scr_scale := sqrt(absf(j.x.x * j.y.y - j.y.x * j.x.y))
-			var sdir := _screen_dir(j, d)
-			_ensure_fx_batch_overlay().spawn_hit_fx(pr["screen"], masked, sdir, scr_scale)
+		# 存世界坐标，每帧在 BulletFxBatchOverlay._draw() 中实时重投影，so FX stay pinned to map when camera moves
+		_ensure_fx_batch_overlay().spawn_hit_fx(world_pos, masked, d, 1.0)
 		return
 	_ensure_fx_batch_2d().spawn_hit_fx(to_local(world_pos), masked, d, 1.0)
 
@@ -4361,6 +4390,9 @@ func _update_overlay_low_cost() -> void:
 		items.append(_lc_bullet_item(b, scr, sdir.angle(), screen_r, op, fx, cocktail))
 		var entry := _build_fx_batch_entry(b, scr, sdir, screen_r, op, fx, cocktail)
 		if not entry.is_empty():
+			entry["world_pos"] = wp
+			entry["world_dir"] = dir
+			entry["world_radius"] = vis_r
 			fx_entries.append(entry)
 		overlay_bullets.append({"screen": scr, "radius": screen_r, "nose": sdir,
 			"id": bid, "world": wp, "fx": fx, "low_cost": true})
@@ -4396,6 +4428,11 @@ func _update_overlay_low_cost() -> void:
 		_ensure_fx_batch_overlay().set_entries(fx_entries, vfx_lod, _fx_time)
 	elif _fx_batch_ov != null and is_instance_valid(_fx_batch_ov):
 		_fx_batch_ov.clear_entries()
+	if _ov_root != null:
+		var bbc_n := _ov_root.get_node_or_null("OverlayBackBufferCopy") as BackBufferCopy
+		if bbc_n != null and bbc_n.visible:
+			bbc_n.copy_mode = BackBufferCopy.COPY_MODE_DISABLED
+			bbc_n.visible = false
 	if _ov_rect != null:
 		_ov_rect.visible = false
 		_ov_mat.set_shader_parameter("bullet_count", 0)

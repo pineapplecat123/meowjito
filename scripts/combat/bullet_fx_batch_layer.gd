@@ -143,6 +143,7 @@ var _quality_rev: int = -1
 var _max_scorch_marks: int = MAX_SCORCH_MARKS
 var _max_hit_fx: int = MAX_HIT_FX
 var _max_draw_calls: int = 300
+var _world_projector: Callable = Callable()
 var last_draw_call_estimate: int = 0
 var _max_oil_drips: int = MAX_OIL_DRIPS
 
@@ -165,6 +166,32 @@ var last_draw_stats: Dictionary = {
 func _init() -> void:
 	_rng.seed = 20261230
 	_sync_quality_caps()
+
+
+func set_world_projector(proj: Callable) -> void:
+	_world_projector = proj
+
+
+func uses_world_space() -> bool:
+	return _world_projector.is_valid()
+
+
+func _resolve_draw_point(pos: Vector2, base_scale: float, cull_on: bool, cull_rect: Rect2) -> Dictionary:
+	if _world_projector.is_valid():
+		var pr: Variant = _world_projector.call(pos)
+		if pr is Dictionary and bool((pr as Dictionary).get("ok", false)):
+			var scr: Vector2 = (pr as Dictionary)["screen"]
+			if cull_on and not cull_rect.has_point(scr):
+				return {"ok": false}
+			return {
+				"ok": true,
+				"pos": scr,
+				"scale": base_scale * float((pr as Dictionary).get("scale", 1.0)),
+			}
+		return {"ok": false}
+	if cull_on and not cull_rect.has_point(pos):
+		return {"ok": false}
+	return {"ok": true, "pos": pos, "scale": base_scale}
 
 
 func _sync_quality_caps() -> void:
@@ -389,7 +416,7 @@ func step_pools(dt: float) -> void:
 		last_draw_stats["oil_drips_active"] = _oil_drips.size()
 		last_draw_stats["hit_fx_active"] = _hit_fx.size()
 		last_draw_stats["scorch_marks_active"] = _scorch_marks.size()
-		visible = (not _entries.is_empty()) or (not _oil_drips.is_empty()) or (not _hit_fx.is_empty()) or (not _scorch_marks.is_empty()) or (not _scorch_marks.is_empty())
+		visible = (not _entries.is_empty()) or (not _oil_drips.is_empty()) or (not _hit_fx.is_empty()) or (not _scorch_marks.is_empty()) or (not _scorch_marks.is_empty()) or (not _scorch_marks.is_empty())
 		if visible:
 			queue_redraw()
 
@@ -504,7 +531,10 @@ func set_entries(entries: Array, lod_level: int, anim_time: float) -> void:
 			if (bm & BODY_OIL) != 0:
 				var sid := int(e.get("seed", 0))
 				active_oil_seeds[sid] = true
-				_maybe_emit_oil_drip(sid, e["pos"], maxf(float(e.get("radius", 10.0)), 3.0), e["dir"])
+				var oil_p: Vector2 = e.get("world_pos", e["pos"]) if _world_projector.is_valid() else e["pos"]
+				var oil_d: Vector2 = e.get("world_dir", e["dir"]) if _world_projector.is_valid() else e["dir"]
+				var oil_r: float = maxf(float(e.get("world_radius", e.get("radius", 10.0))), 3.0) if _world_projector.is_valid() else maxf(float(e.get("radius", 10.0)), 3.0)
+				_maybe_emit_oil_drip(sid, oil_p, oil_r, oil_d)
 		if dm != 0:
 			deco_drawn += 1
 			if _lod_level == 0 and (dm & (DECO_ICE | DECO_LIGHTNING | DECO_CHARM)) != 0:
@@ -533,7 +563,7 @@ func set_entries(entries: Array, lod_level: int, anim_time: float) -> void:
 		"hit_fx_active": _hit_fx.size(),
 		"hit_fx_spawned_total": _hit_fx_spawned_total,
 	}
-	visible = (not _entries.is_empty()) or (not _oil_drips.is_empty()) or (not _hit_fx.is_empty())
+	visible = (not _entries.is_empty()) or (not _oil_drips.is_empty()) or (not _hit_fx.is_empty()) or (not _scorch_marks.is_empty())
 	if visible:
 		queue_redraw()
 
@@ -567,7 +597,7 @@ func _draw() -> void:
 	if _entries.is_empty() and _oil_drips.is_empty() and _hit_fx.is_empty() and _scorch_marks.is_empty():
 		return
 	var ink_col := IFUITheme.palette_color("ink", INK)
-	var dc_budget := _max_draw_calls
+	var dc_budget := mini(_max_draw_calls, 55) if _lod_level >= 2 else (mini(_max_draw_calls, 90) if _lod_level == 1 else _max_draw_calls)
 	var dc_used := 0
 	var vr := get_viewport_rect()
 	var cull_on := vr.size.x > 64.0 and vr.size.y > 64.0
@@ -575,11 +605,11 @@ func _draw() -> void:
 
 	# 0. Persistent charred ground scorch marks from timed-bomb explosions
 	if not _scorch_marks.is_empty():
-		_draw_scorch_marks()
+		_draw_scorch_marks(cull_on, cull_rect)
 
 	# 1. Falling oil drips (drawn beneath bullets for clean layering)
 	if not _oil_drips.is_empty():
-		_draw_oil_drips(ink_col)
+		_draw_oil_drips(ink_col, cull_on, cull_rect)
 
 	# 2. Per-bullet batched overlays (hard-capped to <= 300/220/140 draw calls per frame for mobile 60-120fps)
 	dc_used += _scorch_marks.size() * 6 + _oil_drips.size() * 2 + _hit_fx.size() * 8
@@ -663,13 +693,17 @@ static func _cap_element_masks_for_lod(bm: int, dm: int, max_layers: int) -> Vec
 	return Vector2i(kept_bm, kept_dm)
 
 
-func _draw_oil_drips(ink: Color) -> void:
+func _draw_oil_drips(ink: Color, cull_on: bool = false, cull_rect: Rect2 = Rect2()) -> void:
 	for d_var in _oil_drips:
 		var d: Dictionary = d_var
-		var p: Vector2 = d["pos"]
+		var rp := _resolve_draw_point(d["pos"], 1.0, cull_on, cull_rect)
+		if not bool(rp["ok"]):
+			continue
+		var p: Vector2 = rp["pos"]
+		var sc: float = float(rp["scale"])
 		var vel: Vector2 = d["vel"]
 		var t := clampf(float(d["age"]) / maxf(float(d["life"]), 0.01), 0.0, 1.0)
-		var dr := float(d["radius"]) * (1.0 - t * 0.45)
+		var dr := float(d["radius"]) * sc * (1.0 - t * 0.45)
 		var a := (1.0 - smoothstep(0.60, 1.0, t)) * 0.95
 		if dr < 0.7 or a < 0.05:
 			continue
@@ -1009,15 +1043,16 @@ func _draw_hit_fx_pool(ink: Color) -> void:
 	var cull_rect := vr.grow(96.0) if cull_on else Rect2()
 	for h_var in _hit_fx:
 		var h: Dictionary = h_var
-		var pos: Vector2 = h["pos"]
-		if cull_on and not cull_rect.has_point(pos):
+		var rp := _resolve_draw_point(h["pos"], float(h.get("scale", 1.0)), cull_on, cull_rect)
+		if not bool(rp["ok"]):
 			continue
+		var pos: Vector2 = rp["pos"]
 		var dir: Vector2 = h["dir"]
 		var flags := int(h["flags"])
 		var age := float(h["age"])
 		var life := maxf(float(h["life"]), 0.01)
 		var t := clampf(age / life, 0.0, 1.0)
-		var sc := float(h.get("scale", 1.0))
+		var sc := clampf(float(rp["scale"]), 0.45, 2.4)
 		var seed_i := int(h.get("seed", 0))
 		var phase := float(seed_i % 113) * 0.37
 		var fade := 1.0 - smoothstep(0.58, 1.0, t)
@@ -1169,11 +1204,14 @@ func _draw_hit_fx_pool(ink: Color) -> void:
 					draw_line(tail, dp, Color(sp_c.r, sp_c.g, sp_c.b, 0.96 * fade), maxf(1.5, 2.4 * sc * (1.0 - t * 0.45)), false)
 
 
-func _draw_scorch_marks() -> void:
+func _draw_scorch_marks(cull_on: bool = false, cull_rect: Rect2 = Rect2()) -> void:
 	for sc_var in _scorch_marks:
 		var sm: Dictionary = sc_var
-		var pos: Vector2 = sm["pos"]
-		var r: float = float(sm["radius"])
+		var rp := _resolve_draw_point(sm["pos"], 1.0, cull_on, cull_rect)
+		if not bool(rp["ok"]):
+			continue
+		var pos: Vector2 = rp["pos"]
+		var r: float = float(sm["radius"]) * clampf(float(rp["scale"]), 0.45, 2.2)
 		var age: float = float(sm["age"])
 		var life: float = maxf(float(sm["life"]), 0.01)
 		var fade_in := smoothstep(0.0, 0.10, age)
