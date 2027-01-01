@@ -132,6 +132,8 @@ static func set_shadow_color(target: Control, col: Color) -> void:
 
 
 class DitherShadow extends Control:
+	static var _checker_cache: Dictionary = {}
+
 	var shadow_color: Color = Color("#888888"):
 		set(v):
 			shadow_color = v
@@ -139,29 +141,35 @@ class DitherShadow extends Control:
 	var offset_px: float = 6.0
 	var cell: float = 3.0
 
+	static func _get_checker_tex(cell_px: int) -> ImageTexture:
+		var c := clampi(cell_px, 1, 16)
+		if _checker_cache.has(c):
+			return _checker_cache[c] as ImageTexture
+		var sz := c * 2
+		var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+		var white := Color(1.0, 1.0, 1.0, 1.0)
+		var clear := Color(0.0, 0.0, 0.0, 0.0)
+		for py in range(sz):
+			var iy := py / c
+			for px in range(sz):
+				var ix := px / c
+				img.set_pixel(px, py, white if ((ix + iy) % 2 == 0) else clear)
+		var tex := ImageTexture.create_from_image(img)
+		_checker_cache[c] = tex
+		return tex
+
 	func _init() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 		show_behind_parent = true
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
 		resized.connect(queue_redraw)
 
 	func _draw() -> void:
-		var o := Vector2(offset_px, offset_px)
-		var r := Rect2(o, size)
-		# 方格按投影自身左上角对齐。
-		var y := r.position.y
-		var iy := 0
-		while y < r.end.y:
-			var x := r.position.x
-			var ix := 0
-			var h := minf(cell, r.end.y - y)
-			while x < r.end.x:
-				if (ix + iy) % 2 == 0:
-					var w := minf(cell, r.end.x - x)
-					draw_rect(Rect2(x, y, w, h), shadow_color)
-				x += cell
-				ix += 1
-			y += cell
-			iy += 1
+		if size.x <= 0.0 or size.y <= 0.0:
+			return
+		var tex := _get_checker_tex(int(round(cell)))
+		draw_texture_rect(tex, Rect2(Vector2(offset_px, offset_px), size), true, shadow_color)
 
 
 static func c(hex: String) -> Color:
