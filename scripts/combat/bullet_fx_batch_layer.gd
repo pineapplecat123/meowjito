@@ -1132,76 +1132,87 @@ func _draw_hit_fx_pool(ink: Color) -> void:
 					var tail := dp - (base_v + grav * t).normalized() * (dr * 2.0)
 					draw_line(dp, tail, Color(BLOOD_RED.r, BLOOD_RED.g, BLOOD_RED.b, 0.75 * fade), maxf(1.2, dr * 0.8), false)
 
-		# 5. FX_BOMB: chaotic, exaggerated asymmetric blast — jagged starburst + offset fireballs + billowing smoke + flying char debris
+		# 5. FX_BOMB: Comic high-contrast chaotic blast (4 punchy layers, ~10-14 draw calls, zero soft fluff)
 		if (flags & FX_BOMB) != 0:
-			var r_b := 48.0 * sc
-			var burst_pop := 1.0 - pow(1.0 - clampf(t * 2.2, 0.0, 1.0), 2.4)
+			var r_b := 62.0 * sc
+			var pop := 1.0 - pow(1.0 - clampf(t * 2.8, 0.0, 1.0), 3.0)
+			var bias_ang := phase * 2.31
+			var bias_dir := Vector2.from_angle(bias_ang)
+			var crim := Color("#FF1A38")
+			var pure_w := Color(1.0, 1.0, 1.0, 1.0)
+			var pure_k := Color(0.0, 0.0, 0.0, 1.0)
 
-			# 5a. Chaotic jagged starburst blast wave (breaks tidy concentric circles)
-			if t < 0.56:
-				var wave_a := (1.0 - smoothstep(0.18, 0.56, t)) * 0.94
-				var spikes := 16 if _lod_level == 0 else (12 if _lod_level == 1 else 10)
-				var star_pts := PackedVector2Array()
-				for si in spikes:
-					var sa := phase * 0.7 + float(si) * (TAU / float(spikes))
-					var sh := sin(phase * 3.1 + float(si) * 19.7)
-					var rad_mul := (1.08 + 0.34 * absf(sh)) if (si % 2 == 0) else (0.58 + 0.16 * sh)
-					var rr := r_b * (0.28 + 1.05 * burst_pop) * rad_mul
-					star_pts.append(pos + Vector2.from_angle(sa) * rr)
-				var closed_star := star_pts.duplicate()
-				closed_star.append(star_pts[0])
-				draw_polyline(closed_star, Color(ink.r, ink.g, ink.b, wave_a * 0.72), maxf(2.6, 4.4 * sc * (1.0 - t)), false)
-				draw_polyline(closed_star, Color(BOMB_RED.r, BOMB_RED.g, BOMB_RED.b, wave_a), maxf(1.8, 3.0 * sc * (1.0 - t * 0.7)), false)
+			# Layer 1 (0.00-0.055s): High-contrast inverted impact frame (white core + jagged black spikes)
+			if age <= 0.055:
+				var blk_poly := _build_jagged_blast_poly(pos + bias_dir * (6.0 * sc), r_b * 1.38, 16, phase, 0.56, 1.0)
+				draw_colored_polygon(blk_poly, pure_k)
+				var wht_poly := _build_jagged_blast_poly(pos - bias_dir * (4.0 * sc), r_b * 0.92, 14, phase + 1.7, 0.48, 1.0)
+				draw_colored_polygon(wht_poly, pure_w)
+				var slam_n := 5 if _lod_level < 2 else 3
+				for si in slam_n:
+					var sa := phase * 1.3 + float(si) * (TAU / float(slam_n)) + sin(phase + float(si) * 7.1) * 0.35
+					var sd := Vector2.from_angle(sa)
+					draw_line(pos + sd * (r_b * 0.25), pos + sd * (r_b * 1.85), pure_k, maxf(3.2, 5.2 * sc), false)
 
-			# 5b. Billowing irregular dark-black smoke clouds rolling outward & upward
-			var smokes := 8 if _lod_level == 0 else (6 if _lod_level == 1 else 4)
-			for sm_i in smokes:
-				var sm_h := sin(phase * 2.3 + float(sm_i) * 11.4)
-				var sa := phase * 0.9 + float(sm_i) * (TAU / float(smokes)) + sm_h * 0.42
-				var dist_m := (0.26 + 0.56 * absf(cos(phase + float(sm_i) * 4.7))) * pow(t, 0.65)
-				var sp := pos + Vector2.from_angle(sa) * (r_b * dist_m) + Vector2(sm_h * 6.0 * t * sc, -(10.0 + float(sm_i % 3) * 5.0) * t * sc)
-				var sr := (7.5 + 8.5 * pow(t, 0.6) + 3.0 * absf(sm_h)) * sc
-				var sm_a := smoothstep(0.03, 0.16, t) * (1.0 - smoothstep(0.55, 1.0, t)) * 0.84
-				if sm_a > 0.02:
-					draw_circle(sp, sr + 1.4 * sc, Color(ink.r, ink.g, ink.b, sm_a * 0.65))
-					draw_circle(sp, sr, Color(BOMB_SMOKE.r, BOMB_SMOKE.g, BOMB_SMOKE.b, sm_a))
+			# Layer 2 (t 0.04..0.72): Asymmetric chaotic jagged blast clouds (Black / Crimson / White torn overlap)
+			if t < 0.72:
+				var cloud_a := 1.0 - smoothstep(0.32, 0.72, t)
+				var grow := 0.48 + 0.92 * pop
+				var seg_n := 14 if _lod_level < 2 else 10
+				# Back tear: heavy pitch-black jagged blast mass shifted along bias
+				var p_blk := _build_jagged_blast_poly(pos + bias_dir * (r_b * 0.22 * pop), r_b * 1.18 * grow, seg_n, phase * 1.1, 0.46, 0.88)
+				draw_colored_polygon(p_blk, Color(pure_k.r, pure_k.g, pure_k.b, cloud_a * 0.94))
+				# Mid tear: violent crimson jagged burst counter-shifted for chaotic tearing contrast
+				var p_red := _build_jagged_blast_poly(pos - bias_dir * (r_b * 0.18 * pop) + Vector2(0.0, -4.0 * sc), r_b * 0.96 * grow, seg_n, phase * 1.9 + 2.4, 0.50, 0.92)
+				draw_colored_polygon(p_red, Color(crim.r, crim.g, crim.b, cloud_a * 0.96))
+				# Core flash: sharp pure-white jagged core shard
+				if t < 0.36:
+					var core_a := (1.0 - t / 0.36) * 0.98
+					var p_wht := _build_jagged_blast_poly(pos + bias_dir * (r_b * 0.06), r_b * 0.58 * (0.65 + 0.55 * pop), 10, phase * 2.7 + 0.8, 0.44, 0.95)
+					draw_colored_polygon(p_wht, Color(1.0, 1.0, 1.0, core_a))
+				# Bold asymmetric radial ink spikes bursting out of the tear
+				var spike_n := 7 if _lod_level == 0 else (5 if _lod_level == 1 else 3)
+				for ki in spike_n:
+					var kh := sin(phase * 4.3 + float(ki) * 11.7)
+					var ka := bias_ang + float(ki) * (TAU / float(spike_n)) + kh * 0.42
+					var kd := Vector2.from_angle(ka)
+					var kp := Vector2(-kd.y, kd.x)
+					var inner_r := r_b * (0.35 + 0.35 * pop)
+					var outer_r := r_b * (1.25 + 0.72 * absf(kh)) * (0.55 + 0.75 * pop)
+					var base_w := maxf(2.4, (5.5 + 3.2 * absf(kh)) * sc * (1.0 - t * 0.6))
+					var sp_poly := PackedVector2Array([
+						pos + kd * inner_r - kp * base_w,
+						pos + kd * outer_r,
+						pos + kd * inner_r + kp * base_w,
+					])
+					var sc_col := pure_k if (ki % 2 == 0) else crim
+					draw_colored_polygon(sp_poly, Color(sc_col.r, sc_col.g, sc_col.b, cloud_a * 0.95))
 
-			# 5c. Multi-lobe asymmetric chaotic fireballs (staggered crimson -> blazing orange -> white-hot flash)
-			if t < 0.62:
-				var fire_a := 1.0 - smoothstep(0.24, 0.62, t)
-				var lobes := 6 if _lod_level < 2 else 4
-				for li in lobes:
-					var lh := sin(phase * 4.1 + float(li) * 7.9)
-					var la := phase * 1.4 + float(li) * (TAU / float(lobes)) + lh * 0.55
-					var l_off := r_b * (0.14 + 0.34 * absf(lh)) * burst_pop
-					var lp_c := pos + Vector2.from_angle(la) * l_off
-					var lr := r_b * (0.28 + 0.20 * absf(cos(phase + float(li) * 3.3))) * (0.55 + 0.62 * burst_pop) * (1.0 - t * 0.45)
-					draw_circle(lp_c, lr + 1.6 * sc, Color(ink.r, ink.g, ink.b, fire_a * 0.72))
-					draw_circle(lp_c, lr, Color(BOMB_RED.r, BOMB_RED.g, BOMB_RED.b, fire_a * 0.94))
-					draw_circle(lp_c + Vector2(lh * 2.5, -1.8) * sc, lr * 0.72, Color(FIRE_MID.r, FIRE_MID.g, FIRE_MID.b, fire_a * 0.96))
-					if t < 0.34:
-						var hot_a := (1.0 - t / 0.34) * 0.98
-						draw_circle(lp_c, lr * 0.44, Color(1.0, 0.98, 0.86, hot_a))
+			# Layer 3 (t 0.02..0.52): Fractured high-speed shockwave shards (broken asymmetric arcs, not tidy rings)
+			if t < 0.52:
+				var sw_a := (1.0 - smoothstep(0.16, 0.52, t)) * 0.96
+				var sw_r := r_b * (0.42 + 1.65 * pow(t / 0.52, 0.58))
+				var arc_n := 5 if _lod_level < 2 else 3
+				for ai in arc_n:
+					var ah := sin(phase * 3.7 + float(ai) * 8.9)
+					var a0 := phase * 1.1 + float(ai) * (TAU / float(arc_n)) + ah * 0.28
+					var span := lerpf(0.38, 0.82, absf(ah))
+					var rr := sw_r * (0.90 + 0.18 * ah)
+					var w := maxf(2.0, (5.8 - t * 6.5) * sc)
+					var acol := pure_k if (ai % 2 == 0) else crim
+					draw_arc(pos, rr, a0, a0 + span, 6, Color(acol.r, acol.g, acol.b, sw_a), w, false)
 
-			# 5d. High-speed chaotic flying sparks + tumbling black char/debris chunks
-			var debris := 13 if _lod_level == 0 else (9 if _lod_level == 1 else 6)
-			for di in debris:
-				var dh := sin(phase * 5.7 + float(di) * 13.3)
-				var da := phase * 1.1 + float(di) * (TAU / float(debris)) + dh * 0.36
-				var spd := r_b * (0.85 + 0.85 * absf(dh))
-				var d_dir := Vector2.from_angle(da)
-				var grav_y := 58.0 * sc * t * t
-				var dp := pos + d_dir * (spd * pow(t, 0.72)) + Vector2(0.0, grav_y)
-				if di % 3 == 0:
-					# Tumbling black-outlined charred debris chunk
-					var csz := maxf(2.2, (3.6 + 2.0 * absf(dh)) * sc * (1.0 - t * 0.4))
-					draw_rect(Rect2(dp - Vector2(csz * 0.65, csz * 0.65), Vector2(csz * 1.3, csz * 1.3)), Color(ink.r, ink.g, ink.b, 0.92 * fade), true)
-					draw_rect(Rect2(dp - Vector2(csz * 0.42, csz * 0.42), Vector2(csz * 0.84, csz * 0.84)), Color(BOMB_SMOKE.r, BOMB_SMOKE.g, BOMB_SMOKE.b, 0.95 * fade), true)
-				else:
-					# High-speed glowing orange/white spark streak
-					var tail := dp - d_dir * (maxf(4.0, (9.5 + 5.0 * absf(dh)) * sc * (1.0 - t * 0.55)))
-					var sp_c := BOMB_SPARK if di % 2 == 0 else FIRE_CORE
-					draw_line(tail, dp, Color(sp_c.r, sp_c.g, sp_c.b, 0.96 * fade), maxf(1.5, 2.4 * sc * (1.0 - t * 0.45)), false)
+func _build_jagged_blast_poly(center: Vector2, base_r: float, verts: int, seed_phase: float, jag_amp: float, y_squash: float) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	pts.resize(verts)
+	for i in verts:
+		var a := seed_phase + (float(i) / float(verts)) * TAU
+		var h1 := sin(seed_phase * 3.17 + float(i) * 13.37)
+		var h2 := cos(seed_phase * 5.41 + float(i) * 7.89)
+		var spike := (1.0 + jag_amp * (0.55 + 0.45 * absf(h1))) if (i % 2 == 0) else (1.0 - jag_amp * (0.48 + 0.35 * absf(h2)))
+		var rr := maxf(4.0, base_r * spike)
+		pts[i] = center + Vector2(cos(a) * rr, sin(a) * rr * y_squash)
+	return pts
 
 
 func _draw_scorch_marks(cull_on: bool = false, cull_rect: Rect2 = Rect2()) -> void:
@@ -1214,43 +1225,28 @@ func _draw_scorch_marks(cull_on: bool = false, cull_rect: Rect2 = Rect2()) -> vo
 		var r: float = float(sm["radius"]) * clampf(float(rp["scale"]), 0.45, 2.2)
 		var age: float = float(sm["age"])
 		var life: float = maxf(float(sm["life"]), 0.01)
-		var fade_in := smoothstep(0.0, 0.10, age)
+		var fade_in := smoothstep(0.0, 0.08, age)
 		var fade_out := 1.0 - smoothstep(maxf(0.0, life - 1.25), life, age)
 		var a := fade_in * fade_out
 		if a <= 0.02:
 			continue
 		var sd := float(int(sm["seed"]) % 113) * 0.37
-		# Slightly flattened vertically so soot stain sits naturally on the ground
-		var y_sq := 0.78
-		var outer_soot := Color(0.10, 0.09, 0.12, 0.30 * a)
-		var mid_char := Color(0.07, 0.06, 0.08, 0.56 * a)
-		var core_char := Color(0.03, 0.03, 0.04, 0.74 * a)
+		var y_sq := 0.72
+		# Layer 4: Torn asymmetric charred ink crater + sharp radial ground cracks (6 draw calls, world-pinned)
+		var outer_poly := _build_jagged_blast_poly(pos, r * 1.18, 12, sd, 0.36, y_sq)
+		draw_colored_polygon(outer_poly, Color(0.06, 0.05, 0.07, 0.54 * a))
+		var pit_poly := _build_jagged_blast_poly(pos + Vector2(sin(sd) * 2.5, cos(sd) * 1.5), r * 0.62, 10, sd + 1.4, 0.32, y_sq)
+		draw_colored_polygon(pit_poly, Color(0.0, 0.0, 0.0, 0.84 * a))
+		var cracks := 4 if _lod_level < 2 else 2
+		for ci in cracks:
+			var ch := sin(sd * 4.1 + float(ci) * 9.7)
+			var ca := sd * 1.3 + float(ci) * (TAU / float(cracks)) + ch * 0.42
+			var cd := Vector2(cos(ca), sin(ca) * y_sq)
+			var p0 := pos + cd * (r * 0.45)
+			var pm := pos + cd * (r * 0.98) + Vector2(-cd.y, cd.x) * (ch * r * 0.22)
+			var p1 := pos + cd * (r * (1.42 + 0.32 * absf(ch)))
+			draw_polyline(PackedVector2Array([p0, pm, p1]), Color(0.0, 0.0, 0.0, 0.78 * a), maxf(1.6, r * 0.075), false)
 
-		# Irregular outer diffused soot blotch (offset overlapping ovals)
-		var lobes := 5 if _lod_level < 2 else 3
-		for i in lobes:
-			var lh := sin(sd * 2.1 + float(i) * 5.3)
-			var ang := sd + float(i) * (TAU / float(lobes)) + lh * 0.45
-			var off := Vector2(cos(ang), sin(ang) * y_sq) * (r * (0.28 + 0.22 * absf(lh)))
-			var lr := r * (0.58 + 0.20 * absf(cos(sd + float(i) * 3.1)))
-			draw_circle(pos + off, lr, outer_soot)
-			if _lod_level < 2:
-				draw_circle(pos + off * 0.65, lr * 0.66, mid_char)
-
-		# Charred pitch-black crater center
-		draw_circle(pos, r * 0.44, core_char)
-
-		# Scattered radial soot splatters & scorch streaks around the crater
-		var splatters := 6 if _lod_level == 0 else (4 if _lod_level == 1 else 2)
-		for si in splatters:
-			var sh := sin(sd * 3.7 + float(si) * 9.1)
-			var sang := sd * 1.5 + float(si) * (TAU / float(splatters)) + sh * 0.48
-			var sdir := Vector2(cos(sang), sin(sang) * y_sq)
-			var sp := pos + sdir * (r * (0.85 + 0.45 * absf(sh)))
-			var sr := maxf(1.8, r * (0.11 + 0.08 * absf(cos(sd + float(si) * 4.3))))
-			draw_circle(sp, sr, mid_char)
-			if _lod_level == 0 and si % 2 == 0:
-				draw_line(pos + sdir * (r * 0.42), sp, Color(0.06, 0.05, 0.07, 0.42 * a), maxf(1.4, sr * 0.75), false)
 
 ## Deterministic-per-flicker-step jagged lightning bolt + 1-2 branching sub-forks between two points.
 ## Shared by BulletLiquidField (3D perspective overlay) and IFCombatEngine (2D fallback) for volt chain arcs.

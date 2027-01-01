@@ -3564,6 +3564,8 @@ func spawn_enemy_hit_fx(world_pos: Vector2, fx_flags: int, bullet_dir: Vector2 =
 	if perspective_overlay_active() and _ov_root != null and is_instance_valid(_ov_root):
 		# 存世界坐标，每帧在 BulletFxBatchOverlay._draw() 中实时重投影，so FX stay pinned to map when camera moves
 		_ensure_fx_batch_overlay().spawn_hit_fx(world_pos, masked, d, 1.0)
+		if (masked & FxBatchLayer.FX_BOMB) != 0 and _pstage != null and is_instance_valid(_pstage) and _pstage.has_method("trigger_bomb_shake"):
+			_pstage.call("trigger_bomb_shake", 1.0)
 		return
 	_ensure_fx_batch_2d().spawn_hit_fx(to_local(world_pos), masked, d, 1.0)
 

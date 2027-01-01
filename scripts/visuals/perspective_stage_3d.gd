@@ -1388,6 +1388,20 @@ func _trigger_camera_kick(dir: Vector2) -> void:
 	_cam_kick_offset_3d = Vector3(_cam_kick_2d.x * WORLD_SCALE, 0.0, _cam_kick_2d.y * WORLD_SCALE)
 
 
+var _bomb_shake_cd: float = 0.0
+
+
+func trigger_bomb_shake(strength: float = 1.0) -> void:
+	## Bomb detonation camera shake with rapid-chain throttle and anti-dizzy cap.
+	if _bomb_shake_cd > 0.0:
+		return
+	_bomb_shake_cd = 0.075
+	var s := clampf(strength, 0.4, 1.5)
+	var target := EnemyMotionFx.SHAKE_BIG_PX * 1.12 * s
+	var cap := EnemyMotionFx.SHAKE_MAX_PX * 1.15
+	_shake_px = minf(cap, maxf(_shake_px, target))
+
+
 func _trigger_screen_shake(big: bool) -> void:
 	if big:
 		_shake_px = minf(EnemyMotionFx.SHAKE_MAX_PX, maxf(_shake_px, EnemyMotionFx.SHAKE_BIG_PX))
@@ -1417,6 +1431,7 @@ func _trigger_hitstop(big: bool) -> void:
 func _step_hitstop_and_shake(delta: float) -> float:
 	if _shake_normal_cd > 0.0:
 		_shake_normal_cd = maxf(0.0, _shake_normal_cd - delta)
+	_bomb_shake_cd = maxf(0.0, _bomb_shake_cd - delta)
 	if _hitstop_cooldown > 0.0:
 		_hitstop_cooldown = maxf(0.0, _hitstop_cooldown - delta)
 	if _hitstop_normal_cooldown > 0.0:
