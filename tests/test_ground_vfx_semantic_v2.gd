@@ -362,7 +362,10 @@ func test_aerial_fx_stay_on_layer2_above_characters() -> void:
 	assert_eq(int(ov_fx.get("last_draw_call_estimate")), 1, "aerial hook_pulse remains on layer 2 EngineFxOverlay")
 	assert_true(fx_batch.bombs_routed_to_3d, "3D stage routes bomb explosions to BombExplosion3D")
 	assert_eq(fx_batch.last_flipbook_count, 0, "layer 2 flipbook is skipped when BombExplosion3D is active")
-	assert_gt(fx_batch.last_tri_count, 8, "lightweight bouncing pixel sparks render cleanly")
+	assert_eq(fx_batch.last_tri_count, 0, "layer 2 skips redundant 2D bomb debris when BombExplosion3D owns 3D debris")
+	fx_batch.bombs_routed_to_3d = false
+	fx_batch._draw()
+	assert_gt(fx_batch.last_tri_count, 8, "2D fallback still renders bouncing pixel sparks when 3D stage is inactive")
 
 
 func test_bomb_scorch_uses_soft_soot_decal_and_no_crack_decal() -> void:
@@ -513,7 +516,7 @@ func test_bomb_explosion_3d_procedural_pixel_multimesh_and_meteor_reuse() -> voi
 	lf.spawn_enemy_hit_fx(Vector2(-60.0, 40.0), FxBatch.FX_BOMB, Vector2.LEFT, 1.0)
 	lf.spawn_enemy_hit_fx(Vector2(120.0, 0.0), FxBatch.FX_BOMB, Vector2.UP, 0.58)
 	assert_eq(b3d.active_count(), 3, "3 simultaneous explosions batched into BombExplosion3D")
-	assert_eq(b3d.last_draw_call_estimate(), 1, "all active explosions draw in 1 Draw Call")
+	assert_lte(b3d.last_draw_call_estimate(), 4, "all active explosions + 3D debris/shadow/puff layers draw in <= 4 batched Draw Calls")
 	var entries := b3d.active_entries()
 	assert_ne(int(entries[0]["seed_i"]), int(entries[1]["seed_i"]), "consecutive bombs get unique procedural seeds")
 	assert_almost_eq(float(entries[2]["scale"]), 0.58, 0.001, "fin_meteor_storm reuses BombExplosion3D at 0.58x scale")
@@ -522,7 +525,122 @@ func test_bomb_explosion_3d_procedural_pixel_multimesh_and_meteor_reuse() -> voi
 	ov._draw()
 	assert_eq(ov.last_flipbook_count, 0, "layer 2 flipbook stays 0 when BombExplosion3D is active")
 
-	# Verify clean lifecycle completion
-	b3d.step(1.2)
+	# Verify clean lifecycle completion (aftermath smoke lives up to ~1.55s)
+	for _si in range(18):
+		b3d.step(0.1)
 	assert_eq(b3d.active_count(), 0, "explosions expire cleanly after lifetime")
+	assert_eq(b3d.active_debris_count(), 0, "3D debris & sparks expire cleanly")
+	assert_eq(b3d.active_puff_count(), 0, "3D dust ring & aftermath smoke expire cleanly")
 	assert_false(b3d.visible, "BombExplosion3D hides itself when 0 active")
+
+
+func test_bomb_explosion_3d_layered_debris_bounces_dust_ring_and_aftermath_smoke() -> void:
+	var run := _make_run()
+	run._player.global_position = Vector2.ZERO
+	_step(run, 2)
+	var b3d: BombExplosion3D = run.perspective_stage.bomb_explosion_3d()
+	assert_not_null(b3d.debris_multimesh(), "BombExplosion3D owns batched BombDebris3D MultiMesh")
+	assert_not_null(b3d.shadow_multimesh(), "BombExplosion3D owns batched BombDebrisShadows3D MultiMesh")
+	assert_not_null(b3d.puff_multimesh(), "BombExplosion3D owns batched BombPuffs3D MultiMesh")
+	assert_eq((b3d.debris_multimesh().material_override as ShaderMaterial).render_priority, 0)
+	assert_eq((b3d.shadow_multimesh().material_override as ShaderMaterial).render_priority, -1)
+	assert_eq((b3d.puff_multimesh().material_override as ShaderMaterial).render_priority, 0)
+
+	# 1. Full-scale 1.0x explosion spawns 10-14 debris chunks + 6-8 sparks, 5-7 dust puffs, 3-5 aftermath smoke puffs
+	b3d.clear_all()
+	b3d.spawn_explosion(Vector2(0.0, -40.0), 1.0, 12345)
+	var chunks := 0
+	var sparks := 0
+	for d in b3d.active_debris_entries():
+		if bool(d["is_spark"]):
+			sparks += 1
+		else:
+			chunks += 1
+	assert_true(chunks >= 10 and chunks <= 14, "1.0x bomb spawns 10-14 3D pixel debris chunks")
+	assert_true(sparks >= 6 and sparks <= 8, "1.0x bomb spawns 6-8 warm yellow-orange sparks")
+
+	var dust_n := 0
+	var smoke_n := 0
+	for pf in b3d.active_puff_entries():
+		if bool(pf["is_smoke"]):
+			smoke_n += 1
+		else:
+			dust_n += 1
+	assert_true(dust_n >= 5 and dust_n <= 7, "1.0x bomb spawns 5-7 ground dust ring puffs")
+	assert_true(smoke_n >= 3 and smoke_n <= 5, "1.0x bomb spawns 3-5 delayed slow-rising aftermath smoke puffs")
+	assert_true(b3d.shadow_multimesh().visible, "airborne debris chunks project ground pixel shadows")
+
+	# Step to t=0.14s: ground dust ring is active, debris airborne
+	for _i in range(7):
+		b3d.step(0.02)
+	assert_true(b3d.puff_multimesh().visible, "ground dust puff ring visible at t=0.14s")
+	assert_gt(b3d.puff_multimesh().multimesh.visible_instance_count, 0)
+
+	# Step through t=0.80s: verify real 2-bounce physics and slow-rising aftermath smoke (+y)
+	var saw_bounce := false
+	var max_bounces := 0
+	var smoke_start_y := {}
+	var smoke_rose := false
+	for _j in range(38):
+		b3d.step(0.02)
+		for d in b3d.active_debris_entries():
+			var b := int(d["bounces"])
+			if b >= 1:
+				saw_bounce = true
+			if b > max_bounces:
+				max_bounces = b
+		for pf in b3d.active_puff_entries():
+			if bool(pf["is_smoke"]) and float(pf["delay"]) <= 0.0:
+				var k := float(pf["seed_f"])
+				if not smoke_start_y.has(k):
+					smoke_start_y[k] = float(pf["y"])
+				elif float(pf["y"]) > float(smoke_start_y[k]) + 0.12:
+					smoke_rose = true
+	assert_true(saw_bounce, "3D debris chunks execute real ground bounces")
+	assert_lte(max_bounces, 2, "3D debris bounces capped at 2")
+	assert_true(smoke_rose, "delayed aftermath smoke puffs rise slowly upward (+y)")
+
+	# 2. fin_meteor_storm (0.58x) scales particle counts & sizes proportionally
+	b3d.clear_all()
+	b3d.spawn_explosion(Vector2(40.0, 20.0), 0.58, 54321)
+	var m_chunks := 0
+	var m_sparks := 0
+	for d in b3d.active_debris_entries():
+		if bool(d["is_spark"]):
+			m_sparks += 1
+		else:
+			m_chunks += 1
+	var m_dust := 0
+	var m_smoke := 0
+	for pf in b3d.active_puff_entries():
+		if bool(pf["is_smoke"]):
+			m_smoke += 1
+		else:
+			m_dust += 1
+	assert_lt(m_chunks, 10, "0.58x meteor storm scales down debris chunk count")
+	assert_lt(m_sparks, 6, "0.58x meteor storm scales down spark count")
+	assert_lt(m_dust, 5, "0.58x meteor storm scales down dust puff count")
+	assert_lte(m_smoke, 3, "0.58x meteor storm scales down aftermath smoke count")
+
+	# 3. Verify zero red (#FF1A38 / crimson) in all 4 bomb shaders
+	for sh_path in [
+		"res://shaders/bomb_procedural_pixel.gdshader",
+		"res://shaders/bomb_pixel_debris.gdshader",
+		"res://shaders/bomb_pixel_shadow.gdshader",
+		"res://shaders/bomb_pixel_puff.gdshader",
+	]:
+		var sh: Shader = load(sh_path)
+		assert_not_null(sh, "shader loads cleanly: %s" % sh_path)
+		assert_false(sh.code.contains("FF1A38"), "no red hex in %s" % sh_path)
+		assert_false(sh.code.contains("return;"), "no bare return in fragment shader %s" % sh_path)
+
+	# 4. Verify BulletFxBatchLayer skips redundant 2D bomb debris when bombs_routed_to_3d is true
+	var lf: BulletLiquidField = run.if_engine.liquid_field as BulletLiquidField
+	var ov: BulletFxBatchLayer = lf._ensure_fx_batch_overlay()
+	ov.clear_entries()
+	lf.sync_3d_ground_fx()
+	ov.spawn_hit_fx(Vector2(10.0, 10.0), FxBatch.FX_BOMB, Vector2.RIGHT, 1.0)
+	ov.step_pools(0.08)
+	ov._draw()
+	assert_eq(ov.last_tri_count, 0, "layer 2 skips redundant 2D bomb debris when 3D bomb routing is active")
+

@@ -1201,9 +1201,10 @@ func _draw_hit_fx_pool(ink: Color) -> void:
 					var tail := dp - (base_v + grav * t).normalized() * (dr * 2.0)
 					_b_line(dp, tail, Color(BLOOD_RED.r, BLOOD_RED.g, BLOOD_RED.b, 0.75 * fade), maxf(1.2, dr * 0.8), false)
 
-		# 5. FX_BOMB v6 (Plan A): airy borderless yellow-orange fire + dithered translucent cloud smoke
-		#    4-variant atlas + light tiny golden-orange sparks/debris
-		if (flags & FX_BOMB) != 0:
+		# 5. FX_BOMB: when PerspectiveStage3D is active, BombExplosion3D renders the procedural pixel blast,
+		#    3D 2-bounce debris/sparks, ground dust ring & aftermath smoke in the true 3D depth layer.
+		#    Keep 2D layer-2 fallback only when 3D bomb routing is inactive.
+		if (flags & FX_BOMB) != 0 and not bombs_routed_to_3d:
 			var r_b := 126.0 * sc
 			var bias_ang := float(seed_i % 360) * (TAU / 360.0)
 
