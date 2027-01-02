@@ -229,6 +229,10 @@ func clear_all() -> void:
 	merged_overflow_count = 0
 	merged_overflow_damage = 0.0
 	culled_fx_count = 0
+	if liquid_field != null and is_instance_valid(liquid_field):
+		var pst: Variant = liquid_field.get("_pstage")
+		if pst != null and is_instance_valid(pst) and pst.has_method("clear_shockwaves_3d"):
+			pst.call("clear_shockwaves_3d")
 	queue_redraw()
 
 
@@ -1288,10 +1292,12 @@ func _attach_card_to_target(target: Dictionary, cid: String, power_mult: float, 
 	match cid:
 		"dmg_shockwave":
 			var sw_r := float(p.get("radius", 150.0))
-			_add_fx("slam_wave", tpos, tpos, sw_r, Color.html("#FF1A38"), 0.36, 4.5)
-			_trigger_aoe_damage(tpos, sw_r, float(p.get("damage", 42.0)) * power_mult, float(p.get("knockback", 360.0)), Color.html("#FFB199"), source, enemies)
-			if not _fx_list.is_empty() and bool(_fx_list[_fx_list.size() - 1].get("print_hit", false)) and float(_fx_list[_fx_list.size() - 1].get("age", 1.0)) == 0.0:
-				_fx_list[_fx_list.size() - 1]["hit_pct"] = int(round(power_mult * 100.0))
+			var sw_routed_3d := false
+			if liquid_field != null and is_instance_valid(liquid_field) and liquid_field.has_method("spawn_shockwave_3d"):
+				sw_routed_3d = bool(liquid_field.call("spawn_shockwave_3d", tpos, sw_r, 0))
+			if not sw_routed_3d:
+				_add_fx("slam_wave", tpos, tpos, sw_r, Color.html("#90F9E4"), 0.36, 4.5)
+			_trigger_aoe_damage(tpos, sw_r, float(p.get("damage", 42.0)) * power_mult, float(p.get("knockback", 360.0)), Color.html("#FFB199"), source, enemies, false)
 		"dmg_chain_jump":
 			_trigger_chain_jump(tpos, int(round(float(p.get("jumps", 5)) * power_mult)), float(p.get("range", 240.0)), float(p.get("damage", 26.0)) * power_mult, source, enemies)
 		"dmg_stun_quake":
@@ -1299,11 +1305,11 @@ func _attach_card_to_target(target: Dictionary, cid: String, power_mult: float, 
 				_aoe_calls_this_frame += 1
 				var r := float(p.get("radius", 160.0))
 				var dur := float(p.get("stun_duration", 1.1)) * power_mult
-				_add_fx("slam_wave", tpos, tpos, r, Color.html("#FF1A38"), 0.38, 4.8)
-				if liquid_field != null and is_instance_valid(liquid_field):
-					var pst: Variant = liquid_field.get("_pstage")
-					if pst != null and is_instance_valid(pst) and pst.has_method("trigger_bomb_shake"):
-						pst.call("trigger_bomb_shake", 0.4)
+				var qk_routed_3d := false
+				if liquid_field != null and is_instance_valid(liquid_field) and liquid_field.has_method("spawn_shockwave_3d"):
+					qk_routed_3d = bool(liquid_field.call("spawn_shockwave_3d", tpos, r, 1))
+				if not qk_routed_3d:
+					_add_fx("slam_wave", tpos, tpos, r, Color.html("#FF1A38"), 0.38, 4.8)
 				for e in _query_enemies_in_radius(tpos, r, enemies):
 					var sr: float = r + (e as Enemy).radius
 					if (e as Enemy).global_position.distance_squared_to(tpos) <= sr * sr:

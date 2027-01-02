@@ -92,7 +92,7 @@ func test_slam_wave_hook_pulse_and_no_delayed_detonate_ground_ring() -> void:
 	run.if_runtime.set_cup_cards(["car_linear", "dmg_stun_quake"])
 	run.if_engine.cast_now(false)
 	_step(run, 14)
-	assert_true(_has_fx_kind(run, "slam_wave"), "dmg_stun_quake emits slam_wave semantic kind")
+	assert_gt(run.perspective_stage.shockwave_3d().total_spawned_count(), 0, "dmg_stun_quake routes to 3D procedural Shockwave3D")
 
 	# delayed_detonate must NOT emit or draw any ground countdown circle/sector
 	var run2 := _make_run()
@@ -472,13 +472,14 @@ func test_stun_quake_emits_slam_wave_ripples_and_ground_mesh_is_visible() -> voi
 	_step(run, 2)
 	run.if_runtime.set_cup_cards(["car_linear", "dmg_stun_quake"])
 	run.if_engine.cast_now(false)
+	var sw3d: Shockwave3D = run.perspective_stage.shockwave_3d()
 	var saw := false
 	for _i in range(40):
 		_step(run, 1)
-		if _has_fx_kind(run, "slam_wave"):
+		if sw3d.active_count() > 0 or sw3d.total_spawned_count() > 0:
 			saw = true
 			break
-	assert_true(saw, "dmg_stun_quake emits slam_wave (rendered as airy ground ripples)")
+	assert_true(saw, "dmg_stun_quake emits 3D procedural Shockwave3D")
 	var gm := GroundFxMesh3D.new()
 	add_child_autofree(gm)
 	gm.rebuild([{"kind": "slam_wave", "pos": Vector2.ZERO, "radius": 160.0, "age": 0.1, "life": 0.38, "color": Color.RED}], 1.0, 16, 0.0, [], [], Vector2.ZERO, 0)
@@ -644,3 +645,74 @@ func test_bomb_explosion_3d_layered_debris_bounces_dust_ring_and_aftermath_smoke
 	ov._draw()
 	assert_eq(ov.last_tri_count, 0, "layer 2 skips redundant 2D bomb debris when 3D bomb routing is active")
 
+
+
+func test_procedural_3d_pixel_shockwave() -> void:
+	var run := _make_run()
+	var stage: PerspectiveStage3D = run.perspective_stage as PerspectiveStage3D
+	assert_not_null(stage, "PerspectiveStage3D exists")
+	var sw3d: Shockwave3D = stage.shockwave_3d()
+	assert_not_null(sw3d, "Shockwave3D is mounted inside PerspectiveStage3D._world_root")
+	assert_true(sw3d is MultiMeshInstance3D, "Shockwave3D extends MultiMeshInstance3D")
+	assert_not_null(sw3d.multimesh, "Shockwave3D has MultiMesh")
+	assert_true(sw3d.multimesh.use_custom_data, "Shockwave3D enables INSTANCE_CUSTOM")
+	assert_gte(sw3d.multimesh.instance_count, 32, "Shockwave3D capacity >= 32")
+
+	var sh: Shader = load("res://shaders/shockwave_procedural.gdshader")
+	assert_not_null(sh, "shockwave_procedural.gdshader loads cleanly")
+	assert_false(sh.code.contains("return;"), "no bare return in fragment shader")
+
+	# 1. dmg_shockwave routes to Shockwave3D (style=0) and NEVER spawns old black "ring" on layer 2
+	sw3d.clear_all()
+	run.if_engine._fx_list.clear()
+	var dummy_ent := {
+		"pos": Vector2(24.0, -48.0),
+		"vel": Vector2.ZERO,
+		"components": [],
+		"_comp_set": {},
+		"elements": [],
+		"source_slots": [],
+		"depth": 0,
+		"alive": true,
+		"lifetime": 1.0,
+		"age": 0.0,
+		"bomb_exploded": false,
+		"liquid_fx": {},
+		"color": Color.WHITE,
+	}
+	run.if_engine._aoe_calls_this_frame = 0
+	run.if_engine._attach_card_to_target({"type": "entity", "ref": dummy_ent}, "dmg_shockwave", 1.0, dummy_ent, [], 0)
+	assert_eq(sw3d.active_count(), 1, "dmg_shockwave spawns 1 Shockwave3D instance")
+	assert_gte(sw3d.active_puff_count(), 6, "dmg_shockwave spawns 6-8 ground-hugging dust puffs")
+	assert_lte(sw3d.draw_call_estimate(), 2, "Shockwave3D uses <= 2 Draw Calls")
+	var snap1: Array[Dictionary] = sw3d.get_active_snapshot()
+	assert_eq(int(snap1[0]["style"]), Shockwave3D.STYLE_SHOCKWAVE, "dmg_shockwave uses style 0 (mint-cyan)")
+	for fx in run.if_engine._fx_list:
+		assert_ne(str(fx.get("kind", "")), "ring", "dmg_shockwave must NOT spawn legacy black ring on layer 2")
+
+	# 2. dmg_stun_quake routes to Shockwave3D (style=1) with distinct seed
+	var dummy_ent2 := dummy_ent.duplicate(true)
+	dummy_ent2["pos"] = Vector2(-64.0, -90.0)
+	run.if_engine._aoe_calls_this_frame = 0
+	run.if_engine._attach_card_to_target({"type": "entity", "ref": dummy_ent2}, "dmg_stun_quake", 1.0, dummy_ent2, [], 0)
+	assert_eq(sw3d.active_count(), 2, "dmg_stun_quake spawns a second Shockwave3D instance")
+	var snap2: Array[Dictionary] = sw3d.get_active_snapshot()
+	assert_eq(int(snap2[1]["style"]), Shockwave3D.STYLE_STUN_QUAKE, "dmg_stun_quake uses style 1 (crimson)")
+	assert_ne(int(snap2[0]["seed_i"]), int(snap2[1]["seed_i"]), "consecutive shockwaves get distinct procedural seeds")
+
+	# 3. 12 simultaneous shockwaves stay batched in <= 2 Draw Calls and clean up completely after lifetime
+	sw3d.clear_all()
+	var seen_seeds := {}
+	for k in range(12):
+		var p := Vector2(float(k % 4) * 70.0 - 105.0, float(k / 4) * 70.0 - 105.0)
+		var s := stage.spawn_shockwave_3d(p, 150.0, k % 2)
+		seen_seeds[s] = true
+	assert_eq(sw3d.active_count(), 12, "12 simultaneous shockwaves active")
+	assert_eq(seen_seeds.size(), 12, "all 12 simultaneous shockwaves have unique seeds")
+	sw3d.step(0.08)
+	assert_lte(sw3d.draw_call_estimate(), 2, "12 simultaneous shockwaves still batch into <= 2 Draw Calls")
+	for _step in range(30):
+		sw3d.step(0.05)
+	assert_eq(sw3d.active_count(), 0, "all shockwaves expire cleanly with zero leftovers")
+	assert_eq(sw3d.active_puff_count(), 0, "all dust puffs expire cleanly with zero leftovers")
+	assert_false(sw3d.visible, "Shockwave3D hides cleanly when idle")

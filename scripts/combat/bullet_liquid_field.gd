@@ -2421,6 +2421,19 @@ func bombs_routed_to_3d() -> bool:
 	return _pstage != null and is_instance_valid(_pstage) and _pstage.visible and _pstage.has_method("spawn_bomb_explosion_3d")
 
 
+func shockwaves_routed_to_3d() -> bool:
+	return _pstage != null and is_instance_valid(_pstage) and _pstage.visible and _pstage.has_method("spawn_shockwave_3d")
+
+
+func spawn_shockwave_3d(world_pos: Vector2, radius_px: float = 150.0, style: int = 0, seed_i: int = -1) -> bool:
+	if not shockwaves_routed_to_3d():
+		return false
+	_pstage.call("spawn_shockwave_3d", world_pos, radius_px, style, seed_i)
+	if _pstage.has_method("trigger_shockwave_kick"):
+		_pstage.call("trigger_shockwave_kick", 1.35 if style == 1 else 0.85)
+	return true
+
+
 func sync_3d_ground_fx() -> void:
 	var routed := ground_fx_routed_to_3d()
 	if _fx_batch_ov != null and is_instance_valid(_fx_batch_ov):

@@ -91,6 +91,7 @@ var _ground_mesh: MeshInstance3D
 var _ground_mat: StandardMaterial3D
 var _ground_fx_mesh: GroundFxMesh3D
 var _bomb_explosion_3d: BombExplosion3D
+var _shockwave_3d: Shockwave3D
 var _floor_tex_3d: Texture2D
 ## 模拟云关闭时铺在地面上的 4 张四方连续云彩贴图（同边缘，按格子哈希随机混铺）。
 var _cloud_tile_mat: ShaderMaterial
@@ -354,6 +355,21 @@ func clear_bomb_explosions_3d() -> void:
 		_bomb_explosion_3d.clear_all()
 
 
+func shockwave_3d() -> Shockwave3D:
+	return _shockwave_3d
+
+
+func spawn_shockwave_3d(world_pos: Vector2, radius_px: float = 150.0, style: int = 0, seed_i: int = -1) -> int:
+	if _shockwave_3d == null or not is_instance_valid(_shockwave_3d):
+		return -1
+	return _shockwave_3d.spawn_shockwave(world_pos, radius_px, style, seed_i)
+
+
+func clear_shockwaves_3d() -> void:
+	if _shockwave_3d != null and is_instance_valid(_shockwave_3d):
+		_shockwave_3d.clear_all()
+
+
 func active_3d_clouds() -> Array:
 	var out: Array = []
 	for key in _cloud_active.keys():
@@ -482,6 +498,8 @@ func _build_ground() -> void:
 	_world_root.add_child(_ground_fx_mesh)
 	_bomb_explosion_3d = BombExplosion3D.new()
 	_world_root.add_child(_bomb_explosion_3d)
+	_shockwave_3d = Shockwave3D.new()
+	_world_root.add_child(_shockwave_3d)
 
 
 func _exit_tree() -> void:
@@ -714,6 +732,8 @@ func _process(delta: float) -> void:
 	_anim_time += sim_delta
 	if _bomb_explosion_3d != null and is_instance_valid(_bomb_explosion_3d):
 		_bomb_explosion_3d.step(sim_delta)
+	if _shockwave_3d != null and is_instance_valid(_shockwave_3d):
+		_shockwave_3d.step(sim_delta)
 	_ensure_death_watch_container()
 	_sync_enemies(sim_delta)
 	_step_death_fx(sim_delta)
@@ -1627,6 +1647,10 @@ const BOMB_SHAKE_PX := 34.0
 const BOMB_SHAKE_CHAIN_CAP_PX := 46.0
 const BOMB_SHAKE_DURATION := 0.26
 const BOMB_SHAKE_CD := 0.055
+const SHOCKWAVE_KICK_PX := 11.0
+const SHOCKWAVE_KICK_CAP_PX := 18.0
+const SHOCKWAVE_KICK_DURATION := 0.14
+const SHOCKWAVE_KICK_CD := 0.048
 
 var _bomb_shake_cd: float = 0.0
 var _bomb_shake_timer: float = 0.0
@@ -1652,6 +1676,30 @@ func trigger_bomb_shake(strength: float = 1.0) -> void:
 	_bomb_shake_timer = _bomb_shake_duration
 	_bomb_shake_seed += 1
 	_bomb_shake_kick_dir = Vector2.from_angle(float(_bomb_shake_seed) * 2.39996 + 0.45)
+	var kick_mag := _bomb_shake_amp_px * WORLD_SCALE
+	_shake_offset_3d = Vector3(_bomb_shake_kick_dir.x * kick_mag, 0.0, _bomb_shake_kick_dir.y * kick_mag * 0.85)
+	_sync_camera_transform()
+	_refresh_cull_bounds()
+
+
+func trigger_shockwave_kick(strength: float = 1.0) -> void:
+	## Light, crisp camera micro-kick for 3D procedural shockwaves (smaller & snappier than bomb shake,
+	## anti-dizzy capped on rapid multi-shockwaves, and never stomps an active stronger bomb shake).
+	if _bomb_shake_cd > 0.0:
+		return
+	var s := clampf(strength, 0.4, 1.8)
+	var boost := SHOCKWAVE_KICK_PX * s
+	if _bomb_shake_timer > 0.0 and _bomb_shake_amp_px > SHOCKWAVE_KICK_CAP_PX:
+		return
+	_bomb_shake_cd = SHOCKWAVE_KICK_CD
+	if _bomb_shake_timer > 0.0:
+		_bomb_shake_amp_px = minf(SHOCKWAVE_KICK_CAP_PX, maxf(_bomb_shake_amp_px * 0.65 + boost * 0.45, boost))
+	else:
+		_bomb_shake_amp_px = minf(SHOCKWAVE_KICK_CAP_PX, boost)
+	_bomb_shake_duration = SHOCKWAVE_KICK_DURATION
+	_bomb_shake_timer = _bomb_shake_duration
+	_bomb_shake_seed += 1
+	_bomb_shake_kick_dir = Vector2.from_angle(float(_bomb_shake_seed) * 2.39996 + 0.9)
 	var kick_mag := _bomb_shake_amp_px * WORLD_SCALE
 	_shake_offset_3d = Vector3(_bomb_shake_kick_dir.x * kick_mag, 0.0, _bomb_shake_kick_dir.y * kick_mag * 0.85)
 	_sync_camera_transform()
