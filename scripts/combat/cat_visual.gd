@@ -1063,16 +1063,6 @@ func _draw_brew_effects(ci: CanvasItem) -> void:
 		var center := _rig_to_layer(shaker.position)
 		var t3 := _cup_shake_time
 		var d := _cup_shake_duration
-		var edge := minf(0.10, d * 0.2)
-		var env := smoothstep(0.0, edge, t3) * (1.0 - smoothstep(d - edge, d, t3))
-		var w := cos(t3 * TAU * 5.0) * env
-		for k in 2:
-			var side := 1.0 if k == 0 else -1.0
-			var pts := PackedVector2Array()
-			for j in 9:
-				var q := float(j) / 8.0
-				pts.append(center + Vector2(side * (29.0 + sin(q * PI) * 7.0), lerpf(-25.0, 25.0, q)))
-			ci.draw_polyline(pts, Color(Color("#ffd45c") if k == 0 else Color("#8ff5ff"), env * (0.65 + 0.35 * absf(w))), 3.0, true)
 		for k in 18:
 			var born := (0.02 + float(k % 9) * 0.105 + (0.05 if k >= 9 else 0.0)) / 1.15 * d
 			var life := 0.48 / 1.15 * d
