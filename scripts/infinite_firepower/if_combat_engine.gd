@@ -1801,8 +1801,8 @@ func _step_entity_components(ent: Dictionary, delta: float, enemies: Array) -> v
 					if float(ent["bomb_timer"]) <= 0.0:
 						ent["bomb_exploded"] = true
 						_emit_effect_hit(pos, LiquidFxProfile.FX_BOMB, null)
-						_add_fx("slam_wave", pos, pos, dd_r, Color.html("#FF1A38"), 0.40, 5.0)
-						_trigger_aoe_damage(pos, dd_r, float(p.get("damage", 58.0)) * pm, 340.0, Color.html("#FF1A38"), ent, enemies, false)
+						_add_fx("slam_wave", pos, pos, dd_r, Color.html("#FF7A1A"), 0.40, 5.0)
+						_trigger_aoe_damage(pos, dd_r, float(p.get("damage", 58.0)) * pm, 340.0, Color.html("#FF7A1A"), ent, enemies, false)
 						ent["alive"] = false
 			"geo_spiral":
 				var waves_left := int(ent.get("spiral_waves_left", 6))
@@ -2464,8 +2464,8 @@ func _step_enemy_states(delta: float, enemies: Array) -> void:
 						var dd_r_e := float(cp.get("radius", 150.0))
 						if life <= 0.0:
 							_emit_effect_hit(host_pos, LiquidFxProfile.FX_BOMB, null)
-							_add_fx("slam_wave", host_pos, host_pos, dd_r_e, Color.html("#FF1A38"), 0.40, 5.0)
-							_trigger_aoe_damage(host_pos, dd_r_e, float(cp.get("damage", 58.0)) * pm, 280.0, Color.html("#FF1A38"), {}, enemies, false)
+							_add_fx("slam_wave", host_pos, host_pos, dd_r_e, Color.html("#FF7A1A"), 0.40, 5.0)
+							_trigger_aoe_damage(host_pos, dd_r_e, float(cp.get("damage", 58.0)) * pm, 280.0, Color.html("#FF7A1A"), {}, enemies, false)
 					"dmg_trail_paint":
 						cdict["timer"] = float(cdict.get("timer", 0.25)) - delta
 						if float(cdict["timer"]) <= 0.0:

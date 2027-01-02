@@ -123,9 +123,9 @@ const VORTEX_PLUM := Color("#A96BFF")
 const VORTEX_LIGHT := Color("#D9B8FF")
 const HOMING_PURPLE := Color("#C84BFF")
 const HOMING_GLOW := Color("#DF6BFF")
-const BOMB_RED := Color("#FF3622")
-const BOMB_SPARK := Color("#FFCC33")
-const BOMB_SMOKE := Color("#24222B")
+const BOMB_RED := Color("#FF7A1A")
+const BOMB_SPARK := Color("#FFD23F")
+const BOMB_SMOKE := Color("#2A2522")
 const FUSE_CORD := Color("#C8A878")
 
 var _entries: Array = []
@@ -1082,7 +1082,7 @@ func _draw_shape_channel(pos: Vector2, dir: Vector2, r: float, mask: int, alpha:
 		var sr := maxf(2.6, r * (0.28 + 0.14 * (1.0 - fr))) * spark_pulse
 		_b_circle(tip, sr * 1.45, Color(BOMB_RED.r, BOMB_RED.g, BOMB_RED.b, 0.55 * alpha))
 		_b_circle(tip, sr * 0.92, Color(BOMB_SPARK.r, BOMB_SPARK.g, BOMB_SPARK.b, 0.96 * alpha))
-		_b_circle(tip, sr * 0.45, Color(1.0, 1.0, 1.0, 0.98 * alpha))
+		_b_circle(tip, sr * 0.45, Color(1.0, 248.0 / 255.0, 214.0 / 255.0, 0.98 * alpha))
 		var ray_n := 4 if _lod_level < 2 else 2
 		var ray_a0 := _anim_time * 18.0 + phase
 		for ri in ray_n:
@@ -1190,7 +1190,7 @@ func _draw_hit_fx_pool(ink: Color) -> void:
 		if (flags & FX_BOMB) != 0:
 			var r_b := 126.0 * sc
 			var pure_k := Color(0.0, 0.0, 0.0, 1.0)
-			var crim := Color(1.0, 0.102, 0.220, 1.0)
+			var flame_orange := Color("#FF7A1A")
 			var bias_ang := float(seed_i % 360) * (TAU / 360.0)
 
 			# Queue 16-frame comic cauliflower-dome flipbook sprite (single atlas, non-linear VFX timing)
@@ -1201,17 +1201,20 @@ func _draw_hit_fx_pool(ink: Color) -> void:
 				var flip_h := (seed_i % 2) == 1
 				var src_x := float(col_i) * BOMB_V5_FLIPBOOK_CELL
 				var src_y := float(row_i) * BOMB_V5_FLIPBOOK_CELL
-				var src_rect := Rect2(src_x + BOMB_V5_FLIPBOOK_CELL, src_y, -BOMB_V5_FLIPBOOK_CELL, BOMB_V5_FLIPBOOK_CELL) if flip_h else Rect2(src_x, src_y, BOMB_V5_FLIPBOOK_CELL, BOMB_V5_FLIPBOOK_CELL)
+				# Keep atlas source regions positive; negative source widths sample the next cell.
+				var src_rect := Rect2(src_x, src_y, BOMB_V5_FLIPBOOK_CELL, BOMB_V5_FLIPBOOK_CELL)
 				var blast_sz := r_b * 2.55
 				# Anchor base of hemispherical dome right at impact world position (y = BASE_Y ~ 0.72 of cell height)
 				var dst_rect := Rect2(pos.x - blast_sz * 0.5, pos.y - blast_sz * 0.72, blast_sz, blast_sz)
+				if flip_h:
+					dst_rect.size.x = -dst_rect.size.x
 				_bomb_flipbook_quads.append({
 					"dst": dst_rect,
 					"src": src_rect,
 					"mod": Color(1.0, 1.0, 1.0, 1.0),
 				})
 
-			# 8-12 sharp jagged char/crimson debris shards with REAL gravity + 2 ground bounces (0.38 restitution decay)
+			# 8-12 sharp jagged char/yellow-orange debris shards with REAL gravity + 2 ground bounces (0.38 restitution decay)
 			if t >= 0.03 and t < 0.98:
 				var shard_n := 12 if _lod_level == 0 else (9 if _lod_level == 1 else 6)
 				var rest := BOMB_V5_DEBRIS_BOUNCE_RESTITUTION
@@ -1280,16 +1283,18 @@ func _draw_hit_fx_pool(ink: Color) -> void:
 						s_pos - rx * (sz * 0.88) - ry * (sz * 0.22),
 						s_pos - ry * (sz * 0.56) + rx * (sz * 0.24),
 					])
-					var is_red := (di % 3 == 1)
-					var d_col := crim if is_red else pure_k
+					var is_flame := (di % 3 == 1)
+					var d_col := flame_orange if is_flame else (Color("#1A120E") if di % 3 == 2 else pure_k)
+					if is_flame and di % 2 == 0:
+						d_col = Color("#FFD23F")
 					_b_polygon(shard_poly, Color(d_col.r, d_col.g, d_col.b, d_alpha * 0.96))
-					if not is_red and (di % 2 == 0):
+					if not is_flame and (di % 2 == 0):
 						var glint_poly := PackedVector2Array([
 							s_pos + rx * (sz * 0.65),
 							s_pos + ry * (sz * 0.22),
 							s_pos - rx * (sz * 0.18),
 						])
-						_b_polygon(glint_poly, Color(1.0, 1.0, 1.0, d_alpha * 0.88))
+						_b_polygon(glint_poly, Color(1.0, 248.0 / 255.0, 214.0 / 255.0, d_alpha * 0.88))
 
 func _build_comic_smoke_poly(center: Vector2, base_r: float, verts: int, seed_phase: float) -> PackedVector2Array:
 	var pts := PackedVector2Array()

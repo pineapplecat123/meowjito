@@ -3631,7 +3631,7 @@ class _OverlaySplashFx extends Node2D:
 					"lob_target":
 						_draw_semantic_lob_target(p1, pr_c["screen"], rad, t, fx_alpha, ws)
 					"slam_wave":
-						_draw_semantic_slam_wave(p1, rad, t, alpha, ws)
+						_draw_semantic_slam_wave(p1, rad, t, alpha, ws, base_col)
 					"force_attract":
 						_draw_semantic_force_attract(p1, rad, t, alpha, ws)
 					"force_repel":
@@ -3726,12 +3726,14 @@ class _OverlaySplashFx extends Node2D:
 		_b_polygon(inner_pts, Color(0.02, 0.02, 0.04, base_a * 0.88))
 
 	# 2. slam_wave: 6-8 jagged black comic ground fissures + flying rock wedges + fractured ink arc shards
-	func _draw_semantic_slam_wave(wp: Vector2, rad: float, t: float, alpha: float, ws: float) -> void:
+	func _draw_semantic_slam_wave(wp: Vector2, rad: float, t: float, alpha: float, ws: float, base_col: Color = C_CRIMSON) -> void:
 		var ease_t := 1.0 - pow(1.0 - t, 2.2)
 		var cur_r := rad * lerpf(0.30, 1.12, ease_t)
 		var ink := Color(0.0, 0.0, 0.0, minf(1.0, alpha * 1.15))
 		var white := Color(1.0, 1.0, 1.0, alpha * 0.96)
 		var red := Color(C_CRIMSON.r, C_CRIMSON.g, C_CRIMSON.b, alpha * 0.95)
+		if base_col.to_html(false) == "ff7a1a":
+			red = Color(base_col.r, base_col.g, base_col.b, alpha * 0.95)
 		var seed_base := wp.x * 0.13 + wp.y * 0.29
 
 		# 7 jagged black comic ground fissures tearing outward from center

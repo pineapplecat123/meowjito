@@ -120,6 +120,9 @@ func test_delayed_detonate_still_detonates_cleanly_without_ground_circle() -> vo
 	var eng: Node = run.if_engine
 	var cards: Array[String] = ["dmg_delayed_detonate"]
 	var enemies: Array = [enemy]
+	# Initial random enemies are only queued for deletion; keep this fuse test isolated from them.
+	eng.enemies_provider = func() -> Array:
+		return enemies
 	var center := Vector2(0.0, -160.0)
 	var bomb: Dictionary = eng._spawn_carrier("car_static", center, -PI * 0.5, 0, [], cards, enemies)
 	assert_false(bomb.is_empty())
@@ -200,6 +203,16 @@ func test_bomb_v5_flipbook_timing_2bounce_debris_and_low_draw_calls() -> void:
 	assert_eq(layer.last_flipbook_count, 1, "Bomb v5 renders 1 flipbook quad from single atlas")
 	assert_gt(layer.last_tri_count, 20, "Bomb v5 renders 2-bounce physics debris shards in triangle batch")
 	assert_lte(layer.last_draw_call_estimate, 2, "Bomb v5 uses <=2 DCs total (1 atlas + 1 debris tri array)")
+	var hit: Dictionary = layer._hit_fx[0]
+	hit["age"] = float(hit["life"]) * 0.145
+	for test_seed in [0, 1]:
+		hit["seed"] = test_seed
+		layer._draw()
+		var q: Dictionary = layer._bomb_flipbook_quads[0]
+		var src: Rect2 = q["src"]
+		var dst: Rect2 = q["dst"]
+		assert_eq(src, Rect2(768.0, 0.0, 256.0, 256.0), "Both normal and mirrored bombs sample the correct atlas cell")
+		assert_almost_eq(dst.position.x, 240.0 - absf(dst.size.x) * 0.5, 0.01, "Mirrored bomb stays centered on the explosion")
 
 
 func test_zero_antialiased_true_in_modified_vfx_scripts() -> void:

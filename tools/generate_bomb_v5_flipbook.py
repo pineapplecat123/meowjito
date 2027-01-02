@@ -3,9 +3,9 @@
 Generate a 4x4 (16-frame) 1024x1024 comic paper-ink Bomb v5 Flipbook PNG
 (assets/vfx/bomb_v5_flipbook.png) matching the Pinterest anime/comic explosion style:
 - Volumetric hemispherical "cauliflower-dome" fireball (16 tightly packed bulbous lobes)
-  with inverted cel-shading (blinding #FFFFFF bottom/crevices -> #FF5A26/#FF1A38 fiery mid-band
-  -> #140A0A/#000000 charred dark ink top/outer caps).
-- Base upward-curling "jagged shockwave crown" (bowl-shaped splash skirt with bright #FFFFFF
+  with inverted cel-shading (incandescent #FFF8D6 bottom/crevices -> #FFD23F/#FF7A1A yellow-orange mid-band
+  -> #1A120E/#000000 charred dark ink top/outer caps).
+- Base upward-curling "jagged shockwave crown" (bowl-shaped splash skirt with bright #FFF8D6
   outer edge + torn #000000 inner shadow + flaring left/right wing spikes, F2-F6).
 - Soft ground-hugging rolling base smoke + rising ember sparks.
 - F8-F16 chew-out internal alpha erosion (irregular holes eaten from inside out, breaking into
@@ -203,9 +203,9 @@ def render_frame(fi: int) -> np.ndarray:
         ink_m = (r_eff < 0.22) & (edge_guard > 0.1)
         red_m = (r_eff < 0.10)
         wh_m = (rr0 < 0.042)
-        rgba[ink_m] = [14, 8, 10, 255]
-        rgba[red_m] = [255, 26, 56, 255]
-        rgba[wh_m] = [255, 255, 255, 255]
+        rgba[ink_m] = [26, 18, 14, 255]
+        rgba[red_m] = [255, 122, 26, 255]
+        rgba[wh_m] = [255, 248, 214, 255]
         rgba[:, :, 3] = smooth_alpha(ink_m)
         return rgba
 
@@ -254,7 +254,7 @@ def render_frame(fi: int) -> np.ndarray:
         val = np.clip(1.0 - (dist / max(0.05, rad)) ** 1.45, 0.0, 1.0) * lobe_fade
 
         # INVERTED CEL-SHADING per lobe:
-        # Hottest at the bottom & inward side of each lobe, darkest (#140A0A) at the top/outer cap!
+        # Hottest at the bottom & inward side of each lobe, darkest (#1A120E) at the top/outer cap!
         out_dir_x = lx / max(0.12, math.hypot(lx, ly_rel))
         out_dir_y = -0.85  # top cap is dark
         cap_dot = (dx * out_dir_x * 0.55 + dy * out_dir_y * 0.85) / max(0.06, rad)
@@ -327,13 +327,13 @@ def render_frame(fi: int) -> np.ndarray:
         g_dark = base_mask & (gs <= 0.34)
         g_mid = base_mask & (gs > 0.34) & (gs <= 0.56)
         g_hi = base_mask & (gs > 0.56)
-        rgba[g_dark] = [44, 42, 46, 255]
-        rgba[g_mid] = [190, 188, 184, 255]
-        rgba[g_hi] = [244, 242, 236, 255]
+        rgba[g_dark] = [42, 37, 34, 255]
+        rgba[g_mid] = [214, 210, 202, 255]
+        rgba[g_hi] = [245, 242, 236, 255]
         # Warm rim light on ground puffs during peak flash
         if fire_temp > 0.4:
             g_warm = base_mask & (base_heat > 0.42) & (gs > 0.46)
-            rgba[g_warm] = [255, 220, 210, 255]
+            rgba[g_warm] = [255, 210, 63, 255]
 
     # Paint cauliflower dome with INVERTED CEL-SHADING during fire frames (F1..F6)
     # transitioning into heavy dark-capped comic billowing smoke (F7..F15)
@@ -348,11 +348,11 @@ def render_frame(fi: int) -> np.ndarray:
             ) * (0.48 + 0.62 * fire_temp)
 
             # 4 crisp cel-shaded bands matching the Pinterest cauliflower fireball:
-            # 1) Deep charred dark ink cap (#140A0A) on top/outer of every lobe
-            # 2) Vivid crimson band (#FF1A38)
-            # 3) Hot orange-red transition (#FF5A26)
-            # 4) Blinding white incandescent bottom/crevice core (#FFFFFF)
-            rgba[dome_mask] = [20, 10, 10, 255]
+            # 1) Deep charred dark ink cap (#1A120E) on top/outer of every lobe
+            # 2) Fiery orange band (#FF7A1A)
+            # 3) Bright golden-yellow flame band (#FFD23F)
+            # 4) Warm cream-yellow incandescent bottom/crevice core (#FFF8D6)
+            rgba[dome_mask] = [26, 18, 14, 255]
             m_crimson = dome_mask & (heat > 0.36)
             m_orange = dome_mask & (heat > 0.52)
             m_white = dome_mask & (heat > 0.68)
@@ -364,23 +364,23 @@ def render_frame(fi: int) -> np.ndarray:
                 sm_char = dome_mask & (~m_crimson)
                 sm_mid = sm_char & (sm_shade > 0.40)
                 sm_lit = sm_char & (sm_shade > 0.58)
-                rgba[sm_char] = [42, 38, 42, 255]
+                rgba[sm_char] = [42, 37, 34, 255]
                 if smoke_mix >= 0.45:
-                    rgba[sm_mid] = [184, 182, 178, 255]
-                    rgba[sm_lit] = [242, 240, 234, 255]
+                    rgba[sm_mid] = [214, 210, 202, 255]
+                    rgba[sm_lit] = [245, 242, 236, 255]
                 else:
-                    rgba[sm_mid] = [96, 86, 86, 255]
-                    rgba[sm_lit] = [185, 178, 172, 255]
+                    rgba[sm_mid] = [42, 37, 34, 255]
+                    rgba[sm_lit] = [214, 210, 202, 255]
 
-            rgba[m_crimson] = [255, 26, 56, 255]
-            rgba[m_orange] = [255, 90, 38, 255]
-            rgba[m_white] = [255, 255, 255, 255]
+            rgba[m_crimson] = [255, 122, 26, 255]
+            rgba[m_orange] = [255, 210, 63, 255]
+            rgba[m_white] = [255, 248, 214, 255]
         else:
             # Pure cel-shaded comic billowing smoke (F7..F15) with dark underside & crisp white top
             sm_shade = (1.0 - lobe_heat) * 0.52 + billow_noise * 0.30 + (1.0 - base_heat) * 0.18
-            rgba[dome_mask] = [48, 48, 54, 255]
-            rgba[dome_mask & (sm_shade > 0.34)] = [196, 194, 189, 255]
-            rgba[dome_mask & (sm_shade > 0.54)] = [246, 245, 240, 255]
+            rgba[dome_mask] = [42, 37, 34, 255]
+            rgba[dome_mask & (sm_shade > 0.34)] = [214, 210, 202, 255]
+            rgba[dome_mask & (sm_shade > 0.54)] = [245, 242, 236, 255]
 
         # Crisp comic ink fold creases between cauliflower lobes
         if fi <= 10:
@@ -396,12 +396,12 @@ def render_frame(fi: int) -> np.ndarray:
     c_out, c_in, c_edge = render_shockwave_crown(fi, billow_noise, detail_noise)
     if np.any(c_edge):
         rgba[c_edge] = [0, 0, 0, 255]
-        rgba[c_out] = [255, 255, 255, 255]
-        rgba[c_in] = [14, 10, 12, 255]
-        # Fiery red accent along the inner tear of the crown on F1-F3
+        rgba[c_out] = [255, 248, 214, 255]
+        rgba[c_in] = [0, 0, 0, 255]
+        # Fiery orange accent along the inner tear of the crown on F1-F3
         if fi <= 3:
             c_red = c_in & (detail_noise > 0.56)
-            rgba[c_red] = [255, 26, 56, 255]
+            rgba[c_red] = [255, 122, 26, 255]
         outline_mask = outline_mask | c_edge
 
     # Add tiny bright rising ember sparks above the dome (F1..F12)
@@ -426,7 +426,7 @@ def render_frame(fi: int) -> np.ndarray:
             e_out = (ed_s < er + 0.009) & (edge_guard > 0.2)
             e_in = (ed_s < er) & (edge_guard > 0.2)
             rgba[e_out] = [0, 0, 0, 255]
-            rgba[e_in] = [255, 255, 255, 255] if fi <= 4 else [255, 90, 38, 255]
+            rgba[e_in] = [255, 248, 214, 255] if fi <= 2 else ([255, 210, 63, 255] if fi <= 4 else [255, 122, 26, 255])
             ember_alpha_mask = ember_alpha_mask | e_out
 
     final_mask = outline_mask | ember_alpha_mask
@@ -445,7 +445,7 @@ def main() -> None:
         cov = float(np.mean(frame[:, :, 3] > 20)) * 100.0
         coverage.append((fi, cov))
 
-    out_path = "/workspace/wt-bomb-v5/assets/vfx/bomb_v5_flipbook.png"
+    out_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "vfx", "bomb_v5_flipbook.png")
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     Image.fromarray(sheet, mode="RGBA").save(out_path, optimize=True)
 
@@ -459,7 +459,7 @@ def main() -> None:
     for fi in range(16):
         r = fi // GRID
         c = fi % GRID
-        draw.text((c * CELL + 8, r * CELL + 6), f"F{fi+1} ({coverage[fi][1]:.1f}%)", fill=(160, 30, 40))
+        draw.text((c * CELL + 8, r * CELL + 6), f"F{fi+1} ({coverage[fi][1]:.1f}%)", fill=(42, 37, 34))
     prev.save("/tmp/bomb_v5_flipbook_preview_v3.png")
 
     print("Saved:", out_path, "bytes:", os.path.getsize(out_path))
