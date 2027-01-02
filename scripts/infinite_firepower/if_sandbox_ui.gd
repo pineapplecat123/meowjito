@@ -5,6 +5,7 @@ class_name IFSandboxUI
 ## 视觉严格沿用纸感墨线 + 5 档单底色平顶小票 + 1-bit 像素图标；所有动效空闲时自动停用 _process，零性能泄漏。
 
 signal exit_to_normal_requested()
+signal return_to_main_menu_requested()
 signal slot_add_requested(card_id: String, preferred_slot: int)
 signal slot_remove_requested(slot_index: int)
 signal slot_swap_requested(from_slot: int, to_slot: int)
@@ -112,6 +113,7 @@ var _fps_label: Label
 var _dps_label: Label
 var _count_label: Label
 var _exit_btn: Button
+var _main_menu_btn: Button
 
 var _shaker_panel: PanelContainer
 var _slot_cells: Array[Control] = []
@@ -229,6 +231,15 @@ func _build_ui() -> void:
 		exit_to_normal_requested.emit()
 	)
 	top_row.add_child(_exit_btn)
+
+	_main_menu_btn = _make_button("返回主菜单", 18, WHITE, INK, INK)
+	_main_menu_btn.name = "ReturnMainMenuButton"
+	_main_menu_btn.custom_minimum_size = Vector2(118, 36)
+	_main_menu_btn.pressed.connect(func() -> void:
+		_trigger_btn_bounce(_main_menu_btn)
+		return_to_main_menu_requested.emit()
+	)
+	top_row.add_child(_main_menu_btn)
 
 	# 2. 10 槽调酒器 + 锁杯 + 白话逻辑流
 	_shaker_panel = PanelContainer.new()

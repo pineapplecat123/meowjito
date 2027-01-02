@@ -15,7 +15,10 @@ var _player: Player
 var _spawner: EnemySpawner
 var _hud_root: Control
 var _hud_label: Label
+signal return_to_main_menu_requested
+
 var _overlay: Label
+var _overlay_menu_btn: Button
 var _joystick_anchor: Vector2 = Vector2(0.5, 0.88)
 var _joystick: HudJoystick
 ## 右下角「背包」按钮 + 只读背包面板
@@ -203,6 +206,9 @@ func run_deferred_boot_slices() -> void:
 		if_spawner.enabled = false
 	if if_engine != null:
 		if_engine.enabled = false
+	if settings_ui != null:
+		settings_ui.set_floating_button_visible(false)
+		settings_ui.set_return_to_main_menu_visible(false)
 	_boot_reveal_pending = true
 	boot_slices_completed = true
 	await get_tree().process_frame
@@ -212,14 +218,32 @@ func finish_boot_reveal() -> void:
 	if not _boot_reveal_pending:
 		return
 	_boot_reveal_pending = false
+	if awaiting_start_pick:
+		awaiting_start_pick = false
+		_close_start_pick_layer()
+		if not infinite_firepower_mode and not sandbox_mode:
+			enter_infinite_firepower()
+	visible = true
 	if _spawner != null:
 		_spawner.enabled = _pre_reveal_spawner_enabled
 	if if_spawner != null:
 		if_spawner.enabled = _pre_reveal_if_spawner_enabled
 	if if_engine != null:
 		if_engine.enabled = _pre_reveal_if_engine_enabled
+	if settings_ui != null:
+		settings_ui.layer = 30
+		settings_ui.set_floating_button_visible(true)
+		settings_ui.set_return_to_main_menu_visible(true)
 	set_physics_process(true)
 	set_process_unhandled_input(true)
+
+
+func prepare_for_main_menu_teardown() -> void:
+	Enemy.sandbox_damage_hook = Callable()
+	if if_sandbox != null and is_instance_valid(if_sandbox):
+		if_sandbox.cleanup_for_main_menu()
+	if settings_ui != null and is_instance_valid(settings_ui):
+		settings_ui.close_panel()
 
 
 func _give_starting_ammo() -> void:
@@ -643,6 +667,31 @@ func _build_ui() -> void:
 	UiFont.apply_to_control(_overlay, 36)
 	root.add_child(_overlay)
 
+	_overlay_menu_btn = Button.new()
+	_overlay_menu_btn.name = "DeathReturnMainMenuButton"
+	_overlay_menu_btn.text = "返回主菜单"
+	_overlay_menu_btn.visible = false
+	_overlay_menu_btn.focus_mode = Control.FOCUS_NONE
+	_overlay_menu_btn.mouse_filter = Control.MOUSE_FILTER_STOP
+	var ob_normal := StyleBoxFlat.new()
+	ob_normal.bg_color = ThemePalette.get_color("surface")
+	ob_normal.border_color = ThemePalette.get_color("ink")
+	ob_normal.set_border_width_all(3)
+	ob_normal.set_content_margin_all(10)
+	var ob_hover := ob_normal.duplicate() as StyleBoxFlat
+	ob_hover.bg_color = ThemePalette.get_color("paper")
+	_overlay_menu_btn.add_theme_stylebox_override("normal", ob_normal)
+	_overlay_menu_btn.add_theme_stylebox_override("hover", ob_hover)
+	_overlay_menu_btn.add_theme_stylebox_override("pressed", ob_hover)
+	_overlay_menu_btn.add_theme_stylebox_override("focus", ob_normal)
+	for ck in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+		_overlay_menu_btn.add_theme_color_override(ck, ThemePalette.get_color("ink"))
+	UiFont.apply_to_control(_overlay_menu_btn, 26)
+	_overlay_menu_btn.pressed.connect(func() -> void:
+		return_to_main_menu_requested.emit()
+	)
+	root.add_child(_overlay_menu_btn)
+
 	_hud_root = root
 	_joystick = HudJoystick.new()
 	var jx := balance.get_float("joystick", "anchor_x", 0.5)
@@ -696,6 +745,14 @@ func _layout_hud_controls() -> void:
 	if _overlay != null:
 		var ov_rect := ViewportLayout.clamped_modal_rect(safe, Vector2(600.0, 180.0), Vector2(20.0, 20.0))
 		ViewportLayout.apply_rect_offsets(_overlay, ov_rect)
+		if _overlay_menu_btn != null:
+			var btn_w := 240.0
+			var btn_h := 58.0
+			var btn_rect := Rect2(
+				Vector2(ov_rect.position.x + (ov_rect.size.x - btn_w) * 0.5, ov_rect.end.y + 18.0),
+				Vector2(btn_w, btn_h)
+			)
+			ViewportLayout.apply_rect_offsets(_overlay_menu_btn, btn_rect)
 	if _joystick != null:
 		var jsz := _joystick.size
 		var max_x := maxf(safe.position.x + 8.0, safe.end.x - jsz.x - 8.0)
@@ -943,6 +1000,8 @@ func _build_settings_ui() -> void:
 	_apply_cloud_effect(false)
 	settings_ui.opened.connect(_sync_pause)
 	settings_ui.closed.connect(_sync_pause)
+	settings_ui.return_to_main_menu_requested.connect(func() -> void: return_to_main_menu_requested.emit())
+	settings_ui.set_return_to_main_menu_visible(not defer_boot_slices)
 
 
 func liquid_field_or_null() -> BulletLiquidField:
@@ -1113,6 +1172,8 @@ func _on_player_died() -> void:
 		_game_over_kind = "dead_waiting_restart"
 		_overlay.visible = true
 		_overlay.text = "无限火力结束 · Lv.%d · 击杀 %d\n点摇杆外任意处或按 R 重开" % [if_level, _kills]
+		if _overlay_menu_btn != null:
+			_overlay_menu_btn.visible = true
 		return
 	if not sandbox_mode and day_night != null:
 		_spawn_death_loot_bag()
@@ -1134,6 +1195,8 @@ func _on_player_died() -> void:
 	_game_over_kind = "dead_waiting_restart"
 	_overlay.visible = true
 	_overlay.text = "你挂了\n点摇杆外任意处或按 R 重开"
+	if _overlay_menu_btn != null:
+		_overlay_menu_btn.visible = true
 	_refresh_hud()
 
 
@@ -1144,9 +1207,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		_restart()
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton and event.pressed:
+		if _overlay_menu_btn != null and _overlay_menu_btn.visible and _overlay_menu_btn.get_global_rect().has_point((event as InputEventMouseButton).position):
+			return
 		_restart()
 		get_viewport().set_input_as_handled()
 	elif event is InputEventScreenTouch and event.pressed:
+		if _overlay_menu_btn != null and _overlay_menu_btn.visible and _overlay_menu_btn.get_global_rect().has_point((event as InputEventScreenTouch).position):
+			return
 		_restart()
 		get_viewport().set_input_as_handled()
 
@@ -1366,6 +1433,7 @@ func enter_if_sandbox() -> void:
 	if if_sandbox == null or not is_instance_valid(if_sandbox):
 		if_sandbox = IFSandboxController.new()
 		if_sandbox.setup(self)
+		if_sandbox.return_to_main_menu_requested.connect(func() -> void: return_to_main_menu_requested.emit())
 		add_child(if_sandbox)
 	if_sandbox.enter_sandbox()
 	if _hud_label:
@@ -1873,6 +1941,8 @@ func _show_end_overlay(victory: bool) -> void:
 	if _overlay == null:
 		return
 	_overlay.visible = true
+	if _overlay_menu_btn != null:
+		_overlay_menu_btn.visible = true
 	if victory:
 		_overlay.text = "撑过 7 天！胜利\n点任意处或按 R 重开"
 	else:
@@ -1970,6 +2040,8 @@ func _revive_player_at_bar() -> void:
 	_game_over_kind = ""
 	if _overlay:
 		_overlay.visible = false
+	if _overlay_menu_btn != null:
+		_overlay_menu_btn.visible = false
 
 
 ## 给 Cylinder / 测试用的公开钩子：白天怪掉杯材，夜晚怪掉金币。

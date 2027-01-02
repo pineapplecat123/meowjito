@@ -8,7 +8,8 @@ class_name IFSandboxController
 ## UI 由 Cylinder 的 IFSandboxUI 负责，本控制器只通过其公开信号与 setter 对接。
 
 signal sandbox_entered()
-signal sandbox_exited()
+signal sandbox_exited
+signal return_to_main_menu_requested()
 signal slots_changed(slots: Array)
 signal cup_lock_changed(locked: bool)
 signal spawn_mode_changed(mode_id: String)
@@ -119,6 +120,17 @@ func enter_sandbox() -> void:
 	sandbox_entered.emit()
 
 
+func cleanup_for_main_menu() -> void:
+	active = false
+	Enemy.sandbox_damage_hook = Callable()
+	set_process(false)
+	_damage_events.clear()
+	if ui_layer != null and is_instance_valid(ui_layer):
+		ui_layer.queue_free()
+	ui_layer = null
+	ui = null
+
+
 func exit_sandbox() -> void:
 	if not active:
 		return
@@ -182,6 +194,7 @@ func _build_ui() -> void:
 		ring.set("range_radius_px", TARGET_ZONE_RADIUS)
 
 	ui.connect("exit_to_normal_requested", exit_sandbox)
+	ui.connect("return_to_main_menu_requested", func() -> void: return_to_main_menu_requested.emit())
 	ui.connect("slot_add_requested", func(card_id: String, preferred: int) -> void: add_card(card_id, preferred))
 	ui.connect("slot_remove_requested", remove_slot)
 	ui.connect("slot_swap_requested", swap_slots)

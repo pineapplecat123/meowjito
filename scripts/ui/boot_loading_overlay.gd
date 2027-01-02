@@ -38,6 +38,7 @@ var _next_gen_time: float = 5.0
 var _rng := RandomNumberGenerator.new()
 var _dismissing: bool = false
 var _dismissed_emitted: bool = false
+var _overlay_visible: bool = true
 var rendered_frames: int = 0
 
 
@@ -116,6 +117,35 @@ func get_rendered_frames() -> int:
 
 func is_dismissing() -> bool:
 	return _dismissing
+
+
+func is_overlay_visible() -> bool:
+	return _overlay_visible and visible
+
+
+func set_overlay_visible(shown: bool) -> void:
+	_overlay_visible = shown
+	visible = shown
+	set_process(shown)
+	if shown:
+		_dismissing = false
+		if _canvas != null:
+			_canvas.visible = true
+			_canvas.modulate.a = 1.0
+			_canvas.mouse_filter = Control.MOUSE_FILTER_STOP
+			_canvas.queue_redraw()
+	else:
+		if _canvas != null:
+			_canvas.visible = false
+			_canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+
+func hide_overlay() -> void:
+	set_overlay_visible(false)
+
+
+func show_overlay() -> void:
+	set_overlay_visible(true)
 
 
 func get_scroll_offset(row: int = 0) -> float:

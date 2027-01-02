@@ -1,26 +1,33 @@
 extends Node2D
 
-## 两段式异步主入口：
-## 1) 零重型 preload / 零 CombatRun & HotPatcher 编译期强引用，首帧仅挂 9KB 图标墙 BootLoadingOverlay；
-## 2) 先稳跑数帧滚动动效，再在后台线程（Web 端分帧切片）加载热更脚本、字体、3D 场景与战斗场景；
-## 3) 战斗场景按帧切片构建 + 背后预热首帧渲染，满足最短顺滑展示时长（>= 1.1s）后平滑淡出。
+## 两段式异步主入口 + 主菜单零缝衔接：
+## 1) 零重型 preload / 零 CombatRun & HotPatcher & BootLoadingOverlay & MainMenuUI 编译期强引用；
+## 2) 首帧挂载 9KB 图标墙 BootLoadingOverlay，后台分帧加载资源与挂起态 CombatRun + 3D 预热；
+## 3) 满足最短顺滑展示时长（>= 1.1s）后保留 BootLoadingOverlay 继续平滑滚动，零缝叠入 MainMenuUI；
+## 4) 主菜单支持「无限模式」「沙盒模式（自动展开 95 卡抽屉）」「设置（layer 37 浮于主菜单之上）」与「返回主菜单」完整闭环。
 
 signal boot_stage_changed(stage: String)
 signal boot_completed
+signal _combat_run_rebuilt
 
 const HOT_PATCHER_SCRIPT_PATH := "res://scripts/core/hot_patcher.gd"
 const BOOT_OVERLAY_SCRIPT_PATH := "res://scripts/ui/boot_loading_overlay.gd"
+const MAIN_MENU_SCRIPT_PATH := "res://scripts/ui/main_menu_ui.gd"
 const COMBAT_RUN_SCRIPT_PATH := "res://scripts/combat/combat_run.gd"
 const PRELOAD_RESOURCE_PATHS: PackedStringArray = [
 	"res://assets/fonts/NotoSansSC-UI.ttf",
 	"res://assets/ground/tile_wild_floor.png",
 	"res://assets/characters/parts/shaker.png",
+	"res://assets/icons/items/ink/meta_chaos_dice.png",
+	"res://assets/ui/main_menu/cat_hero_sticker.png",
+	"res://assets/ui/main_menu/title_meowjito_sticker.png",
 	"res://shaders/floor_base.gdshader",
 	"res://shaders/cloud_ground_tiles.gdshader",
 	"res://shaders/enemy_sprite_flash.gdshader",
 	"res://scripts/visuals/cloud_ground.gd",
 	"res://scripts/combat/cat_visual.gd",
 	"res://scripts/ui/settings_ui.gd",
+	"res://scripts/ui/main_menu_ui.gd",
 	"res://scripts/visuals/perspective_stage_3d.gd",
 	"res://scripts/infinite_firepower/if_ui.gd",
 	"res://scripts/combat/combat_run.gd",
@@ -30,8 +37,11 @@ const INTRO_SMOOTH_FRAMES := 3
 const WARMUP_RENDER_FRAMES := 2
 const MIN_SHOWCASE_SECONDS := 1.1
 
-## 无头测试兼容：存量 15 个无头测试会在 add_child(main) 后立刻同步找 CombatRun；
-## 新异步启动单测与基准测试置为 true 即可完整走两段式异步加载流程。
+const SETTINGS_LAYER_IN_GAME := 30
+const SETTINGS_LAYER_MAIN_MENU := 37
+
+## 无头测试兼容：存量无头测试会在 add_child(main) 后立刻同步找 CombatRun；
+## 异步启动与主菜单单测置为 true 即可完整走两段式异步加载 + 主菜单流程。
 static var force_async_boot_in_headless: bool = false
 ## 测试可覆写最短展示时长（< 0 使用默认 MIN_SHOWCASE_SECONDS = 1.1s）
 static var min_showcase_seconds_override: float = -1.0
@@ -39,9 +49,14 @@ static var min_showcase_seconds_override: float = -1.0
 var boot_ready: bool = false
 var boot_stage: String = "init"
 var boot_loader: CanvasLayer = null
+var main_menu: CanvasLayer = null
 var combat_run: Node = null
 var hot_patcher: Node = null
 var _preloaded_resources: Array[Resource] = []
+var _patch_mounted: bool = false
+var _on_main_menu: bool = false
+var _rebuilding_combat_run: bool = false
+var _settings_closed_cb: Callable = Callable()
 
 
 func _ready() -> void:
@@ -95,19 +110,19 @@ func _boot_sync_headless() -> void:
 
 
 func _start_async_boot() -> void:
-	# 阶段 0：先同步挂载本地有效热更包（仅数毫秒），确保 BootLoadingOverlay 及后续资源优先命中热更覆盖
+	# 阶段 0：先同步挂载本地有效热更包（仅数毫秒），确保 BootLoadingOverlay / MainMenuUI 及后续资源优先命中热更覆盖
 	_set_stage("mount_patch")
 	var hp_script := ResourceLoader.load(HOT_PATCHER_SCRIPT_PATH) as Script
-	var patch_mounted := false
+	_patch_mounted = false
 	if hp_script != null and hp_script.call("is_hot_patch_platform"):
-		patch_mounted = bool(hp_script.call("mount_local_patch_if_valid"))
-		if patch_mounted:
+		_patch_mounted = bool(hp_script.call("mount_local_patch_if_valid"))
+		if _patch_mounted:
 			hp_script = ResourceLoader.load(HOT_PATCHER_SCRIPT_PATH, "", ResourceLoader.CACHE_MODE_REPLACE) as Script
 
 	# 阶段 1：动态加载 BootLoadingOverlay（无编译期强引用，可吃热更）并秒出 -20° 95 图标滚动墙
 	_set_stage("overlay_intro")
-	var overlay_cache_mode := ResourceLoader.CACHE_MODE_REPLACE if patch_mounted else ResourceLoader.CACHE_MODE_REUSE
-	var overlay_script := ResourceLoader.load(BOOT_OVERLAY_SCRIPT_PATH, "", overlay_cache_mode) as Script
+	var cache_mode := ResourceLoader.CACHE_MODE_REPLACE if _patch_mounted else ResourceLoader.CACHE_MODE_REUSE
+	var overlay_script := ResourceLoader.load(BOOT_OVERLAY_SCRIPT_PATH, "", cache_mode) as Script
 	if overlay_script != null:
 		boot_loader = overlay_script.new() as CanvasLayer
 		add_child(boot_loader)
@@ -116,23 +131,17 @@ func _start_async_boot() -> void:
 		if not _is_alive():
 			return
 
-	# 阶段 2B：后台线程（Web 端分帧切片）加载字体、3D 场景、UI 与战斗主脚本
+	# 阶段 2B：后台线程（Web 端分帧切片）加载字体、贴纸、3D 场景、UI 与战斗主脚本
 	_set_stage("preload_resources")
 	await _preload_resources_async(PRELOAD_RESOURCE_PATHS)
 	if not _is_alive():
 		return
 
-	# 阶段 2C：分帧实例化 CombatRun + 挂载 HotPatcher，避免单帧卡顿
+	# 阶段 2C：分帧实例化挂起态 CombatRun + 挂载 HotPatcher，避免单帧卡顿
 	_set_stage("instantiate_slices")
-	var run_script := ResourceLoader.load(COMBAT_RUN_SCRIPT_PATH) as Script
-	if run_script != null:
-		combat_run = run_script.new()
-		combat_run.name = "CombatRun"
-		combat_run.set("defer_boot_slices", true)
-		add_child(combat_run)
-		await combat_run.call("run_deferred_boot_slices")
-		if not _is_alive():
-			return
+	await _spawn_suspended_combat_run_async()
+	if not _is_alive():
+		return
 
 	if hp_script != null:
 		hot_patcher = hp_script.new()
@@ -156,23 +165,155 @@ func _start_async_boot() -> void:
 		if not _is_alive():
 			return
 
-	# 恢复战斗逻辑并平滑淡出加载页
-	_set_stage("reveal")
-	if is_instance_valid(combat_run) and combat_run.has_method("finish_boot_reveal"):
-		combat_run.call("finish_boot_reveal")
+	# 阶段 4：零缝衔接主菜单 —— 保留 BootLoadingOverlay 继续平滑滚动，叠入动态加载的 MainMenuUI
+	_set_stage("main_menu")
+	var menu_script := ResourceLoader.load(MAIN_MENU_SCRIPT_PATH, "", cache_mode) as Script
+	if menu_script != null:
+		main_menu = menu_script.new() as CanvasLayer
+		main_menu.connect("start_infinite_requested", _on_start_infinite_requested)
+		main_menu.connect("start_sandbox_requested", _on_start_sandbox_requested)
+		main_menu.connect("open_settings_requested", _on_open_settings_requested)
+		add_child(main_menu)
+	_on_main_menu = true
 	_preloaded_resources.clear()
 	boot_ready = true
-
-	if is_instance_valid(boot_loader):
-		var loader_ref := boot_loader
-		loader_ref.call("dismiss")
-		if loader_ref.is_inside_tree():
-			await Signal(loader_ref, "dismissed")
-			if not _is_alive():
-				return
-
 	_set_stage("completed")
 	boot_completed.emit()
+
+
+func _spawn_suspended_combat_run_async() -> void:
+	_rebuilding_combat_run = true
+	var run_script := ResourceLoader.load(COMBAT_RUN_SCRIPT_PATH) as Script
+	if run_script != null:
+		var run_node: Node = run_script.new()
+		run_node.name = "CombatRun"
+		run_node.set("defer_boot_slices", true)
+		if run_node.has_signal("return_to_main_menu_requested"):
+			run_node.connect("return_to_main_menu_requested", _on_return_to_main_menu_requested)
+		combat_run = run_node
+		add_child(run_node)
+		await run_node.call("run_deferred_boot_slices")
+		if not _is_alive():
+			_rebuilding_combat_run = false
+			return
+		var sui: CanvasLayer = run_node.get("settings_ui") as CanvasLayer
+		if sui != null and _on_main_menu:
+			sui.call("set_floating_button_visible", false)
+			sui.call("set_return_to_main_menu_visible", false)
+	_rebuilding_combat_run = false
+	_combat_run_rebuilt.emit()
+
+
+func _ensure_combat_run_ready() -> bool:
+	if _rebuilding_combat_run:
+		await _combat_run_rebuilt
+		if not _is_alive():
+			return false
+	if combat_run == null or not is_instance_valid(combat_run):
+		await _spawn_suspended_combat_run_async()
+		if not _is_alive():
+			return false
+	return combat_run != null and is_instance_valid(combat_run)
+
+
+func _restore_in_game_settings_ui() -> void:
+	if combat_run == null or not is_instance_valid(combat_run):
+		return
+	var sui: CanvasLayer = combat_run.get("settings_ui") as CanvasLayer
+	if sui == null or not is_instance_valid(sui):
+		return
+	if _settings_closed_cb.is_valid() and sui.is_connected("closed", _settings_closed_cb):
+		sui.disconnect("closed", _settings_closed_cb)
+	sui.call("close_panel")
+	sui.layer = SETTINGS_LAYER_IN_GAME
+	sui.call("set_floating_button_visible", true)
+	sui.call("set_return_to_main_menu_visible", true)
+
+
+func _hide_menu_and_background() -> void:
+	if main_menu != null and is_instance_valid(main_menu):
+		main_menu.call("hide_menu")
+	if boot_loader != null and is_instance_valid(boot_loader):
+		boot_loader.call("hide_overlay")
+
+
+func _on_start_infinite_requested() -> void:
+	if not await _ensure_combat_run_ready():
+		return
+	_on_main_menu = false
+	_restore_in_game_settings_ui()
+	if combat_run.has_method("finish_boot_reveal"):
+		combat_run.call("finish_boot_reveal")
+	_hide_menu_and_background()
+
+
+func _on_start_sandbox_requested() -> void:
+	if not await _ensure_combat_run_ready():
+		return
+	_on_main_menu = false
+	_restore_in_game_settings_ui()
+	# 先 finish_boot_reveal() 恢复 CombatRun 可见/物理/输入，再进沙盒并自动展开 95 卡抽屉
+	if combat_run.has_method("finish_boot_reveal"):
+		combat_run.call("finish_boot_reveal")
+	_hide_menu_and_background()
+	if combat_run.has_method("enter_if_sandbox"):
+		combat_run.call("enter_if_sandbox")
+	var sb: Object = combat_run.get("if_sandbox")
+	if sb != null:
+		var sb_ui: Object = sb.get("ui")
+		if sb_ui != null and sb_ui.has_method("set_drawer_open"):
+			sb_ui.call("set_drawer_open", true, true)
+
+
+func _on_open_settings_requested() -> void:
+	if not await _ensure_combat_run_ready():
+		return
+	var sui: CanvasLayer = combat_run.get("settings_ui") as CanvasLayer
+	if sui == null or not is_instance_valid(sui):
+		return
+	sui.layer = SETTINGS_LAYER_MAIN_MENU
+	sui.call("set_floating_button_visible", false)
+	sui.call("set_return_to_main_menu_visible", false)
+	if not _settings_closed_cb.is_valid():
+		_settings_closed_cb = _on_menu_settings_closed
+	if not sui.is_connected("closed", _settings_closed_cb):
+		sui.connect("closed", _settings_closed_cb)
+	sui.call("open_panel")
+
+
+func _on_menu_settings_closed() -> void:
+	if not _on_main_menu:
+		return
+	if combat_run != null and is_instance_valid(combat_run):
+		var sui: CanvasLayer = combat_run.get("settings_ui") as CanvasLayer
+		if sui != null and is_instance_valid(sui):
+			sui.call("set_floating_button_visible", false)
+			sui.call("set_return_to_main_menu_visible", false)
+
+
+func _on_return_to_main_menu_requested() -> void:
+	_on_main_menu = true
+	if boot_loader != null and is_instance_valid(boot_loader):
+		boot_loader.call("show_overlay")
+	if main_menu != null and is_instance_valid(main_menu):
+		main_menu.call("show_menu", true)
+	get_tree().paused = false
+
+	if combat_run != null and is_instance_valid(combat_run):
+		var old_run := combat_run
+		combat_run = null
+		if old_run.has_method("prepare_for_main_menu_teardown"):
+			old_run.call("prepare_for_main_menu_teardown")
+		if old_run.get_parent() == self:
+			remove_child(old_run)
+		old_run.queue_free()
+
+	# 后台异步重建全新挂起态 CombatRun，保持 HotPatcher 存活
+	_spawn_suspended_combat_run_async()
+
+
+func is_on_main_menu() -> bool:
+	return _on_main_menu
 
 
 func _is_alive() -> bool:

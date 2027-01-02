@@ -10,6 +10,7 @@ class_name SettingsUI
 
 signal opened
 signal closed
+signal return_to_main_menu_requested
 
 const V = preload("res://scripts/infinite_firepower/if_ui_visuals.gd")
 
@@ -39,6 +40,8 @@ var _quality_cb: Callable = Callable()
 var _patch_row: HBoxContainer
 var _check_update_btn: Button
 var _clear_patch_btn: Button
+var _return_menu_btn: Button
+var _return_menu_visible: bool = false
 var _reset_button: Button
 var _copy_button: Button
 var _copy_timer: Timer
@@ -613,6 +616,17 @@ func _build_action_bar() -> void:
 	_paste_status.visible = false
 	bar.add_child(_paste_status)
 
+	_return_menu_btn = _make_button("返回主菜单", 23)
+	_return_menu_btn.name = "ReturnMainMenuButton"
+	_return_menu_btn.custom_minimum_size = Vector2(0, 56)
+	_return_menu_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_return_menu_btn.visible = _return_menu_visible
+	_return_menu_btn.pressed.connect(func() -> void:
+		close_panel()
+		return_to_main_menu_requested.emit()
+	)
+	bar.add_child(_return_menu_btn)
+
 	_slot_feedback_timer = Timer.new()
 	_slot_feedback_timer.one_shot = true
 	_slot_feedback_timer.wait_time = 1.4
@@ -1074,6 +1088,8 @@ func _apply_panel_style() -> void:
 		_style_ink_button(_reset_button)
 	if _copy_button != null:
 		_style_ink_button(_copy_button)
+	if _return_menu_btn != null:
+		_style_ink_button(_return_menu_btn)
 	if _paste_status != null and _paste_status.visible:
 		_paste_status.add_theme_color_override("font_color", _accent() if bool(_paste_status.get_meta("is_error", false)) else ink)
 	_refresh_presets()
@@ -1125,6 +1141,17 @@ func settings_button() -> Button:
 func set_floating_button_visible(shown: bool) -> void:
 	if _button != null:
 		_button.visible = shown
+
+
+func set_return_to_main_menu_visible(shown: bool) -> void:
+	_return_menu_visible = shown
+	if _return_menu_btn != null:
+		_return_menu_btn.visible = shown
+
+
+func return_to_main_menu_button() -> Button:
+	_ensure_panel_built()
+	return _return_menu_btn
 
 
 func _input(event: InputEvent) -> void:
