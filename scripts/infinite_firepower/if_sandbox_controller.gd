@@ -116,6 +116,11 @@ func enter_sandbox() -> void:
 		(if_ui as CanvasLayer).visible = false
 	_sync_ui_full()
 	spawn_dummy()
+	# 若进沙盘前正式局升级三选一已打开，先收起并解除暂停（pending 保留，回正式局再弹）
+	if if_ui != null and is_instance_valid(if_ui) and bool(if_ui.get("level_up_open")) and if_ui.has_method("close_level_up_choices"):
+		if_ui.call("close_level_up_choices")
+	if run.has_method("_sync_pause"):
+		run.call("_sync_pause")
 	set_process(true)
 	sandbox_entered.emit()
 
@@ -167,6 +172,8 @@ func exit_sandbox() -> void:
 		(if_ui as CanvasLayer).visible = true
 	run.set("sandbox_mode", false)
 	_set_stage_sandbox_flag(false)
+	if run.get("if_pending_level_ups") != null and int(run.get("if_pending_level_ups")) > 0 and run.has_method("_open_next_if_level_up"):
+		run.call("_open_next_if_level_up")
 	_damage_events.clear()
 	sandbox_exited.emit()
 
@@ -321,13 +328,11 @@ func apply_preset(preset_id: String) -> void:
 		PRESET_SINGLE_CARD:
 			isolate_single_card()
 		PRESET_REWORK_23:
-			# UI 自己切换 23 张重做专页筛选；这里只保证抽屉打开方便挑卡
+			# 23 张重做专页：打开抽屉方便挑卡，并切换筛选（再点一次回到 95 卡总览）
 			if ui != null:
 				if not bool(ui.get("drawer_open")):
 					ui.call("set_drawer_open", true, false)
-				# 按钮本身已切换筛选时不重复翻转
-				if not bool(ui.get("rework_only")):
-					ui.call("set_rework_only", true)
+				ui.call("set_rework_only", not bool(ui.get("rework_only")))
 		PRESET_STRESS_00:
 			set_slots(STRESS_00_CUP, true)
 			if spawn_mode != "wave_80":

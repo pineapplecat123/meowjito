@@ -24,6 +24,9 @@ const RangeRingScript = preload("res://scripts/infinite_firepower/if_sandbox_ran
 
 const SLOT_COUNT := 10
 const MAX_FLY_TICKETS := 12
+## 触屏拖动超过该距离视为「滑动」而非「点击」，避免滑动列表时误装卡 / 误切分类。
+const SCROLL_DRAG_THRESHOLD := 14.0
+const SCROLL_TOUCH_DEADZONE := 14
 
 const WHITE := Color("#FFFFFF")
 const PAPER := Color("#FCFFFF")
@@ -173,6 +176,15 @@ var _logic_flash_t: float = 0.0
 var _btn_bounces: Dictionary = {} ## Control -> {"t": float, "down": bool}
 var _fly_tickets: Array[Dictionary] = []
 var _badge_pop_cells: Array[Control] = []
+
+# ---- 触屏滑动 vs 点击判定 ----
+var _drag_active: bool = false
+var _drag_scroll: ScrollContainer = null
+var _drag_start: Vector2 = Vector2.ZERO
+var _drag_last: Vector2 = Vector2.ZERO
+var _drag_moved: bool = false
+## 本次松手属于滑动：紧随其后的 Button.pressed / 卡片点击都不触发（帧末清除）。
+var _suppress_click: bool = false
 
 
 func _init() -> void:
@@ -334,6 +346,8 @@ func _build_ui() -> void:
 	# 5. 配杯抽屉（竖屏底部抽屉 / 横屏右侧停靠）
 	_drawer_panel = PanelContainer.new()
 	_drawer_panel.name = "SandboxDrawer"
+	# 抽屉底板拦截触摸，避免抽屉区域的滑动 / 点击穿透到底层摇杆与战斗操作
+	_drawer_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	_drawer_panel.add_theme_stylebox_override("panel", _ink_panel_style(PAPER, INK, 3, 10, 8))
 	_drawer_panel.visible = false
 	add_child(_drawer_panel)
@@ -386,6 +400,7 @@ func _build_ui() -> void:
 	_cat_scroll.custom_minimum_size = Vector2(0, 38)
 	_cat_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_cat_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_cat_scroll.scroll_deadzone = SCROLL_TOUCH_DEADZONE
 	drawer_vbox.add_child(_cat_scroll)
 
 	_cat_bar = Control.new()
@@ -412,6 +427,7 @@ func _build_ui() -> void:
 		var cid := str(cdef["id"])
 		var cbtn := _make_pill_button(str(cdef["label"]), cid == selected_category)
 		cbtn.name = "CatPill_%s" % cid
+		cbtn.mouse_filter = Control.MOUSE_FILTER_PASS
 		cbtn.pressed.connect(_on_category_pressed.bind(cid))
 		_cat_hbox.add_child(cbtn)
 		_cat_buttons[cid] = cbtn
@@ -453,6 +469,8 @@ func _build_ui() -> void:
 	_grid_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_grid_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_grid_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_grid_scroll.scroll_deadzone = SCROLL_TOUCH_DEADZONE
+	_grid_scroll.mouse_filter = Control.MOUSE_FILTER_STOP
 	drawer_vbox.add_child(_grid_scroll)
 
 	_card_grid = GridContainer.new()
@@ -482,6 +500,7 @@ func _build_ui() -> void:
 		)
 		pbtn.name = "PresetBtn_%s" % pid
 		pbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pbtn.mouse_filter = Control.MOUSE_FILTER_PASS
 		pbtn.custom_minimum_size = Vector2(0, 38)
 		pbtn.button_down.connect(_on_btn_down.bind(pbtn))
 		pbtn.pressed.connect(_on_preset_pressed.bind(pid, pbtn))
@@ -618,6 +637,7 @@ func set_category(category_id: String, immediate: bool = false) -> void:
 
 func set_rework_only(enabled: bool) -> void:
 	rework_only = enabled
+	_refresh_category_pill_styles()
 	_refresh_preset_styles()
 	_apply_card_filters()
 
@@ -945,6 +965,7 @@ func _rebuild_card_pool() -> void:
 		var cell := SandboxCardCell.new()
 		cell.name = "CardCell_%s" % cid
 		cell.setup(item_d)
+		cell.owner_ui = self
 		cell.card_clicked.connect(_on_card_cell_clicked)
 		_card_grid.add_child(cell)
 		_card_cells[cid] = cell
@@ -1091,18 +1112,116 @@ func _on_spawn_btn_pressed(bid: String, btn: Button) -> void:
 
 
 func _on_category_pressed(cat_id: String) -> void:
+	if _suppress_click:
+		return
+	# 点任意分类（含「全部」95 总览）都会退出 23 重做专页筛选
 	set_category(cat_id, false)
 
 
 func _on_preset_pressed(preset_id: String, btn: Button) -> void:
+	if _suppress_click:
+		return
 	_trigger_btn_bounce(btn)
 	if preset_id == "rework_23":
-		rework_only = not rework_only
-		_refresh_preset_styles()
-		_apply_card_filters()
+		# 筛选切换由控制器统一处理（再次点击切回 95 总览），避免 UI 与控制器各翻一次互相抵消
+		if not drawer_open:
+			set_drawer_open(true)
 	else:
 		play_slots_wave_shuffle()
 	preset_requested.emit(preset_id)
+
+
+# ---- 触屏滑动处理 ----
+
+func is_scroll_dragging() -> bool:
+	return _drag_active and _drag_moved
+
+
+func should_suppress_click() -> bool:
+	return _suppress_click or is_scroll_dragging()
+
+
+func _scroll_under(pos: Vector2) -> ScrollContainer:
+	if not drawer_open or _drawer_panel == null or not _drawer_panel.visible:
+		return null
+	if _grid_scroll != null and _grid_scroll.is_visible_in_tree() and _grid_scroll.get_global_rect().has_point(pos):
+		return _grid_scroll
+	if _cat_scroll != null and _cat_scroll.is_visible_in_tree() and _cat_scroll.get_global_rect().has_point(pos):
+		return _cat_scroll
+	return null
+
+
+func _begin_drag(pos: Vector2) -> void:
+	_drag_scroll = _scroll_under(pos)
+	_drag_active = _drag_scroll != null
+	_drag_start = pos
+	_drag_last = pos
+	_drag_moved = false
+	_suppress_click = false
+
+
+func _update_drag(pos: Vector2) -> void:
+	if not _drag_active or _drag_scroll == null or not is_instance_valid(_drag_scroll):
+		return
+	var delta := pos - _drag_last
+	_drag_last = pos
+	if not _drag_moved and _drag_start.distance_to(pos) > SCROLL_DRAG_THRESHOLD:
+		_drag_moved = true
+	if not _drag_moved:
+		return
+	# 已判定为滑动：拦下后续拖动事件，避免引擎 ScrollContainer 自身的触屏拖动再滚一遍（双重滚动），
+	# 也避免底层控件继续响应。
+	get_viewport().set_input_as_handled()
+	if _drag_scroll.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED:
+		_drag_scroll.scroll_vertical -= int(round(delta.y))
+	if _drag_scroll.horizontal_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED:
+		_drag_scroll.scroll_horizontal -= int(round(delta.x))
+
+
+func _end_drag() -> void:
+	if _drag_active and _drag_moved:
+		_suppress_click = true
+		# Button.pressed / 卡片松手点击在本次事件的 GUI 阶段触发，帧末再清除这个标记
+		_clear_suppress_deferred()
+	_drag_active = false
+	_drag_scroll = null
+	_drag_moved = false
+
+
+func _clear_suppress_deferred() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_suppress_click = false
+
+
+func _input(event: InputEvent) -> void:
+	# 只处理鼠标事件流：Android 默认 emulate_mouse_from_touch=true，触屏会同时产生鼠标事件；
+	# 若关闭了模拟，则改用原生触屏事件，避免同一次滑动被处理两遍。
+	var use_touch := not Input.emulate_mouse_from_touch
+	if not use_touch:
+		if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+			var mb := event as InputEventMouseButton
+			if mb.pressed:
+				_begin_drag(mb.position)
+			else:
+				_end_drag()
+		elif event is InputEventMouseMotion and _drag_active:
+			var mm := event as InputEventMouseMotion
+			if (mm.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
+				_update_drag(mm.position)
+	else:
+		if event is InputEventScreenTouch:
+			var st := event as InputEventScreenTouch
+			if st.index != 0:
+				return
+			if st.pressed:
+				_begin_drag(st.position)
+			else:
+				_end_drag()
+		elif event is InputEventScreenDrag and _drag_active:
+			var sd := event as InputEventScreenDrag
+			if sd.index == 0:
+				_update_drag(sd.position)
 
 
 func _on_btn_down(btn: Button) -> void:
@@ -1347,10 +1466,17 @@ class SandboxCardCell extends Control:
 	var _badge_pop_t: float = 0.0
 	var _pressed: bool = false
 
+	## 所属沙盘 UI（用于查询本次触摸是否为滑动）
+	var owner_ui: Control = null
+	var _press_pos: Vector2 = Vector2.ZERO
+	var _press_inside: bool = false
+	var _drag_dist: float = 0.0
+
 	func _init() -> void:
 		custom_minimum_size = Vector2(124, 126)
 		size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		mouse_filter = Control.MOUSE_FILTER_STOP
+		# PASS：不挡住抽屉底板；滑动由 IFSandboxUI 统一处理
+		mouse_filter = Control.MOUSE_FILTER_PASS
 		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 
 	func setup(item_d: Dictionary) -> void:
@@ -1384,14 +1510,35 @@ class SandboxCardCell extends Control:
 		return _badge_pop_t > 0.0
 
 	func _gui_input(event: InputEvent) -> void:
+		# 改为「松手且几乎没移动」才算点击：手指按在卡上滑动列表时不再误装卡。
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-			if event.pressed:
+			var mb := event as InputEventMouseButton
+			if mb.pressed:
 				_pressed = true
+				_press_inside = true
+				_press_pos = mb.position
+				_drag_dist = 0.0
 				queue_redraw()
-				card_clicked.emit(card_id)
 			else:
+				var was_pressed := _press_inside
 				_pressed = false
+				_press_inside = false
 				queue_redraw()
+				if not was_pressed:
+					return
+				if _drag_dist > IFSandboxUI.SCROLL_DRAG_THRESHOLD:
+					return
+				if not Rect2(Vector2.ZERO, size).grow(IFSandboxUI.SCROLL_TOUCH_DEADZONE).has_point(mb.position):
+					return
+				if owner_ui != null and is_instance_valid(owner_ui) and owner_ui.has_method("should_suppress_click") and bool(owner_ui.call("should_suppress_click")):
+					return
+				card_clicked.emit(card_id)
+		elif event is InputEventMouseMotion and _press_inside:
+			var mm := event as InputEventMouseMotion
+			_drag_dist = maxf(_drag_dist, _press_pos.distance_to(mm.position))
+		elif event is InputEventScreenDrag and _press_inside:
+			var sd := event as InputEventScreenDrag
+			_drag_dist = maxf(_drag_dist, _press_pos.distance_to(sd.position))
 
 	func _draw() -> void:
 		var st: Dictionary = IFSandboxUI.RARITY_STYLE.get(rarity, IFSandboxUI.RARITY_STYLE["common"])

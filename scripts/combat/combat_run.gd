@@ -979,7 +979,8 @@ func _sync_pause() -> void:
 		hud.process_mode = Node.PROCESS_MODE_ALWAYS
 	# 夜晚边守边建：吧台面板打开也不暂停。
 	var bar_pauses := _bar_panel_open and day_night != null and day_night.phase == DayNightCycle.Phase.PREP
-	var if_pauses := if_ui != null and (if_ui.level_up_open or if_ui.backpack_open)
+	# 沙盘里正式局 HUD（含升级三选一）是隐藏的，不能因为它暂停整棵树，否则沙盘会「卡死」
+	var if_pauses := if_ui != null and (if_ui.level_up_open or if_ui.backpack_open) and not sandbox_mode
 	get_tree().paused = backpack_panel_visible() or pickup_showcase_visible() or bar_pauses or settings_panel_visible() or if_pauses
 
 
@@ -2621,6 +2622,9 @@ func grant_if_xp(amount: int) -> void:
 
 func _open_next_if_level_up() -> void:
 	if if_pending_level_ups <= 0 or if_catalog == null or if_runtime == null or if_ui == null:
+		return
+	if sandbox_mode:
+		# 沙盘不弹升级三选一（界面被隐藏，弹出后无法选择）；保留 pending，回正式局再弹
 		return
 	var roll := if_catalog.roll_level_up_choices(if_level, if_runtime.backpack_ids(), if_levels_without_rare_plus, _if_rng)
 	if bool(roll.get("had_rare_plus", false)):
