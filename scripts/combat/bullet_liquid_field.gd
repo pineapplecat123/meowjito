@@ -3644,9 +3644,8 @@ class _OverlaySplashFx extends Node2D:
 						var elem_k := str(fx.get("element", "paint"))
 						_draw_semantic_element_pool(p1, rad, t, elem_k, base_col, alpha, ws)
 					"delayed_detonate":
-						var prog := clampf(float(fx.get("progress", t)), 0.0, 1.0)
-						_fuse_draw_duration = float(fx.get("fuse_duration", 0.8))
-						_draw_semantic_delayed_detonate(p1, pr_c["screen"], rad, prog, fx_alpha, ws)
+						# Ground countdown sector/circle removed by owner feedback
+						continue
 					"hook_pulse":
 						_draw_semantic_hook_pulse(pr_c["screen"], rad, t, base_col, alpha, ws, p1)
 					"ring":
@@ -3703,49 +3702,28 @@ class _OverlaySplashFx extends Node2D:
 				_b_star_screen(sp2b, star_r, star_r * 0.22, 4, 0.0, Color(1.0, 1.0, 1.0, alpha))
 				drawn += 1
 
-	# 1. lob_target: 4-corner tactical brackets + center crosshair/star + shrinking countdown ring
-	func _draw_semantic_lob_target(wp: Vector2, sp: Vector2, r_tgt: float, t: float, fx_alpha: float, ws: float) -> void:
-		var a_vis := clampf((0.68 + 0.32 * t) * fx_alpha, 0.25, 1.0)
-		var ink := Color(0.0, 0.0, 0.0, a_vis)
-		var urgent := t > 0.62 and (int(floor(t * 22.0)) % 2 == 0)
-		var accent := Color(C_WHITE.r, C_WHITE.g, C_WHITE.b, a_vis) if urgent else Color(C_CRIMSON.r, C_CRIMSON.g, C_CRIMSON.b, a_vis)
-		var bw := maxf(2.2, 3.6 * ws)
-
-		# 4-corner tactical brackets ┌ ┐ └ ┘ on world ground plane (pulse slightly inward)
-		var box_r := r_tgt * lerpf(1.04, 0.90, t)
-		var arm := box_r * 0.44
-		var corners := [
-			[Vector2(-1.0, -1.0), Vector2(1.0, 0.0), Vector2(0.0, 1.0)],
-			[Vector2(1.0, -1.0), Vector2(-1.0, 0.0), Vector2(0.0, 1.0)],
-			[Vector2(1.0, 1.0), Vector2(-1.0, 0.0), Vector2(0.0, -1.0)],
-			[Vector2(-1.0, 1.0), Vector2(1.0, 0.0), Vector2(0.0, -1.0)],
-		]
-		for c_def in corners:
-			var corner: Vector2 = wp + (c_def[0] as Vector2) * box_r
-			var p_a: Vector2 = corner + (c_def[1] as Vector2) * arm
-			var p_b: Vector2 = corner + (c_def[2] as Vector2) * arm
-			var wpts := PackedVector2Array([p_a, corner, p_b])
-			_world_polyline(wpts, ink, bw + 3.0)
-			_world_polyline(wpts, accent, bw)
-
-		# Countdown pressure inner ring shrinking urgently inward (4 broken pressure arcs)
-		var shrink_r := r_tgt * lerpf(0.92, 0.14, pow(t, 1.35))
-		var rot := t * 2.4
-		for k in 4:
-			var a0 := rot + float(k) * (PI * 0.5) + 0.18
-			var a1 := rot + float(k + 1) * (PI * 0.5) - 0.18
-			_arc(wp, shrink_r, a0, a1, 6, ink, bw + 2.4)
-			_arc(wp, shrink_r, a0, a1, 6, Color(C_CRIMSON.r, C_CRIMSON.g, C_CRIMSON.b, a_vis), bw * 0.85)
-
-		# Center tactical crosshair + 4-point star
-		var cross_r := maxf(6.0, r_tgt * 0.24)
-		_world_line(wp + Vector2(-cross_r, 0.0), wp + Vector2(cross_r, 0.0), ink, bw + 1.8)
-		_world_line(wp + Vector2(0.0, -cross_r), wp + Vector2(0.0, cross_r), ink, bw + 1.8)
-		_world_line(wp + Vector2(-cross_r, 0.0), wp + Vector2(cross_r, 0.0), accent, bw * 0.7)
-		_world_line(wp + Vector2(0.0, -cross_r), wp + Vector2(0.0, cross_r), accent, bw * 0.7)
-		var sr := maxf(5.5, 11.0 * ws * (0.85 + 0.35 * t))
-		_b_star_screen(sp, sr + 2.0, (sr + 2.0) * 0.28, 4, 0.0, ink)
-		_b_star_screen(sp, sr, sr * 0.22, 4, 0.0, C_WHITE if urgent else C_CRIMSON)
+	# 1. lob_target: clean growing & darkening ground oval shadow (2D fallback)
+	func _draw_semantic_lob_target(_wp: Vector2, sp: Vector2, r_tgt: float, t: float, fx_alpha: float, ws: float) -> void:
+		if t >= 0.99:
+			return
+		var ease_t := pow(clampf(t, 0.0, 1.0), 0.85)
+		var sc := lerpf(0.30, 1.0, ease_t)
+		var rx := maxf(8.0, r_tgt * 0.62 * sc * ws)
+		var ry := rx * 0.65
+		var base_a := lerpf(0.14, 0.56, ease_t) * clampf(fx_alpha, 0.0, 1.0)
+		if base_a <= 0.01:
+			return
+		var segs := 16
+		var outer_pts := PackedVector2Array()
+		var inner_pts := PackedVector2Array()
+		outer_pts.resize(segs)
+		inner_pts.resize(segs)
+		for i in segs:
+			var a := float(i) * (TAU / float(segs))
+			outer_pts[i] = sp + Vector2(cos(a) * rx * 1.16, sin(a) * ry * 1.16)
+			inner_pts[i] = sp + Vector2(cos(a) * rx, sin(a) * ry)
+		_b_polygon(outer_pts, Color(0.04, 0.04, 0.06, base_a * 0.42))
+		_b_polygon(inner_pts, Color(0.02, 0.02, 0.04, base_a * 0.88))
 
 	# 2. slam_wave: 6-8 jagged black comic ground fissures + flying rock wedges + fractured ink arc shards
 	func _draw_semantic_slam_wave(wp: Vector2, rad: float, t: float, alpha: float, ws: float) -> void:

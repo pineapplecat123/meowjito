@@ -16,6 +16,7 @@ const C_WHITE := Color(1.0, 1.0, 1.0, 1.0)
 const C_CRIMSON := Color(1.0, 0.102, 0.220, 1.0)
 const C_MINT := Color(0.565, 0.976, 0.894, 1.0)
 const C_TOXIC := Color(0.647, 1.0, 0.459, 1.0)
+const CRACK_DECAL_TEX: Texture2D = preload("res://assets/vfx/ground_crack_decal.png")
 
 var _array_mesh: ArrayMesh = null
 var _mat: StandardMaterial3D = null
@@ -23,8 +24,19 @@ var _verts: PackedVector3Array = PackedVector3Array()
 var _cols: PackedColorArray = PackedColorArray()
 var _idx: PackedInt32Array = PackedInt32Array()
 
+# Dedicated 1-draw-call batched textured 3D ground crack decal mesh (slam_wave + bomb craters)
+var _crack_mesh_node: MeshInstance3D = null
+var _crack_array_mesh: ArrayMesh = null
+var _crack_mat: StandardMaterial3D = null
+var _crack_verts: PackedVector3Array = PackedVector3Array()
+var _crack_uvs: PackedVector2Array = PackedVector2Array()
+var _crack_cols: PackedColorArray = PackedColorArray()
+var _crack_idx: PackedInt32Array = PackedInt32Array()
+
 var last_draw_call_estimate: int = 0
 var last_tri_count: int = 0
+var last_crack_draw_call_estimate: int = 0
+var last_crack_decal_count: int = 0
 var last_fx_count: int = 0
 var last_scorch_count: int = 0
 var last_hazard_count: int = 0
@@ -32,7 +44,7 @@ var last_hazard_count: int = 0
 
 static func is_ground_fx_kind(kind: String, fx: Dictionary = {}) -> bool:
 	match kind:
-		"lob_target", "slam_wave", "force_attract", "force_repel", "force_vortex", "grind_field", "element_pool", "delayed_detonate":
+		"lob_target", "slam_wave", "force_attract", "force_repel", "force_vortex", "grind_field", "element_pool":
 			return true
 		"ring":
 			return not bool(fx.get("print_hit", false))
@@ -57,20 +69,58 @@ func _init() -> void:
 	material_override = _mat
 	visible = false
 
+	# Child 1-DC textured crack decal mesh at exact same y = GROUND_Y, render_priority = -2 (strictly under characters)
+	_crack_mesh_node = MeshInstance3D.new()
+	_crack_mesh_node.name = "GroundCrackDecalMesh3D"
+	_crack_mesh_node.position = Vector3.ZERO
+	_crack_mesh_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_crack_array_mesh = ArrayMesh.new()
+	_crack_mesh_node.mesh = _crack_array_mesh
+	_crack_mat = StandardMaterial3D.new()
+	_crack_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_crack_mat.vertex_color_use_as_albedo = true
+	_crack_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_crack_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_crack_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_crack_mat.no_depth_test = false
+	_crack_mat.render_priority = GROUND_RENDER_PRIORITY
+	_crack_mat.albedo_texture = CRACK_DECAL_TEX
+	_crack_mesh_node.material_override = _crack_mat
+	_crack_mesh_node.visible = false
+	add_child(_crack_mesh_node)
+
 
 func ground_material() -> StandardMaterial3D:
 	return _mat
+
+
+func crack_decal_mesh() -> MeshInstance3D:
+	return _crack_mesh_node
+
+
+func crack_decal_material() -> StandardMaterial3D:
+	return _crack_mat
 
 
 func clear_ground_fx() -> void:
 	_verts.clear()
 	_cols.clear()
 	_idx.clear()
+	_crack_verts.clear()
+	_crack_uvs.clear()
+	_crack_cols.clear()
+	_crack_idx.clear()
 	if _array_mesh != null:
 		_array_mesh.clear_surfaces()
+	if _crack_array_mesh != null:
+		_crack_array_mesh.clear_surfaces()
+	if _crack_mesh_node != null:
+		_crack_mesh_node.visible = false
 	visible = false
 	last_draw_call_estimate = 0
 	last_tri_count = 0
+	last_crack_draw_call_estimate = 0
+	last_crack_decal_count = 0
 	last_fx_count = 0
 	last_scorch_count = 0
 	last_hazard_count = 0
@@ -89,9 +139,14 @@ func rebuild(
 	_verts.clear()
 	_cols.clear()
 	_idx.clear()
+	_crack_verts.clear()
+	_crack_uvs.clear()
+	_crack_cols.clear()
+	_crack_idx.clear()
 	last_fx_count = 0
 	last_scorch_count = 0
 	last_hazard_count = 0
+	last_crack_decal_count = 0
 
 	# 1. Persistent charred bomb ground scorch craters (bottom-most on ground)
 	for sc_var in scorch_marks:
@@ -166,30 +221,44 @@ func rebuild(
 				var elem_k := str(fx.get("element", "paint"))
 				_emit_element_pool(p1, rad, t, elem_k, base_col, alpha, fx_time)
 			"delayed_detonate":
-				var prog := clampf(float(fx.get("progress", t)), 0.0, 1.0)
-				var dur := float(fx.get("fuse_duration", 0.8))
-				_emit_delayed_detonate(p1, rad, prog, dur, fx_alpha)
+				# Removed by owner feedback: do NOT draw any countdown circle/sector on ground
+				continue
 			"ring":
 				_emit_tactical_burst(p1, rad, t, base_col, alpha)
 		drawn += 1
 		last_fx_count += 1
 
 	_array_mesh.clear_surfaces()
-	if _idx.is_empty():
-		visible = false
+	if not _idx.is_empty():
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = _verts
+		arrays[Mesh.ARRAY_COLOR] = _cols
+		arrays[Mesh.ARRAY_INDEX] = _idx
+		_array_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		last_draw_call_estimate = 1
+		last_tri_count = _idx.size() / 3
+	else:
 		last_draw_call_estimate = 0
 		last_tri_count = 0
-		return
 
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = _verts
-	arrays[Mesh.ARRAY_COLOR] = _cols
-	arrays[Mesh.ARRAY_INDEX] = _idx
-	_array_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	visible = true
-	last_draw_call_estimate = 1
-	last_tri_count = _idx.size() / 3
+	if _crack_array_mesh != null:
+		_crack_array_mesh.clear_surfaces()
+		if not _crack_idx.is_empty():
+			var c_arrays := []
+			c_arrays.resize(Mesh.ARRAY_MAX)
+			c_arrays[Mesh.ARRAY_VERTEX] = _crack_verts
+			c_arrays[Mesh.ARRAY_TEX_UV] = _crack_uvs
+			c_arrays[Mesh.ARRAY_COLOR] = _crack_cols
+			c_arrays[Mesh.ARRAY_INDEX] = _crack_idx
+			_crack_array_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, c_arrays)
+			_crack_mesh_node.visible = true
+			last_crack_draw_call_estimate = 1
+		else:
+			_crack_mesh_node.visible = false
+			last_crack_draw_call_estimate = 0
+
+	visible = (not _idx.is_empty()) or (not _crack_idx.is_empty())
 
 
 # --------------------------------------------------------- 3D triangle primitives (2D world-px -> 3D XZ plane)
@@ -359,30 +428,48 @@ static func _build_jagged_poly(center: Vector2, base_r: float, verts: int, seed_
 	return pts
 
 
-func _emit_scorch_mark(sm: Dictionary, lod_level: int) -> void:
+func _emit_crack_decal_quad(center: Vector2, half_extent: float, rot: float, alpha: float) -> void:
+	if alpha <= 0.01 or half_extent <= 2.0:
+		return
+	var c := cos(rot)
+	var s := sin(rot)
+	var rx := Vector2(c, s) * half_extent
+	var ry := Vector2(-s, c) * half_extent
+	var base := _crack_verts.size()
+	_crack_verts.append(_v(center - rx - ry))
+	_crack_verts.append(_v(center + rx - ry))
+	_crack_verts.append(_v(center + rx + ry))
+	_crack_verts.append(_v(center - rx + ry))
+	_crack_uvs.append(Vector2(0.0, 0.0))
+	_crack_uvs.append(Vector2(1.0, 0.0))
+	_crack_uvs.append(Vector2(1.0, 1.0))
+	_crack_uvs.append(Vector2(0.0, 1.0))
+	var col := Color(1.0, 1.0, 1.0, clampf(alpha, 0.0, 1.0))
+	_crack_cols.append(col)
+	_crack_cols.append(col)
+	_crack_cols.append(col)
+	_crack_cols.append(col)
+	_crack_idx.append(base)
+	_crack_idx.append(base + 1)
+	_crack_idx.append(base + 2)
+	_crack_idx.append(base)
+	_crack_idx.append(base + 2)
+	_crack_idx.append(base + 3)
+	last_crack_decal_count += 1
+
+
+func _emit_scorch_mark(sm: Dictionary, _lod_level: int) -> void:
 	var pos: Vector2 = sm.get("pos", Vector2.ZERO)
 	var r: float = float(sm.get("radius", 60.0))
 	var age: float = float(sm.get("age", 0.0))
 	var life: float = maxf(float(sm.get("life", 4.0)), 0.01)
-	var fade_in := smoothstep(0.0, 0.08, age)
-	var fade_out := 1.0 - smoothstep(maxf(0.0, life - 1.25), life, age)
+	var fade_in := lerpf(0.65, 1.0, smoothstep(0.0, 0.05, age))
+	var fade_out := 1.0 - smoothstep(maxf(0.0, life - 1.35), life, age)
 	var a := fade_in * fade_out
 	if a <= 0.02:
 		return
-	var sd := float(int(sm.get("seed", 0)) % 113) * 0.37
-	var outer_poly := _build_jagged_poly(pos, r * 1.18, 12, sd, 0.36)
-	_polygon_g(outer_poly, Color(0.06, 0.05, 0.07, 0.56 * a))
-	var pit_poly := _build_jagged_poly(pos + Vector2(sin(sd) * 2.5, cos(sd) * 1.5), r * 0.62, 10, sd + 1.4, 0.32)
-	_polygon_g(pit_poly, Color(0.0, 0.0, 0.0, 0.86 * a))
-	var cracks := 6 if lod_level < 2 else 3
-	for ci in cracks:
-		var ch := sin(sd * 4.1 + float(ci) * 9.7)
-		var ca := sd * 1.3 + float(ci) * (TAU / float(cracks)) + ch * 0.42
-		var cd := Vector2(cos(ca), sin(ca))
-		var p0 := pos + cd * (r * 0.42)
-		var pm := pos + cd * (r * 1.02) + Vector2(-cd.y, cd.x) * (ch * r * 0.24)
-		var p1 := pos + cd * (r * (1.52 + 0.36 * absf(ch)))
-		_polyline_g(PackedVector2Array([p0, pm, p1]), Color(0.0, 0.0, 0.0, 0.86 * a), maxf(2.4, r * 0.072))
+	var rot := float(int(sm.get("seed", 0)) % 360) * (TAU / 360.0)
+	_emit_crack_decal_quad(pos, r * 1.95, rot, 0.94 * a)
 
 
 # --------------------------------------------------------- Enemy ground hazards
@@ -405,101 +492,49 @@ func _emit_enemy_hazard(hz: HazardZone, fx_time: float) -> void:
 
 # --------------------------------------------------------- 5 Ground Semantic VFX Categories
 
-# 1. lob_target: 4-corner tactical brackets + inward-shrinking countdown pressure arcs + center crosshair star
+# 1. lob_target: clean growing & darkening ground oval shadow (no brackets/crosshair/ring)
 func _emit_lob_target(wp: Vector2, r_tgt: float, t: float, fx_alpha: float) -> void:
-	var a_vis := clampf((0.68 + 0.32 * t) * fx_alpha, 0.25, 1.0)
-	var ink := Color(0.0, 0.0, 0.0, a_vis)
-	var urgent := t > 0.62 and (int(floor(t * 22.0)) % 2 == 0)
-	var accent := Color(C_WHITE.r, C_WHITE.g, C_WHITE.b, a_vis) if urgent else Color(C_CRIMSON.r, C_CRIMSON.g, C_CRIMSON.b, a_vis)
-	var bw := 3.8
-
-	var box_r := r_tgt * lerpf(1.04, 0.90, t)
-	var arm := box_r * 0.44
-	var corners := [
-		[Vector2(-1.0, -1.0), Vector2(1.0, 0.0), Vector2(0.0, 1.0)],
-		[Vector2(1.0, -1.0), Vector2(-1.0, 0.0), Vector2(0.0, 1.0)],
-		[Vector2(1.0, 1.0), Vector2(-1.0, 0.0), Vector2(0.0, -1.0)],
-		[Vector2(-1.0, 1.0), Vector2(1.0, 0.0), Vector2(0.0, -1.0)],
-	]
-	for c_def in corners:
-		var corner: Vector2 = wp + (c_def[0] as Vector2) * box_r
-		var p_a: Vector2 = corner + (c_def[1] as Vector2) * arm
-		var p_b: Vector2 = corner + (c_def[2] as Vector2) * arm
-		var wpts := PackedVector2Array([p_a, corner, p_b])
-		_polyline_g(wpts, ink, bw + 3.2)
-		_polyline_g(wpts, accent, bw)
-
-	var shrink_r := r_tgt * lerpf(0.92, 0.14, pow(t, 1.35))
-	var rot := t * 2.4
-	for k in 4:
-		var a0 := rot + float(k) * (PI * 0.5) + 0.18
-		var a1 := rot + float(k + 1) * (PI * 0.5) - 0.18
-		_arc_g(wp, shrink_r, a0, a1, 6, ink, bw + 2.6)
-		_arc_g(wp, shrink_r, a0, a1, 6, Color(C_CRIMSON.r, C_CRIMSON.g, C_CRIMSON.b, a_vis), bw * 0.85)
-
-	var cross_r := maxf(8.0, r_tgt * 0.24)
-	_line_g(wp - Vector2(cross_r, 0.0), wp + Vector2(cross_r, 0.0), ink, bw + 2.2)
-	_line_g(wp - Vector2(0.0, cross_r), wp + Vector2(0.0, cross_r), ink, bw + 2.2)
-	_line_g(wp - Vector2(cross_r, 0.0), wp + Vector2(cross_r, 0.0), accent, bw * 0.72)
-	_line_g(wp - Vector2(0.0, cross_r), wp + Vector2(0.0, cross_r), accent, bw * 0.72)
-	var sr := maxf(6.5, r_tgt * 0.18)
-	_star_g(wp, sr + 2.6, (sr + 2.6) * 0.30, 4, 0.0, ink)
-	_star_g(wp, sr, sr * 0.24, 4, 0.0, Color(1.0, 1.0, 1.0, a_vis))
+	if t >= 0.99:
+		return
+	var ease_t := pow(clampf(t, 0.0, 1.0), 0.85)
+	var sc := lerpf(0.30, 1.0, ease_t)
+	var rx := maxf(10.0, r_tgt * 0.62 * sc)
+	var ry := rx * 0.65
+	var base_a := lerpf(0.14, 0.56, ease_t) * clampf(fx_alpha, 0.0, 1.0)
+	if base_a <= 0.01:
+		return
+	# Soft outer feather + crisp darker core oval shadow
+	_emit_oval_g(wp, rx * 1.16, ry * 1.16, Color(0.04, 0.04, 0.06, base_a * 0.42), 18)
+	_emit_oval_g(wp, rx, ry, Color(0.02, 0.02, 0.04, base_a * 0.88), 18)
 
 
-# 2. slam_wave: 7 jagged black comic ground fissures + 5 fractured thick ink wave arcs + 6 angular rock wedges
+func _emit_oval_g(center: Vector2, rx: float, ry: float, col: Color, segs: int = 16) -> void:
+	if rx <= 0.5 or ry <= 0.5 or col.a <= 0.005:
+		return
+	var base := _verts.size()
+	_verts.append(_v(center))
+	_cols.append(col)
+	var step := TAU / float(segs)
+	for i in segs:
+		var a := float(i) * step
+		_verts.append(_v(center + Vector2(cos(a) * rx, sin(a) * ry)))
+		_cols.append(col)
+	for i in segs:
+		_idx.append(base)
+		_idx.append(base + 1 + i)
+		_idx.append(base + 1 + ((i + 1) % segs))
+
+
+# 2. slam_wave: real asymmetric comic ink ground_crack_decal.png stamped on 3D ground mesh
 func _emit_slam_wave(wp: Vector2, rad: float, t: float, alpha: float) -> void:
-	var ease_t := 1.0 - pow(1.0 - t, 2.2)
-	var cur_r := rad * lerpf(0.30, 1.12, ease_t)
-	var ink := Color(0.0, 0.0, 0.0, minf(1.0, alpha * 1.15))
-	var white := Color(1.0, 1.0, 1.0, alpha * 0.96)
-	var red := Color(C_CRIMSON.r, C_CRIMSON.g, C_CRIMSON.b, alpha * 0.95)
-	var seed_base := wp.x * 0.13 + wp.y * 0.29
-
-	var crack_count := 7
-	for k in crack_count:
-		var base_a := float(k) * (TAU / float(crack_count)) + (_hash01(seed_base + float(k)) - 0.5) * 0.42
-		var dir := Vector2.from_angle(base_a)
-		var perp := Vector2(-dir.y, dir.x)
-		var c_len := cur_r * (0.72 + 0.36 * _hash01(seed_base + float(k) * 3.7))
-		var pts := PackedVector2Array()
-		pts.append(wp + dir * (rad * 0.08))
-		for s in range(1, 5):
-			var u := float(s) / 4.0
-			var jag := (1.0 if (s % 2 == 0) else -1.0) * rad * 0.11 * (1.0 - u * 0.35)
-			pts.append(wp + dir * (c_len * u) + perp * jag)
-		var cw := maxf(2.6, 5.4 * (1.0 - 0.45 * t))
-		_polyline_g(pts, ink, cw + 2.0)
-		_polyline_g(pts, white, maxf(1.2, cw * 0.32))
-
-	var shard_w := maxf(2.6, 6.4 * (1.0 - 0.55 * t))
-	for k in 5:
-		var sa := float(k) * (TAU / 5.0) + _hash01(seed_base + float(k) * 5.1) * 0.35
-		var span := 0.55 + 0.30 * _hash01(seed_base + float(k) * 9.3)
-		_arc_g(wp, cur_r, sa, sa + span, 6, ink, shard_w + 3.2)
-		_arc_g(wp, cur_r, sa, sa + span, 6, red if (k % 2 == 0) else white, shard_w * 0.65)
-
-	var lift := sin(clampf(t * 1.15, 0.0, 1.0) * PI) * 26.0
-	for k in 6:
-		var ra := float(k) * (TAU / 6.0) + 0.25 + _hash01(seed_base + float(k) * 11.7) * 0.4
-		var r_dist := cur_r * (0.48 + 0.45 * ease_t)
-		var rp := wp + Vector2.from_angle(ra) * r_dist
-		var h_px := lift * (0.65 + 0.45 * _hash01(float(k) * 2.1))
-		var sz := maxf(5.0, 11.0 * (1.0 - 0.45 * t))
-		var rot := ra + t * 5.5
-		var pad := 2.2
-		_tri_g(
-			rp + Vector2.from_angle(rot) * (sz + pad),
-			rp + Vector2.from_angle(rot + 2.2) * (sz * 0.78 + pad),
-			rp + Vector2.from_angle(rot + 4.3) * (sz * 0.62 + pad),
-			ink, h_px
-		)
-		_tri_g(
-			rp + Vector2.from_angle(rot) * sz,
-			rp + Vector2.from_angle(rot + 2.2) * (sz * 0.78),
-			rp + Vector2.from_angle(rot + 4.3) * (sz * 0.62),
-			white if (k % 2 == 0) else red, h_px
-		)
+	var pop_t := smoothstep(0.0, 0.14, t)
+	var fade_out := 1.0 - smoothstep(0.55, 1.0, t)
+	var dec_a := clampf(fade_out * maxf(alpha, 0.85), 0.0, 1.0)
+	if dec_a <= 0.02:
+		return
+	var rot := _hash01(wp.x * 0.031 + wp.y * 0.057) * TAU
+	var half_ext := rad * lerpf(0.68, 1.15, pop_t)
+	_emit_crack_decal_quad(wp, half_ext, rot, 0.94 * dec_a)
 
 
 # 3a. force_attract: inward-sucking converging chevron arrow wind streaks
