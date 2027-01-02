@@ -232,7 +232,7 @@ func finish_boot_reveal() -> void:
 		if_engine.enabled = _pre_reveal_if_engine_enabled
 	if settings_ui != null:
 		settings_ui.layer = 30
-		settings_ui.set_floating_button_visible(true)
+		settings_ui.set_floating_button_visible(not infinite_firepower_mode and not sandbox_mode)
 		settings_ui.set_return_to_main_menu_visible(true)
 	set_physics_process(true)
 	set_process_unhandled_input(true)

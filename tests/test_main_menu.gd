@@ -80,7 +80,7 @@ func test_infinite_mode_entry_reveals_combat_and_hides_menu() -> void:
 	assert_true(run.is_processing_unhandled_input(), "CombatRun 输入恢复")
 	assert_false(run.awaiting_start_pick, "跳过任何旧版开局选卡弹窗")
 	assert_eq(run.settings_ui.layer, 30, "局内 SettingsUI 保持 layer 30")
-	assert_true(run.settings_ui.settings_button().visible, "局内浮动「设置」按钮可见")
+	assert_false(run.settings_ui.settings_button().visible, "无限模式右上角已有设置按钮，旧版浮动「设置」按钮保持隐藏")
 	assert_true(run.settings_ui.return_to_main_menu_button().visible, "局内设置面板应显示「返回主菜单」")
 
 
@@ -99,6 +99,7 @@ func test_sandbox_mode_entry_reveals_and_auto_opens_drawer() -> void:
 	assert_true(run.if_sandbox.active, "已激活沙盒模式")
 	assert_not_null(run.if_sandbox.ui, "已创建 IFSandboxUI")
 	assert_true(bool(run.if_sandbox.ui.get("drawer_open")), "进入沙盒后应立刻展开 95 卡抽屉")
+	assert_false(run.settings_ui.settings_button().visible, "沙盒模式下旧版浮动「设置」按钮保持隐藏")
 
 
 func test_settings_on_main_menu_raises_layer_and_keeps_combat_frozen() -> void:
@@ -126,7 +127,7 @@ func test_settings_on_main_menu_raises_layer_and_keeps_combat_frozen() -> void:
 	menu.infinite_button().pressed.emit()
 	await get_tree().process_frame
 	assert_eq(run.settings_ui.layer, 30, "进入游戏后恢复 SettingsUI.layer = 30")
-	assert_true(run.settings_ui.settings_button().visible, "进入游戏后恢复浮动设置按钮")
+	assert_false(run.settings_ui.settings_button().visible, "进入无限模式后旧版浮动设置按钮保持隐藏")
 
 
 func test_return_to_main_menu_from_in_game_settings() -> void:

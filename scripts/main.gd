@@ -237,7 +237,8 @@ func _restore_in_game_settings_ui() -> void:
 		sui.disconnect("closed", _settings_closed_cb)
 	sui.call("close_panel")
 	sui.layer = SETTINGS_LAYER_IN_GAME
-	sui.call("set_floating_button_visible", true)
+	var hide_floating := bool(combat_run.get("infinite_firepower_mode")) or bool(combat_run.get("sandbox_mode"))
+	sui.call("set_floating_button_visible", not hide_floating)
 	sui.call("set_return_to_main_menu_visible", true)
 
 
