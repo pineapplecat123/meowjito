@@ -368,6 +368,34 @@ func test_shared_theme_updates_existing_chips_and_resets() -> void:
 	assert_eq(accent, Color.RED)
 	assert_eq(c._mat.get_shader_parameter("skin_border"), ThemePalette.get_color("ink"))
 
+func test_reused_chip_syncs_material_without_resizing() -> void:
+	var c := _chip("car_linear", "slot")
+	var original_size := c.size
+	assert_eq(c._mat.get_shader_parameter("kind"), IFItemChip.KINDS.find("carrier"))
+	c.setup("elem_fire", "slot")
+	assert_eq(c.size, original_size)
+	assert_eq(c._mat.get_shader_parameter("kind"), IFItemChip.KINDS.find("modifier"))
+	assert_ne(c._mat.get_shader_parameter("skin_border"), null)
+	assert_eq(c._mat.get_shader_parameter("skin_border"), IFUITheme._color(IFUITheme.style("modifier")["border"]))
+	c.setup({}, "empty")
+	assert_eq(c._mat.get_shader_parameter("kind"), IFItemChip.KINDS.find("empty"))
+
+
+func test_chip_animation_updates_material_until_finished() -> void:
+	var c := _chip("hook_timer", "logic")
+	c.play_hook_sweep()
+	c.advance(0.1)
+	assert_almost_eq(float(c._mat.get_shader_parameter("sweep")), 0.1 / IFItemChip.SWEEP_DURATION, 0.001)
+	c.play_pulse(Color.RED)
+	c.advance(0.05)
+	assert_gt(float(c._mat.get_shader_parameter("pulse")), 0.0)
+	c.advance(1.0)
+	assert_almost_eq(float(c._mat.get_shader_parameter("pulse")), 0.0, 0.001)
+	assert_almost_eq(float(c._mat.get_shader_parameter("sweep")), -1.0, 0.001)
+	c.setup("car_linear", "logic")
+	assert_eq(c._mat.get_shader_parameter("kind"), IFItemChip.KINDS.find("carrier"))
+
+
 func test_item_chip_uses_nearest_pixel_icons_in_slot_and_backpack_modes() -> void:
 	IFUITheme.clear_palette_override()
 	# Carrier has dark ink fill in default theme -> white icon; modifier has light surface fill -> ink icon.
