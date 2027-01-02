@@ -123,9 +123,9 @@ const VORTEX_PLUM := Color("#A96BFF")
 const VORTEX_LIGHT := Color("#D9B8FF")
 const HOMING_PURPLE := Color("#C84BFF")
 const HOMING_GLOW := Color("#DF6BFF")
-const BOMB_RED := Color("#FF3622")
-const BOMB_SPARK := Color("#FFCC33")
-const BOMB_SMOKE := Color("#24222B")
+const BOMB_RED := Color("#FF7A1A")
+const BOMB_SPARK := Color("#FFD23F")
+const BOMB_SMOKE := Color("#2A2522")
 const FUSE_CORD := Color("#C8A878")
 
 var _entries: Array = []
@@ -149,6 +149,47 @@ var _max_oil_drips: int = MAX_OIL_DRIPS
 var _tri_pts: PackedVector2Array = PackedVector2Array()
 var _tri_cols: PackedColorArray = PackedColorArray()
 var _tri_idx: PackedInt32Array = PackedInt32Array()
+## Hand-painted watercolor bomb atlas from the owner: 2048x2048, 8x8 grid of 256px cells,
+## 4 variants in 4x4 quadrants (v0 TL, v1 TR, v2 BL, v3 BR). Single texture -> 1 DC.
+const BOMB_ATLAS_TEX: Texture2D = preload("res://assets/vfx/bomb_4variants_atlas.png")
+const BOMB_ATLAS_CELL: float = 256.0
+const BOMB_ATLAS_VARIANT_CELLS: int = 4
+const BOMB_BLAST_SCALE: float = 1.8
+const BOMB_V5_DEBRIS_BOUNCE_RESTITUTION: float = 0.38
+
+var last_tri_count: int = 0
+var last_flipbook_count: int = 0
+var scorch_marks_routed_to_3d: bool = false
+var _bomb_flipbook_quads: Array[Dictionary] = []
+
+
+## Non-linear 2D VFX timing curve for the 4x4 (16-frame) comic bomb flipbook:
+## F0 (t < 0.042): dark anticipation implosion (~0.04s)
+## F1-F2 (0.042..0.140): blinding cauliflower white-core flash + jagged upward shockwave crown (~0.09s)
+## F3-F6 (0.140..0.340): hard air-drag braking + fire-to-smoke engulfment (~0.19s)
+## F7-F15 (0.340..1.000): chew-out internal alpha erosion & wisp dry-out (~66% of total duration!)
+## 16 frames across the ~0.78s bomb lifetime: punchy frames 1-4 in the first ~22%,
+## then the airy watercolor smoke chew-out (frames 5-16) over the remaining ~78%.
+static func bomb_flipbook_frame_index(t: float) -> int:
+	var u := clampf(t, 0.0, 1.0)
+	if u < 0.22:
+		return clampi(int(floor(u / 0.22 * 4.0)), 0, 3)
+	var e := (u - 0.22) / 0.78
+	return clampi(4 + int(floor(e * 12.0)), 4, 15)
+
+
+static func bomb_atlas_variant(seed_i: int) -> int:
+	return seed_i & 3
+
+
+## Source rect of frame fi (0..15) of a variant (0..3) inside the 8x8 atlas.
+static func bomb_atlas_src_rect(variant: int, fi: int) -> Rect2:
+	var v := variant & 3
+	var f := clampi(fi, 0, 15)
+	var col := (v & 1) * BOMB_ATLAS_VARIANT_CELLS + (f % BOMB_ATLAS_VARIANT_CELLS)
+	var row := (v >> 1) * BOMB_ATLAS_VARIANT_CELLS + (f / BOMB_ATLAS_VARIANT_CELLS)
+	return Rect2(float(col) * BOMB_ATLAS_CELL, float(row) * BOMB_ATLAS_CELL, BOMB_ATLAS_CELL, BOMB_ATLAS_CELL)
+
 
 var last_draw_stats: Dictionary = {
 	"entry_count": 0,
@@ -446,7 +487,7 @@ func spawn_hit_fx(pos: Vector2, fx_flags: int, bullet_dir: Vector2 = Vector2.RIG
 	elif (masked & FX_POISON) != 0:
 		life = 0.62
 	elif (masked & FX_BOMB) != 0:
-		life = 0.68
+		life = 0.78
 	elif (masked & FX_ICE) != 0:
 		life = 0.48
 	_hit_fx.append({
@@ -455,12 +496,12 @@ func spawn_hit_fx(pos: Vector2, fx_flags: int, bullet_dir: Vector2 = Vector2.RIG
 		"flags": masked,
 		"age": 0.0,
 		"life": life,
-		"scale": clampf(scale_mul, 0.55, 2.0),
+		"scale": clampf(scale_mul, 0.40, 2.0),
 		"seed": _rng.randi(),
 	})
 	_hit_fx_spawned_total += 1
 	if (masked & FX_BOMB) != 0:
-		_spawn_scorch_mark(pos, clampf(scale_mul, 0.55, 2.0))
+		_spawn_scorch_mark(pos, clampf(scale_mul, 0.40, 2.0))
 	last_draw_stats["hit_fx_active"] = _hit_fx.size()
 	last_draw_stats["hit_fx_spawned_total"] = _hit_fx_spawned_total
 	last_draw_stats["scorch_marks_active"] = _scorch_marks.size()
@@ -476,7 +517,7 @@ func _spawn_scorch_mark(pos: Vector2, scale_mul: float) -> void:
 		_scorch_marks.pop_front()
 	_scorch_marks.append({
 		"pos": pos,
-		"radius": clampf(26.0 * scale_mul, 16.0, 52.0),
+		"radius": clampf(48.0 * scale_mul, 18.0, 92.0),
 		"age": 0.0,
 		"life": 2.8 if _lod_level >= 2 else 4.6,
 		"seed": _rng.randi(),
@@ -597,11 +638,14 @@ func clear_entries() -> void:
 
 func _draw() -> void:
 	last_draw_call_estimate = 0
+	last_tri_count = 0
 	if _entries.is_empty() and _oil_drips.is_empty() and _hit_fx.is_empty() and _scorch_marks.is_empty():
 		return
 	_tri_pts.clear()
 	_tri_cols.clear()
 	_tri_idx.clear()
+	_bomb_flipbook_quads.clear()
+	last_flipbook_count = 0
 	var ink_col := IFUITheme.palette_color("ink", INK)
 	var dc_budget := mini(_max_draw_calls, 55) if _lod_level >= 2 else (mini(_max_draw_calls, 90) if _lod_level == 1 else _max_draw_calls)
 	var dc_used := 0
@@ -609,8 +653,8 @@ func _draw() -> void:
 	var cull_on := vr.size.x > 64.0 and vr.size.y > 64.0
 	var cull_rect := vr.grow(80.0) if cull_on else Rect2()
 
-	# 0. Persistent charred ground scorch marks from timed-bomb explosions
-	if not _scorch_marks.is_empty():
+	# 0. Persistent charred ground scorch marks (2D fallback only when not routed to 3D ground mesh)
+	if not _scorch_marks.is_empty() and not scorch_marks_routed_to_3d:
 		_draw_scorch_marks(cull_on, cull_rect)
 
 	# 1. Falling oil drips (drawn beneath bullets for clean layering)
@@ -678,9 +722,23 @@ func _draw() -> void:
 	# 3. Pooled enemy-hit elemental FX (fire burn, poison splash/bubbles, ice burst, fragile bleed, bomb explosion)
 	if not _hit_fx.is_empty():
 		_draw_hit_fx_pool(ink_col)
+	# Submit batched Bomb v5 flipbook quads (single atlas texture -> 1 draw call for ALL active blasts)
+	if not _bomb_flipbook_quads.is_empty() and BOMB_ATLAS_TEX != null:
+		var ci := get_canvas_item()
+		var tex_rid := BOMB_ATLAS_TEX.get_rid()
+		for q in _bomb_flipbook_quads:
+			RenderingServer.canvas_item_add_texture_rect_region(
+				ci,
+				q["dst"] as Rect2,
+				tex_rid,
+				q["src"] as Rect2,
+				q["mod"] as Color
+			)
+		last_flipbook_count = _bomb_flipbook_quads.size()
 	if not _tri_idx.is_empty():
 		RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), _tri_idx, _tri_pts, _tri_cols)
-	last_draw_call_estimate = mini(dc_used, dc_budget)
+		last_tri_count = _tri_idx.size() / 3
+	last_draw_call_estimate = (1 if not _tri_idx.is_empty() else 0) + (1 if last_flipbook_count > 0 else 0)
 
 
 
@@ -1036,7 +1094,7 @@ func _draw_shape_channel(pos: Vector2, dir: Vector2, r: float, mask: int, alpha:
 		var sr := maxf(2.6, r * (0.28 + 0.14 * (1.0 - fr))) * spark_pulse
 		_b_circle(tip, sr * 1.45, Color(BOMB_RED.r, BOMB_RED.g, BOMB_RED.b, 0.55 * alpha))
 		_b_circle(tip, sr * 0.92, Color(BOMB_SPARK.r, BOMB_SPARK.g, BOMB_SPARK.b, 0.96 * alpha))
-		_b_circle(tip, sr * 0.45, Color(1.0, 1.0, 1.0, 0.98 * alpha))
+		_b_circle(tip, sr * 0.45, Color(1.0, 248.0 / 255.0, 214.0 / 255.0, 0.98 * alpha))
 		var ray_n := 4 if _lod_level < 2 else 2
 		var ray_a0 := _anim_time * 18.0 + phase
 		for ri in ray_n:
@@ -1140,76 +1198,130 @@ func _draw_hit_fx_pool(ink: Color) -> void:
 					var tail := dp - (base_v + grav * t).normalized() * (dr * 2.0)
 					_b_line(dp, tail, Color(BLOOD_RED.r, BLOOD_RED.g, BLOOD_RED.b, 0.75 * fade), maxf(1.2, dr * 0.8), false)
 
-		# 5. FX_BOMB: chaotic, exaggerated asymmetric blast — jagged starburst + offset fireballs + billowing smoke + flying char debris
+		# 5. FX_BOMB v6 (Plan A): airy borderless yellow-orange fire + dithered translucent cloud smoke
+		#    4-variant atlas + light tiny golden-orange sparks/debris
 		if (flags & FX_BOMB) != 0:
-			var r_b := 48.0 * sc
-			var burst_pop := 1.0 - pow(1.0 - clampf(t * 2.2, 0.0, 1.0), 2.4)
+			var r_b := 126.0 * sc
+			var bias_ang := float(seed_i % 360) * (TAU / 360.0)
 
-			# 5a. Chaotic jagged starburst blast wave (breaks tidy concentric circles)
-			if t < 0.56:
-				var wave_a := (1.0 - smoothstep(0.18, 0.56, t)) * 0.94
-				var spikes := 16 if _lod_level == 0 else (12 if _lod_level == 1 else 10)
-				var star_pts := PackedVector2Array()
-				for si in spikes:
-					var sa := phase * 0.7 + float(si) * (TAU / float(spikes))
-					var sh := sin(phase * 3.1 + float(si) * 19.7)
-					var rad_mul := (1.08 + 0.34 * absf(sh)) if (si % 2 == 0) else (0.58 + 0.16 * sh)
-					var rr := r_b * (0.28 + 1.05 * burst_pop) * rad_mul
-					star_pts.append(pos + Vector2.from_angle(sa) * rr)
-				var closed_star := star_pts.duplicate()
-				closed_star.append(star_pts[0])
-				_b_polyline(closed_star, Color(ink.r, ink.g, ink.b, wave_a * 0.72), maxf(2.6, 4.4 * sc * (1.0 - t)), false)
-				_b_polyline(closed_star, Color(BOMB_RED.r, BOMB_RED.g, BOMB_RED.b, wave_a), maxf(1.8, 3.0 * sc * (1.0 - t * 0.7)), false)
+			# Queue one watercolor atlas cell (variant = seed & 3, 16 frames)
+			var fi := bomb_flipbook_frame_index(t)
+			if fi < 15 or t < 0.999:
+				var src_rect := bomb_atlas_src_rect(bomb_atlas_variant(seed_i), fi)
+				var flip_h := (seed_i % 2) == 1
+				# Keep atlas source regions positive; negative source widths sample the next cell.
+				var blast_sz := r_b * 2.55 * BOMB_BLAST_SCALE
+				# Watercolor art is centred in its cell: centre the quad on the impact point.
+				var dst_rect := Rect2(pos.x - blast_sz * 0.5, pos.y - blast_sz * 0.5, blast_sz, blast_sz)
+				if flip_h:
+					dst_rect.size.x = -dst_rect.size.x
+				_bomb_flipbook_quads.append({
+					"dst": dst_rect,
+					"src": src_rect,
+					"mod": Color(1.0, 1.0, 1.0, 1.0),
+				})
 
-			# 5b. Billowing irregular dark-black smoke clouds rolling outward & upward
-			var smokes := 8 if _lod_level == 0 else (6 if _lod_level == 1 else 4)
-			for sm_i in smokes:
-				var sm_h := sin(phase * 2.3 + float(sm_i) * 11.4)
-				var sa := phase * 0.9 + float(sm_i) * (TAU / float(smokes)) + sm_h * 0.42
-				var dist_m := (0.26 + 0.56 * absf(cos(phase + float(sm_i) * 4.7))) * pow(t, 0.65)
-				var sp := pos + Vector2.from_angle(sa) * (r_b * dist_m) + Vector2(sm_h * 6.0 * t * sc, -(10.0 + float(sm_i % 3) * 5.0) * t * sc)
-				var sr := (7.5 + 8.5 * pow(t, 0.6) + 3.0 * absf(sm_h)) * sc
-				var sm_a := smoothstep(0.03, 0.16, t) * (1.0 - smoothstep(0.55, 1.0, t)) * 0.84
-				if sm_a > 0.02:
-					_b_circle(sp, sr + 1.4 * sc, Color(ink.r, ink.g, ink.b, sm_a * 0.65))
-					_b_circle(sp, sr, Color(BOMB_SMOKE.r, BOMB_SMOKE.g, BOMB_SMOKE.b, sm_a))
+			# 8-12 sharp jagged char/yellow-orange debris shards with REAL gravity + 2 ground bounces (0.38 restitution decay)
+			if t >= 0.03 and t < 0.98:
+				var shard_n := 7 if _lod_level == 0 else (5 if _lod_level == 1 else 4)
+				var rest := BOMB_V5_DEBRIS_BOUNCE_RESTITUTION
+				for di in shard_n:
+					var dh1 := sin(phase * 5.13 + float(di) * 9.37)
+					var dh2 := cos(phase * 3.41 + float(di) * 14.23)
+					var da := bias_ang + float(di) * (TAU / float(shard_n)) + dh1 * 0.36
+					var d_dir := Vector2(cos(da), sin(da) * 0.70)
+					var v_xy0 := r_b * (1.22 + 0.95 * absf(dh1))
+					var v_z0 := r_b * (2.05 + 1.15 * absf(dh2))
+					var grav := r_b * 10.5
+					var t_b1 := (2.0 * v_z0) / maxf(1.0, grav)
+					var v_z1 := v_z0 * rest
+					var t_b2 := (2.0 * v_z1) / maxf(1.0, grav)
+					var v_z2 := v_z1 * rest
+					var t_b3 := (2.0 * v_z2) / maxf(1.0, grav)
+					var t_settle := t_b1 + t_b2 + t_b3
+					var lt := t - 0.03
+					var d_alpha := 1.0 - smoothstep(maxf(t_settle + 0.04, 0.74), 0.97, t)
+					if d_alpha <= 0.02:
+						continue
+					var dist_xy := 0.0
+					var z_h := 0.0
+					var rot_t := lt
+					if lt < t_b1:
+						dist_xy = v_xy0 * lt
+						z_h = maxf(0.0, v_z0 * lt - 0.5 * grav * lt * lt)
+					elif lt < t_b1 + t_b2:
+						var dt1 := lt - t_b1
+						dist_xy = v_xy0 * t_b1 + (v_xy0 * 0.62) * dt1
+						z_h = maxf(0.0, v_z1 * dt1 - 0.5 * grav * dt1 * dt1)
+						rot_t = t_b1 + dt1 * 0.65
+					elif lt < t_settle:
+						var dt2 := lt - (t_b1 + t_b2)
+						dist_xy = v_xy0 * t_b1 + (v_xy0 * 0.62) * t_b2 + (v_xy0 * 0.34) * dt2
+						z_h = maxf(0.0, v_z2 * dt2 - 0.5 * grav * dt2 * dt2)
+						rot_t = t_b1 + t_b2 * 0.65 + dt2 * 0.35
+					else:
+						var dt3 := lt - t_settle
+						var skid := (1.0 - exp(-9.0 * dt3)) * 0.045
+						dist_xy = v_xy0 * (t_b1 + 0.62 * t_b2 + 0.34 * t_b3 + skid)
+						z_h = 0.0
+						rot_t = t_b1 + t_b2 * 0.65 + t_b3 * 0.35
+					var g_pos := pos + d_dir * dist_xy
+					var s_pos := g_pos - Vector2(0.0, z_h)
+					var sz := maxf(1.6, (2.2 + 1.6 * absf(dh2)) * sc)
+					# Contact shadow directly underneath airborne shard
+					if z_h > 1.0:
+						var sh_scale := clampf(1.0 - (z_h / maxf(1.0, r_b * 1.3)) * 0.45, 0.42, 1.0)
+						var sh_rx := sz * 0.68 * sh_scale
+						var sh_ry := sz * 0.34 * sh_scale
+						var sh_poly := PackedVector2Array([
+							g_pos + Vector2(-sh_rx, 0.0),
+							g_pos + Vector2(0.0, -sh_ry),
+							g_pos + Vector2(sh_rx, 0.0),
+							g_pos + Vector2(0.0, sh_ry),
+						])
+						_b_polygon(sh_poly, Color(0.12, 0.11, 0.10, 0.20 * d_alpha * sh_scale))
+					var spin := (7.5 + 6.0 * dh1) * (1.0 if (di % 2 == 0) else -1.0)
+					var rot := phase + float(di) * 1.9 + rot_t * spin
+					var rx := Vector2.from_angle(rot)
+					var ry := Vector2(-rx.y, rx.x)
+					var shard_poly := PackedVector2Array([
+						s_pos + rx * (sz * 1.18),
+						s_pos + ry * (sz * 0.48) - rx * (sz * 0.14),
+						s_pos - rx * (sz * 0.88) - ry * (sz * 0.22),
+						s_pos - ry * (sz * 0.56) + rx * (sz * 0.24),
+					])
+					# Light restrained tiny golden-orange sparks only (no dark patches over the watercolor art)
+					var d_col := Color("#FFD95A") if (di % 2 == 0) else Color("#FF8C2E")
+					_b_polygon(shard_poly, Color(d_col.r, d_col.g, d_col.b, d_alpha * 0.80))
 
-			# 5c. Multi-lobe asymmetric chaotic fireballs (staggered crimson -> blazing orange -> white-hot flash)
-			if t < 0.62:
-				var fire_a := 1.0 - smoothstep(0.24, 0.62, t)
-				var lobes := 6 if _lod_level < 2 else 4
-				for li in lobes:
-					var lh := sin(phase * 4.1 + float(li) * 7.9)
-					var la := phase * 1.4 + float(li) * (TAU / float(lobes)) + lh * 0.55
-					var l_off := r_b * (0.14 + 0.34 * absf(lh)) * burst_pop
-					var lp_c := pos + Vector2.from_angle(la) * l_off
-					var lr := r_b * (0.28 + 0.20 * absf(cos(phase + float(li) * 3.3))) * (0.55 + 0.62 * burst_pop) * (1.0 - t * 0.45)
-					_b_circle(lp_c, lr + 1.6 * sc, Color(ink.r, ink.g, ink.b, fire_a * 0.72))
-					_b_circle(lp_c, lr, Color(BOMB_RED.r, BOMB_RED.g, BOMB_RED.b, fire_a * 0.94))
-					_b_circle(lp_c + Vector2(lh * 2.5, -1.8) * sc, lr * 0.72, Color(FIRE_MID.r, FIRE_MID.g, FIRE_MID.b, fire_a * 0.96))
-					if t < 0.34:
-						var hot_a := (1.0 - t / 0.34) * 0.98
-						_b_circle(lp_c, lr * 0.44, Color(1.0, 0.98, 0.86, hot_a))
 
-			# 5d. High-speed chaotic flying sparks + tumbling black char/debris chunks
-			var debris := 13 if _lod_level == 0 else (9 if _lod_level == 1 else 6)
-			for di in debris:
-				var dh := sin(phase * 5.7 + float(di) * 13.3)
-				var da := phase * 1.1 + float(di) * (TAU / float(debris)) + dh * 0.36
-				var spd := r_b * (0.85 + 0.85 * absf(dh))
-				var d_dir := Vector2.from_angle(da)
-				var grav_y := 58.0 * sc * t * t
-				var dp := pos + d_dir * (spd * pow(t, 0.72)) + Vector2(0.0, grav_y)
-				if di % 3 == 0:
-					# Tumbling black-outlined charred debris chunk
-					var csz := maxf(2.2, (3.6 + 2.0 * absf(dh)) * sc * (1.0 - t * 0.4))
-					_b_rect(Rect2(dp - Vector2(csz * 0.65, csz * 0.65), Vector2(csz * 1.3, csz * 1.3)), Color(ink.r, ink.g, ink.b, 0.92 * fade), true)
-					_b_rect(Rect2(dp - Vector2(csz * 0.42, csz * 0.42), Vector2(csz * 0.84, csz * 0.84)), Color(BOMB_SMOKE.r, BOMB_SMOKE.g, BOMB_SMOKE.b, 0.95 * fade), true)
-				else:
-					# High-speed glowing orange/white spark streak
-					var tail := dp - d_dir * (maxf(4.0, (9.5 + 5.0 * absf(dh)) * sc * (1.0 - t * 0.55)))
-					var sp_c := BOMB_SPARK if di % 2 == 0 else FIRE_CORE
-					_b_line(tail, dp, Color(sp_c.r, sp_c.g, sp_c.b, 0.96 * fade), maxf(1.5, 2.4 * sc * (1.0 - t * 0.45)), false)
+func _build_comic_smoke_poly(center: Vector2, base_r: float, verts: int, seed_phase: float) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	pts.resize(verts)
+	for i in verts:
+		var a := seed_phase + (float(i) / float(verts)) * TAU
+		var h := sin(seed_phase * 2.1 + float(i) * 5.7)
+		var lobe := 1.0 + 0.18 * sin(float(i) * PI) + 0.10 * h
+		var rr := maxf(3.0, base_r * lobe)
+		pts[i] = center + Vector2(cos(a) * rr, sin(a) * rr * 0.88)
+	return pts
+
+
+func _build_jagged_blast_poly(center: Vector2, base_r: float, verts: int, seed_phase: float, jag_amp: float, y_squash: float) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	pts.resize(verts)
+	for i in verts:
+		var a := seed_phase + (float(i) / float(verts)) * TAU
+		var h1 := sin(seed_phase * 3.17 + float(i) * 13.37)
+		var h2 := cos(seed_phase * 5.41 + float(i) * 7.89)
+		var spike := (1.0 + jag_amp * (0.55 + 0.45 * absf(h1))) if (i % 2 == 0) else (1.0 - jag_amp * (0.48 + 0.35 * absf(h2)))
+		var rr := maxf(4.0, base_r * spike)
+		pts[i] = center + Vector2(cos(a) * rr, sin(a) * rr * y_squash)
+	return pts
+
+
+func active_scorch_marks() -> Array:
+	return _scorch_marks
 
 
 func _draw_scorch_marks(cull_on: bool = false, cull_rect: Rect2 = Rect2()) -> void:
@@ -1222,43 +1334,28 @@ func _draw_scorch_marks(cull_on: bool = false, cull_rect: Rect2 = Rect2()) -> vo
 		var r: float = float(sm["radius"]) * clampf(float(rp["scale"]), 0.45, 2.2)
 		var age: float = float(sm["age"])
 		var life: float = maxf(float(sm["life"]), 0.01)
-		var fade_in := smoothstep(0.0, 0.10, age)
+		var fade_in := smoothstep(0.0, 0.08, age)
 		var fade_out := 1.0 - smoothstep(maxf(0.0, life - 1.25), life, age)
 		var a := fade_in * fade_out
 		if a <= 0.02:
 			continue
 		var sd := float(int(sm["seed"]) % 113) * 0.37
-		# Slightly flattened vertically so soot stain sits naturally on the ground
-		var y_sq := 0.78
-		var outer_soot := Color(0.10, 0.09, 0.12, 0.30 * a)
-		var mid_char := Color(0.07, 0.06, 0.08, 0.56 * a)
-		var core_char := Color(0.03, 0.03, 0.04, 0.74 * a)
+		var y_sq := 0.72
+		# Layer 4: Torn asymmetric charred ink crater + sharp radial ground cracks (6 draw calls, world-pinned)
+		var outer_poly := _build_jagged_blast_poly(pos, r * 1.18, 12, sd, 0.36, y_sq)
+		_b_polygon(outer_poly, Color(0.06, 0.05, 0.07, 0.54 * a))
+		var pit_poly := _build_jagged_blast_poly(pos + Vector2(sin(sd) * 2.5, cos(sd) * 1.5), r * 0.62, 10, sd + 1.4, 0.32, y_sq)
+		_b_polygon(pit_poly, Color(0.0, 0.0, 0.0, 0.84 * a))
+		var cracks := 6 if _lod_level < 2 else 3
+		for ci in cracks:
+			var ch := sin(sd * 4.1 + float(ci) * 9.7)
+			var ca := sd * 1.3 + float(ci) * (TAU / float(cracks)) + ch * 0.42
+			var cd := Vector2(cos(ca), sin(ca) * y_sq)
+			var p0 := pos + cd * (r * 0.42)
+			var pm := pos + cd * (r * 1.02) + Vector2(-cd.y, cd.x) * (ch * r * 0.24)
+			var p1 := pos + cd * (r * (1.52 + 0.36 * absf(ch)))
+			_b_polyline(PackedVector2Array([p0, pm, p1]), Color(0.0, 0.0, 0.0, 0.84 * a), maxf(2.0, r * 0.072), false)
 
-		# Irregular outer diffused soot blotch (offset overlapping ovals)
-		var lobes := 5 if _lod_level < 2 else 3
-		for i in lobes:
-			var lh := sin(sd * 2.1 + float(i) * 5.3)
-			var ang := sd + float(i) * (TAU / float(lobes)) + lh * 0.45
-			var off := Vector2(cos(ang), sin(ang) * y_sq) * (r * (0.28 + 0.22 * absf(lh)))
-			var lr := r * (0.58 + 0.20 * absf(cos(sd + float(i) * 3.1)))
-			_b_circle(pos + off, lr, outer_soot)
-			if _lod_level < 2:
-				_b_circle(pos + off * 0.65, lr * 0.66, mid_char)
-
-		# Charred pitch-black crater center
-		_b_circle(pos, r * 0.44, core_char)
-
-		# Scattered radial soot splatters & scorch streaks around the crater
-		var splatters := 6 if _lod_level == 0 else (4 if _lod_level == 1 else 2)
-		for si in splatters:
-			var sh := sin(sd * 3.7 + float(si) * 9.1)
-			var sang := sd * 1.5 + float(si) * (TAU / float(splatters)) + sh * 0.48
-			var sdir := Vector2(cos(sang), sin(sang) * y_sq)
-			var sp := pos + sdir * (r * (0.85 + 0.45 * absf(sh)))
-			var sr := maxf(1.8, r * (0.11 + 0.08 * absf(cos(sd + float(si) * 4.3))))
-			_b_circle(sp, sr, mid_char)
-			if _lod_level == 0 and si % 2 == 0:
-				_b_line(pos + sdir * (r * 0.42), sp, Color(0.06, 0.05, 0.07, 0.42 * a), maxf(1.4, sr * 0.75), false)
 
 ## Deterministic-per-flicker-step jagged lightning bolt + 1-2 branching sub-forks between two points.
 ## Shared by BulletLiquidField (3D perspective overlay) and IFCombatEngine (2D fallback) for volt chain arcs.
@@ -1311,10 +1408,32 @@ static func build_lightning_bolt(p1: Vector2, p2: Vector2, seed_val: float, segm
 
 
 
-func _b_circle(center: Vector2, radius: float, color: Color) -> void:
-	if radius <= 0.1 or color.a <= 0.004:
+func _b_rect(rect: Rect2, color: Color, _filled: bool = true) -> void:
+	if color.a <= 0.004:
 		return
-	var segs := 8 if radius <= 4.0 else (10 if radius <= 12.0 else (14 if radius <= 28.0 else 18))
+	var p := rect.position
+	var s := rect.size
+	var base := _tri_pts.size()
+	_tri_pts.append(p)
+	_tri_pts.append(Vector2(p.x + s.x, p.y))
+	_tri_pts.append(p + s)
+	_tri_pts.append(Vector2(p.x, p.y + s.y))
+	_tri_cols.append(color)
+	_tri_cols.append(color)
+	_tri_cols.append(color)
+	_tri_cols.append(color)
+	_tri_idx.append(base)
+	_tri_idx.append(base + 1)
+	_tri_idx.append(base + 2)
+	_tri_idx.append(base)
+	_tri_idx.append(base + 2)
+	_tri_idx.append(base + 3)
+
+
+func _b_circle(center: Vector2, radius: float, color: Color) -> void:
+	if radius <= 0.15 or color.a <= 0.004:
+		return
+	var segs := 8 if radius < 6.0 else (12 if radius < 18.0 else 16)
 	var base := _tri_pts.size()
 	_tri_pts.append(center)
 	_tri_cols.append(color)
@@ -1333,12 +1452,14 @@ func _b_polygon(pts: PackedVector2Array, color: Color) -> void:
 	var n := pts.size()
 	if n < 3 or color.a <= 0.004:
 		return
-	var c := Vector2.ZERO
+	var cx := 0.0
+	var cy := 0.0
 	for i in range(n):
-		c += pts[i]
-	c /= float(n)
+		cx += pts[i].x
+		cy += pts[i].y
+	var inv_n := 1.0 / float(n)
 	var base := _tri_pts.size()
-	_tri_pts.append(c)
+	_tri_pts.append(Vector2(cx * inv_n, cy * inv_n))
 	_tri_cols.append(color)
 	for i in range(n):
 		_tri_pts.append(pts[i])
@@ -1349,28 +1470,6 @@ func _b_polygon(pts: PackedVector2Array, color: Color) -> void:
 		_tri_idx.append(base + 1 + ((i + 1) % n))
 
 
-func _b_rect(rect: Rect2, color: Color, _filled: bool = true, _w: float = -1.0) -> void:
-	if rect.size.x <= 0.0 or rect.size.y <= 0.0 or color.a <= 0.004:
-		return
-	var base := _tri_pts.size()
-	var p0 := rect.position
-	var p2 := rect.end
-	_tri_pts.append(p0)
-	_tri_pts.append(Vector2(p2.x, p0.y))
-	_tri_pts.append(p2)
-	_tri_pts.append(Vector2(p0.x, p2.y))
-	_tri_cols.append(color)
-	_tri_cols.append(color)
-	_tri_cols.append(color)
-	_tri_cols.append(color)
-	_tri_idx.append(base)
-	_tri_idx.append(base + 1)
-	_tri_idx.append(base + 2)
-	_tri_idx.append(base)
-	_tri_idx.append(base + 2)
-	_tri_idx.append(base + 3)
-
-
 func _b_line(a: Vector2, b: Vector2, color: Color, width: float = 1.0, _aa: bool = false) -> void:
 	if color.a <= 0.004:
 		return
@@ -1378,8 +1477,7 @@ func _b_line(a: Vector2, b: Vector2, color: Color, width: float = 1.0, _aa: bool
 	var lsq := d.length_squared()
 	if lsq < 0.0001:
 		return
-	var hw := maxf(width, 1.0) * 0.5
-	var inv_l := hw / sqrt(lsq)
+	var inv_l := maxf(width, 1.0) * 0.5 / sqrt(lsq)
 	var n := Vector2(-d.y * inv_l, d.x * inv_l)
 	var base := _tri_pts.size()
 	_tri_pts.append(a + n)

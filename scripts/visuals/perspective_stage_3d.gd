@@ -89,6 +89,7 @@ var _env: Environment
 
 var _ground_mesh: MeshInstance3D
 var _ground_mat: StandardMaterial3D
+var _ground_fx_mesh: GroundFxMesh3D
 var _floor_tex_3d: Texture2D
 ## 模拟云关闭时铺在地面上的 4 张四方连续云彩贴图（同边缘，按格子哈希随机混铺）。
 var _cloud_tile_mat: ShaderMaterial
@@ -314,6 +315,29 @@ func player_sprite_3d() -> Sprite3D:
 	return _player_sprite
 
 
+func ground_fx_mesh() -> GroundFxMesh3D:
+	return _ground_fx_mesh
+
+
+func sync_ground_fx(
+	fx_list: Array,
+	fx_alpha: float,
+	fx_cap: int,
+	fx_time: float,
+	scorch_marks: Array,
+	enemy_hazards: Array,
+	lod_level: int = 0
+) -> void:
+	if _ground_fx_mesh == null or not is_instance_valid(_ground_fx_mesh):
+		return
+	_ground_fx_mesh.rebuild(fx_list, fx_alpha, fx_cap, fx_time, scorch_marks, enemy_hazards, _cam_world, lod_level)
+
+
+func clear_ground_fx() -> void:
+	if _ground_fx_mesh != null and is_instance_valid(_ground_fx_mesh):
+		_ground_fx_mesh.clear_ground_fx()
+
+
 func active_3d_clouds() -> Array:
 	var out: Array = []
 	for key in _cloud_active.keys():
@@ -438,6 +462,8 @@ func _build_ground() -> void:
 	_build_cloud_tile_material()
 	_ground_mesh.position = Vector3(0.0, 0.0, 0.0)
 	_world_root.add_child(_ground_mesh)
+	_ground_fx_mesh = GroundFxMesh3D.new()
+	_world_root.add_child(_ground_fx_mesh)
 
 
 func _exit_tree() -> void:
@@ -956,7 +982,7 @@ func _rebuild_camp_visuals(force: bool) -> void:
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.vertex_color_use_as_albedo = true
 	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	mat.render_priority = -2
+	mat.render_priority = -3
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_camp_lines_mesh.mesh = st.commit()
 	_camp_lines_mesh.material_override = mat
@@ -1275,6 +1301,14 @@ func _sync_enemies(delta: float = 0.0) -> void:
 			hp_idx += 1
 
 		_apply_enemy_locomotion(vis, e, eid, is_elite, is_asleep, r, pos, sh_s, delta)
+		if e.has_meta("visual_lift_px"):
+			var lift_px := maxf(0.0, float(e.get_meta("visual_lift_px")))
+			if lift_px > 0.5:
+				vis.sprite.global_position.y += lift_px * WORLD_SCALE
+				var lift_t := clampf(lift_px / 180.0, 0.0, 1.0)
+				var sh_mul := lerpf(1.0, 0.45, lift_t)
+				vis.shadow.scale = Vector3(vis.shadow.scale.x * sh_mul, 1.0, vis.shadow.scale.z * sh_mul)
+				vis.shadow.alpha *= lerpf(1.0, 0.48, lift_t)
 		_apply_enemy_hit_feedback(vis, e, mod, delta)
 
 		# Write batched shadow & elite ring MultiMesh instances
@@ -1542,7 +1576,12 @@ var _hitstop_count: int = 0
 
 
 func current_shake_px() -> float:
-	return _shake_px
+	var bomb_px := _bomb_shake_amp_px * (_bomb_shake_timer / maxf(0.01, _bomb_shake_duration)) if _bomb_shake_timer > 0.0 else 0.0
+	return maxf(_shake_px, bomb_px)
+
+
+func current_shake_offset_3d() -> Vector3:
+	return _shake_offset_3d
 
 
 func current_camera_kick_px() -> Vector2:
@@ -1562,6 +1601,41 @@ func _trigger_camera_kick(dir: Vector2) -> void:
 	if _cam_kick_2d.length() > EnemyMotionFx.CAMERA_KICK_MAX_PX:
 		_cam_kick_2d = _cam_kick_2d.normalized() * EnemyMotionFx.CAMERA_KICK_MAX_PX
 	_cam_kick_offset_3d = Vector3(_cam_kick_2d.x * WORLD_SCALE, 0.0, _cam_kick_2d.y * WORLD_SCALE)
+
+
+const BOMB_SHAKE_PX := 34.0
+const BOMB_SHAKE_CHAIN_CAP_PX := 46.0
+const BOMB_SHAKE_DURATION := 0.26
+const BOMB_SHAKE_CD := 0.055
+
+var _bomb_shake_cd: float = 0.0
+var _bomb_shake_timer: float = 0.0
+var _bomb_shake_duration: float = BOMB_SHAKE_DURATION
+var _bomb_shake_amp_px: float = 0.0
+var _bomb_shake_kick_dir: Vector2 = Vector2.RIGHT
+var _bomb_shake_seed: int = 0
+
+
+func trigger_bomb_shake(strength: float = 1.0) -> void:
+	## Bomb detonation v4 camera shake: heavy frame-0 directional kick + crisp 0.26s high-freq decay,
+	## rapid-chain throttled & capped to prevent nausea, and immediately synced to Camera3D for 2D lockstep.
+	if _bomb_shake_cd > 0.0:
+		return
+	_bomb_shake_cd = BOMB_SHAKE_CD
+	var s := clampf(strength, 0.4, 1.5)
+	var boost := BOMB_SHAKE_PX * s
+	if _bomb_shake_timer > 0.0:
+		_bomb_shake_amp_px = minf(BOMB_SHAKE_CHAIN_CAP_PX, maxf(_bomb_shake_amp_px * 0.72 + boost * 0.55, boost))
+	else:
+		_bomb_shake_amp_px = minf(BOMB_SHAKE_CHAIN_CAP_PX, boost)
+	_bomb_shake_duration = BOMB_SHAKE_DURATION
+	_bomb_shake_timer = _bomb_shake_duration
+	_bomb_shake_seed += 1
+	_bomb_shake_kick_dir = Vector2.from_angle(float(_bomb_shake_seed) * 2.39996 + 0.45)
+	var kick_mag := _bomb_shake_amp_px * WORLD_SCALE
+	_shake_offset_3d = Vector3(_bomb_shake_kick_dir.x * kick_mag, 0.0, _bomb_shake_kick_dir.y * kick_mag * 0.85)
+	_sync_camera_transform()
+	_refresh_cull_bounds()
 
 
 func _trigger_screen_shake(big: bool) -> void:
@@ -1593,6 +1667,7 @@ func _trigger_hitstop(big: bool) -> void:
 func _step_hitstop_and_shake(delta: float) -> float:
 	if _shake_normal_cd > 0.0:
 		_shake_normal_cd = maxf(0.0, _shake_normal_cd - delta)
+	_bomb_shake_cd = maxf(0.0, _bomb_shake_cd - delta)
 	if _hitstop_cooldown > 0.0:
 		_hitstop_cooldown = maxf(0.0, _hitstop_cooldown - delta)
 	if _hitstop_normal_cooldown > 0.0:
@@ -1607,7 +1682,26 @@ func _step_hitstop_and_shake(delta: float) -> float:
 	else:
 		_cam_kick_2d = Vector2.ZERO
 		_cam_kick_offset_3d = Vector3.ZERO
-	if _shake_px > 0.01:
+	if _bomb_shake_timer > 0.0:
+		_bomb_shake_timer = maxf(0.0, _bomb_shake_timer - delta)
+		var u := _bomb_shake_timer / maxf(0.01, _bomb_shake_duration)
+		var env := u * u
+		_shake_phase += delta * 92.0
+		var b_mag := _bomb_shake_amp_px * env * WORLD_SCALE
+		var kick_w := clampf((u - 0.72) / 0.28, 0.0, 1.0)
+		var osc := Vector2(sin(_shake_phase * 1.9 + float(_bomb_shake_seed)), cos(_shake_phase * 2.7 + float(_bomb_shake_seed) * 1.3) * 0.85)
+		var off_2d := _bomb_shake_kick_dir.lerp(osc, 1.0 - kick_w * 0.65) * b_mag
+		_shake_offset_3d = Vector3(off_2d.x, 0.0, off_2d.y)
+		if _shake_px > 0.01:
+			_shake_px = maxf(0.0, _shake_px - EnemyMotionFx.SHAKE_DECAY * delta)
+		else:
+			_shake_px = 0.0
+		if _bomb_shake_timer <= 0.0001:
+			_bomb_shake_timer = 0.0
+			_bomb_shake_amp_px = 0.0
+			if _shake_px <= 0.01:
+				_shake_offset_3d = Vector3.ZERO
+	elif _shake_px > 0.01:
 		_shake_phase += delta * 68.0
 		var mag := _shake_px * WORLD_SCALE
 		_shake_offset_3d = Vector3(sin(_shake_phase * 1.7) * mag, 0.0, cos(_shake_phase * 2.3) * mag * 0.7)

@@ -70,6 +70,11 @@ var _burn_dps: float = 0.0
 var _burn_timer: float = 0.0
 var _charm_timer: float = 0.0
 var _freeze_timer: float = 0.0
+var slam_lift_height: float = 0.0
+var _slam_active: bool = false
+var _slam_timer: float = 0.0
+var _slam_duration: float = 0.42
+var _slam_peak: float = 95.0
 var _poison_dps: float = 0.0
 var _poison_timer: float = 0.0
 var _mark_timer: float = 0.0
@@ -434,6 +439,17 @@ func freeze_time_left() -> float:
 	return _freeze_timer
 
 
+func apply_pull_slam(peak_height: float = 95.0, duration: float = 0.42) -> void:
+	if not _alive:
+		return
+	_slam_active = true
+	_slam_timer = 0.0
+	_slam_duration = maxf(0.18, duration)
+	_slam_peak = maxf(30.0, peak_height)
+	slam_lift_height = 0.0
+	set_meta("visual_lift_px", 0.0)
+
+
 func apply_poison(dps: float, duration: float) -> void:
 	if duration <= 0.0 or dps <= 0.0 or not _alive:
 		return
@@ -749,6 +765,9 @@ func _burrow_escape() -> void:
 		return
 	burrowed = true
 	_alive = false
+	_slam_active = false
+	slam_lift_height = 0.0
+	set_meta("visual_lift_px", 0.0)
 	if _hp_bar != null and is_instance_valid(_hp_bar):
 		_hp_bar.visible = false
 	escaped.emit(self)
@@ -1299,6 +1318,16 @@ func _spawn_damage_popup(amount: float) -> void:
 
 func _tick_status(delta: float) -> void:
 	_tick_hp_bar(delta)
+	if _slam_active:
+		_slam_timer += delta
+		var st_t := clampf(_slam_timer / maxf(0.05, _slam_duration), 0.0, 1.0)
+		if st_t >= 1.0:
+			_slam_active = false
+			slam_lift_height = 0.0
+			set_meta("visual_lift_px", 0.0)
+		else:
+			slam_lift_height = sin(st_t * PI) * _slam_peak
+			set_meta("visual_lift_px", slam_lift_height)
 	if _hit_visual_t > 0.0:
 		_hit_visual_t = maxf(0.0, _hit_visual_t - delta)
 		if _visual != null and _visual.visible:

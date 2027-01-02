@@ -79,7 +79,15 @@ func _process(delta: float) -> void:
 
 func _project_point(world_pt: Vector2) -> Vector2:
 	if _perspective_stage != null and is_instance_valid(_perspective_stage) and _perspective_stage.has_method("project_world_2d"):
-		return _perspective_stage.project_world_2d(world_pt, 2.0)
+		var vp_pt: Vector2 = _perspective_stage.project_world_2d(world_pt, 0.02)
+		var sub_vp = _perspective_stage.get("_viewport")
+		var cont = _perspective_stage.get("_container")
+		if sub_vp is SubViewport and cont is Control:
+			var vp_sz := Vector2((sub_vp as SubViewport).size)
+			var rect := (cont as Control).get_global_rect()
+			if vp_sz.x > 1.0 and vp_sz.y > 1.0 and rect.size.x > 1.0 and rect.size.y > 1.0:
+				return Vector2(rect.position.x + vp_pt.x * (rect.size.x / vp_sz.x), rect.position.y + vp_pt.y * (rect.size.y / vp_sz.y))
+		return vp_pt
 	if _use_fallback_center:
 		return world_pt
 	if _player != null and is_instance_valid(_player):

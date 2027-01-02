@@ -62,7 +62,7 @@
       "liquid_fx": {
         "tint_hex": "#7FD8FF",
         "surface_style": "glossy",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "droplet_splash",
         "fusion_note": "载体类：以 glossy 液面叠加 #7FD8FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 droplet_splash"
       }
@@ -75,8 +75,8 @@
       "rarity": "common",
       "drop_weight": 100,
       "grid_tag": "载体",
-      "short_desc": "抛出高弧线抛物弹，落地时触发落地效果",
-      "full_desc": "高抛物线投出，可越过障碍；中点/最高点触发中点钩子、落地触发落地钩子、命中敌人触发命中钩子",
+      "short_desc": "高抛弧线越过前排敌人，落地引爆溅射冲击",
+      "full_desc": "锁定中后排落点抛出 3D 高弧线弹，飞行阶段越过前排敌人并显示落点预警圈，落地引爆溅射震波",
       "charges": null,
       "cast_delay": 0,
       "recharge_time": 0,
@@ -90,7 +90,7 @@
       "liquid_fx": {
         "tint_hex": "#7FD8FF",
         "surface_style": "glossy",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "droplet_splash",
         "fusion_note": "载体类：以 glossy 液面叠加 #7FD8FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 droplet_splash"
       }
@@ -145,7 +145,7 @@
       "liquid_fx": {
         "tint_hex": "#7FD8FF",
         "surface_style": "glossy",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "droplet_splash",
         "fusion_note": "载体类：以 glossy 液面叠加 #7FD8FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 droplet_splash"
       }
@@ -173,7 +173,7 @@
       "liquid_fx": {
         "tint_hex": "#7FD8FF",
         "surface_style": "glossy",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "droplet_splash",
         "fusion_note": "载体类：以 glossy 液面叠加 #7FD8FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 droplet_splash"
       }
@@ -201,7 +201,7 @@
       "liquid_fx": {
         "tint_hex": "#7FD8FF",
         "surface_style": "glossy",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "droplet_splash",
         "fusion_note": "载体类：以 glossy 液面叠加 #7FD8FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 droplet_splash"
       }
@@ -214,8 +214,8 @@
       "rarity": "uncommon",
       "drop_weight": 80,
       "grid_tag": "载体",
-      "short_desc": "从高空砸向敌群，落地产生冲击",
-      "full_desc": "从高空垂直砸向敌群；下落过半触发中点钩子、砸地触发落地与命中钩子并震屏",
+      "short_desc": "目标脚下锁定预警后从高空垂直砸落冲击",
+      "full_desc": "锁定最近敌人脚下生成预警圈，弹体从高空加速垂直砸下，落地引爆大范围冲击波与高额伤害",
       "charges": null,
       "cast_delay": 0,
       "recharge_time": 0,
@@ -228,7 +228,7 @@
       "liquid_fx": {
         "tint_hex": "#7FD8FF",
         "surface_style": "glossy",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "droplet_splash",
         "fusion_note": "载体类：以 glossy 液面叠加 #7FD8FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 droplet_splash"
       }
@@ -256,21 +256,21 @@
       "liquid_fx": {
         "tint_hex": "#7FD8FF",
         "surface_style": "glossy",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "droplet_splash",
         "fusion_note": "载体类：以 glossy 液面叠加 #7FD8FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 droplet_splash"
       }
     },
     {
       "id": "host_self_proj",
-      "name": "附着当前弹",
+      "name": "蓄能弹芯",
       "category": "host",
       "category_zh": "附着目标选择器",
       "rarity": "uncommon",
       "drop_weight": 80,
       "grid_tag": "宿主",
-      "short_desc": "让钩子后的效果装在子弹自己身上",
-      "full_desc": "把后续组件装到当前这颗载体自己身上（默认）",
+      "short_desc": "子弹越飞越大，伤害最高翻倍并强化附着效果",
+      "full_desc": "随飞行时间持续蓄能膨胀，伤害最高提升至 2 倍并强化弹体自身的附着效果",
       "charges": null,
       "cast_delay": 0,
       "recharge_time": 0,
@@ -280,7 +280,7 @@
       "liquid_fx": {
         "tint_hex": "#9BE7F2",
         "surface_style": "glossy",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "none",
         "fusion_note": "宿主类：以 glossy 液面叠加 #9BE7F2 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
       }
@@ -305,7 +305,7 @@
       "liquid_fx": {
         "tint_hex": "#9BE7F2",
         "surface_style": "glossy",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "none",
         "fusion_note": "宿主类：以 glossy 液面叠加 #9BE7F2 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
       }
@@ -330,7 +330,7 @@
       "liquid_fx": {
         "tint_hex": "#9BE7F2",
         "surface_style": "glossy",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "none",
         "fusion_note": "宿主类：以 glossy 液面叠加 #9BE7F2 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
       }
@@ -355,7 +355,7 @@
       "liquid_fx": {
         "tint_hex": "#9BE7F2",
         "surface_style": "glossy",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "none",
         "fusion_note": "宿主类：以 glossy 液面叠加 #9BE7F2 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
       }
@@ -379,7 +379,7 @@
       "liquid_fx": {
         "tint_hex": "#9BE7F2",
         "surface_style": "glossy",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "none",
         "fusion_note": "宿主类：以 glossy 液面叠加 #9BE7F2 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
       }
@@ -406,7 +406,7 @@
       "liquid_fx": {
         "tint_hex": "#9BE7F2",
         "surface_style": "glossy",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "none",
         "fusion_note": "宿主类：以 glossy 液面叠加 #9BE7F2 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
       }
@@ -431,21 +431,21 @@
       "liquid_fx": {
         "tint_hex": "#9BE7F2",
         "surface_style": "glossy",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "none",
         "fusion_note": "宿主类：以 glossy 液面叠加 #9BE7F2 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
       }
     },
     {
       "id": "host_bounce_target",
-      "name": "转移给弹点",
+      "name": "精准折射",
       "category": "host",
       "category_zh": "附着目标选择器",
       "rarity": "rare",
       "drop_weight": 60,
       "grid_tag": "宿主",
-      "short_desc": "弹跳时把后续效果转移给撞到的目标或落点",
-      "full_desc": "每次弹跳撞到敌人或墙面时，把后续组件转移装到撞上的目标/落点",
+      "short_desc": "命中后自动精准折射向最近敌人并传递效果",
+      "full_desc": "自带弹跳次数，命中或弹跳后自动精准折射飞向最近其他敌人，留下折射光束并带去附着效果",
       "charges": null,
       "cast_delay": 0,
       "recharge_time": 0,
@@ -456,7 +456,7 @@
       "liquid_fx": {
         "tint_hex": "#9BE7F2",
         "surface_style": "glossy",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "none",
         "fusion_note": "宿主类：以 glossy 液面叠加 #9BE7F2 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
       }
@@ -469,8 +469,8 @@
       "rarity": "common",
       "drop_weight": 100,
       "grid_tag": "触发",
-      "short_desc": "子弹生成瞬间触发后面的效果",
-      "full_desc": "所有 8 种载体生成瞬间立即执行后续组件",
+      "short_desc": "发射瞬间自带爆裂脉冲，并触发后续效果",
+      "full_desc": "子弹发射瞬间立即释放一圈爆裂脉冲造成范围伤害；若后方接有其他卡则同步触发后续整套效果",
       "charges": null,
       "cast_delay": 0,
       "recharge_time": 0,
@@ -480,7 +480,7 @@
       "liquid_fx": {
         "tint_hex": "#F2A6EE",
         "surface_style": "radiant",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "none",
         "fusion_note": "触发类：以 radiant 液面叠加 #F2A6EE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
       }
@@ -493,8 +493,8 @@
       "rarity": "uncommon",
       "drop_weight": 80,
       "grid_tag": "触发",
-      "short_desc": "子弹存在 0.4 秒后触发后面的效果",
-      "full_desc": "任意载体存活满 0.4s 后触发（用来做「子弹飞一会儿变身」）",
+      "short_desc": "0.4 秒后自带定时新星爆发，并触发后续效果",
+      "full_desc": "子弹存活 0.4s 后自动引爆定时新星脉冲；若后方接有其他卡则同步触发后续整套效果",
       "charges": null,
       "cast_delay": 0,
       "recharge_time": 0,
@@ -505,7 +505,7 @@
       "liquid_fx": {
         "tint_hex": "#F2A6EE",
         "surface_style": "radiant",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "none",
         "fusion_note": "触发类：以 radiant 液面叠加 #F2A6EE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
       }
@@ -518,8 +518,8 @@
       "rarity": "uncommon",
       "drop_weight": 80,
       "grid_tag": "触发",
-      "short_desc": "每隔 0.28 秒重复触发后面的效果",
-      "full_desc": "任意载体存活期间每 0.28s 重复触发一次后续组件",
+      "short_desc": "每 0.28 秒释放节拍脉冲环，并触发后续效果",
+      "full_desc": "存活期间每 0.28s 释放一圈节拍伤害脉冲；若后方接有其他卡则同步触发后续整套效果",
       "charges": null,
       "cast_delay": 0,
       "recharge_time": 0,
@@ -531,7 +531,7 @@
       "liquid_fx": {
         "tint_hex": "#F2A6EE",
         "surface_style": "radiant",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "none",
         "fusion_note": "触发类：以 radiant 液面叠加 #F2A6EE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
       }
@@ -544,8 +544,8 @@
       "rarity": "rare",
       "drop_weight": 60,
       "grid_tag": "触发",
-      "short_desc": "每飞行 100 像素触发一次后面的效果",
-      "full_desc": "移动载体每移动 100px 触发；静止载体（地面法阵/悬停球/分身）统一回退为等效 0.35s 节拍触发，绝不空转",
+      "short_desc": "每飞 100px 迸发沿途火花，并触发后续效果",
+      "full_desc": "每移动 100px 迸发一次沿途火花爆裂；若后方接有其他卡则同步触发后续整套效果",
       "charges": null,
       "cast_delay": 0,
       "recharge_time": 0,
@@ -558,7 +558,7 @@
       "liquid_fx": {
         "tint_hex": "#F2A6EE",
         "surface_style": "radiant",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "none",
         "fusion_note": "触发类：以 radiant 液面叠加 #F2A6EE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
       }
@@ -571,8 +571,8 @@
       "rarity": "common",
       "drop_weight": 120,
       "grid_tag": "触发",
-      "short_desc": "命中敌人时触发后面的效果（默认装到该敌人身上）",
-      "full_desc": "所有 8 种载体命中或接触敌人时统一触发后续组件（零载体特例）",
+      "short_desc": "命中时自带冲击爆裂，并触发后续效果",
+      "full_desc": "命中敌人瞬间额外引爆一次冲击脉冲；若后方接有其他卡则同步触发后续整套效果",
       "charges": null,
       "cast_delay": 0,
       "recharge_time": 0,
@@ -582,7 +582,7 @@
       "liquid_fx": {
         "tint_hex": "#F2A6EE",
         "surface_style": "radiant",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "none",
         "fusion_note": "触发类：以 radiant 液面叠加 #F2A6EE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
       }
@@ -595,8 +595,8 @@
       "rarity": "uncommon",
       "drop_weight": 80,
       "grid_tag": "触发",
-      "short_desc": "落地或抵达终点时触发后面的效果（默认留在地面）",
-      "full_desc": "所有 8 种载体统一触发：直线弹撞墙/达最大射程、抛物弹落地、射线达终点、天降砸地、法阵/悬停球/卫星/分身落位展开瞬间触发",
+      "short_desc": "落地或终结时自带溅射震波，并触发后续效果",
+      "full_desc": "子弹落地或撞击终结时自动释放溅射脉冲；若后方接有其他卡则同步触发后续整套效果",
       "charges": null,
       "cast_delay": 0,
       "recharge_time": 0,
@@ -606,7 +606,7 @@
       "liquid_fx": {
         "tint_hex": "#F2A6EE",
         "surface_style": "radiant",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "none",
         "fusion_note": "触发类：以 radiant 液面叠加 #F2A6EE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
       }
@@ -619,8 +619,8 @@
       "rarity": "uncommon",
       "drop_weight": 80,
       "grid_tag": "触发",
-      "short_desc": "每次弹跳时触发后面的效果",
-      "full_desc": "撞墙或弹怪反弹时触发；任意载体若原本 0 弹跳自动补 +2 弹跳，瞬发射线自动发生 2 次全屏折线反射",
+      "short_desc": "自带 2 次弹跳与反弹爆裂，并触发后续效果",
+      "full_desc": "自动补足至少 2 次弹跳，每次弹跳引爆反弹脉冲；若后方接有其他卡则同步触发后续整套效果",
       "charges": null,
       "cast_delay": 0,
       "recharge_time": 0,
@@ -631,7 +631,7 @@
       "liquid_fx": {
         "tint_hex": "#F2A6EE",
         "surface_style": "radiant",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "none",
         "fusion_note": "触发类：以 radiant 液面叠加 #F2A6EE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
       }
@@ -644,8 +644,8 @@
       "rarity": "uncommon",
       "drop_weight": 80,
       "grid_tag": "触发",
-      "short_desc": "飞到中点或变向时触发后面的效果",
-      "full_desc": "所有 8 种载体在射程/寿命过半（50%）时必定触发一次；若叠加抛物最高点、回旋折返或时停暴射等变向动作，则在变向瞬间触发",
+      "short_desc": "飞行中点自带折返震波，并触发后续效果",
+      "full_desc": "飞行过半或变向瞬间释放中点震波脉冲；若后方接有其他卡则同步触发后续整套效果",
       "charges": null,
       "cast_delay": 0,
       "recharge_time": 0,
@@ -655,7 +655,7 @@
       "liquid_fx": {
         "tint_hex": "#F2A6EE",
         "surface_style": "radiant",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "none",
         "fusion_note": "触发类：以 radiant 液面叠加 #F2A6EE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
       }
@@ -668,8 +668,8 @@
       "rarity": "uncommon",
       "drop_weight": 80,
       "grid_tag": "触发",
-      "short_desc": "击杀敌人时触发后面的效果（默认留在尸体上）",
-      "full_desc": "由该载体或其挂载组件击杀敌人瞬间触发后续组件",
+      "short_desc": "击杀敌人自带尸爆脉冲，并触发后续效果",
+      "full_desc": "击杀敌人瞬间在原地引爆大范围尸爆脉冲；若后方接有其他卡则同步触发后续整套效果",
       "charges": null,
       "cast_delay": 0,
       "recharge_time": 0,
@@ -679,7 +679,7 @@
       "liquid_fx": {
         "tint_hex": "#F2A6EE",
         "surface_style": "radiant",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "none",
         "fusion_note": "触发类：以 radiant 液面叠加 #F2A6EE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
       }
@@ -692,8 +692,8 @@
       "rarity": "uncommon",
       "drop_weight": 80,
       "grid_tag": "触发",
-      "short_desc": "子弹消失时触发后面的效果（默认留在地面）",
-      "full_desc": "任意载体寿命耗尽或销毁瞬间触发最终遗言组件",
+      "short_desc": "子弹消失时自带终结溅射，并触发后续效果",
+      "full_desc": "子弹耗尽或消失瞬间释放终结溅射脉冲；若后方接有其他卡则同步触发后续整套效果",
       "charges": null,
       "cast_delay": 0,
       "recharge_time": 0,
@@ -703,7 +703,7 @@
       "liquid_fx": {
         "tint_hex": "#F2A6EE",
         "surface_style": "radiant",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "none",
         "fusion_note": "触发类：以 radiant 液面叠加 #F2A6EE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
       }
@@ -716,8 +716,8 @@
       "rarity": "rare",
       "drop_weight": 60,
       "grid_tag": "触发",
-      "short_desc": "发生元素反应时触发后面的效果",
-      "full_desc": "场上任意元素反应结算瞬间连锁触发后续组件",
+      "short_desc": "自带元素催化涌浪，反应时触发后续效果",
+      "full_desc": "单抽也可催化微型火雷反应引爆涌浪脉冲；场上发生元素反应时同步连锁触发后续整套效果",
       "charges": null,
       "cast_delay": 0,
       "recharge_time": 0,
@@ -727,7 +727,7 @@
       "liquid_fx": {
         "tint_hex": "#F2A6EE",
         "surface_style": "radiant",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "none",
         "fusion_note": "触发类：以 radiant 液面叠加 #F2A6EE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
       }
@@ -740,8 +740,8 @@
       "rarity": "rare",
       "drop_weight": 60,
       "grid_tag": "触发",
-      "short_desc": "射击 0.65 秒后自动重演后面的效果",
-      "full_desc": "任意载体本拍结束 0.65s 后在原坐标自动重演后续组件",
+      "short_desc": "0.65 秒后原地重演残影脉冲，并触发后续效果",
+      "full_desc": "射击 0.65s 后在原坐标释放残影爆裂脉冲；若后方接有其他卡则同步重演后续整套效果",
       "charges": null,
       "cast_delay": 0,
       "recharge_time": 0,
@@ -752,7 +752,7 @@
       "liquid_fx": {
         "tint_hex": "#F2A6EE",
         "surface_style": "radiant",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "none",
         "fusion_note": "触发类：以 radiant 液面叠加 #F2A6EE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
       }
@@ -765,8 +765,8 @@
       "rarity": "rare",
       "drop_weight": 60,
       "grid_tag": "触发",
-      "short_desc": "敌人靠近 120 像素内时触发后面的效果",
-      "full_desc": "敌人进入任意载体 120px 警戒圈瞬间触发后续组件",
+      "short_desc": "敌人靠近 120px 自带警戒电击，并触发后续效果",
+      "full_desc": "敌人进入 120px 警戒圈时立即迸发近敌电击脉冲；若后方接有其他卡则同步触发后续整套效果",
       "charges": null,
       "cast_delay": 0,
       "recharge_time": 0,
@@ -778,7 +778,7 @@
       "liquid_fx": {
         "tint_hex": "#F2A6EE",
         "surface_style": "radiant",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "none",
         "fusion_note": "触发类：以 radiant 液面叠加 #F2A6EE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
       }
@@ -791,8 +791,8 @@
       "rarity": "epic",
       "drop_weight": 45,
       "grid_tag": "触发",
-      "short_desc": "同一宿主上其他钩子触发时连带触发后续效果",
-      "full_desc": "同一宿主上任意前序钩子成功触发时同步激发后续组件",
+      "short_desc": "命中或同宿主钩子触发时释放中继脉冲并连锁",
+      "full_desc": "同宿主其他钩子触发（或单抽命中）时释放中继爆裂脉冲，并同步连锁激发后续整套效果",
       "charges": null,
       "cast_delay": 0,
       "recharge_time": 0,
@@ -802,7 +802,7 @@
       "liquid_fx": {
         "tint_hex": "#F2A6EE",
         "surface_style": "radiant",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "none",
         "fusion_note": "触发类：以 radiant 液面叠加 #F2A6EE 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 none"
       }
@@ -1000,8 +1000,8 @@
       "rarity": "common",
       "drop_weight": 100,
       "grid_tag": "力场",
-      "short_desc": "子弹走大幅波浪路线，扫过更宽的范围",
-      "full_desc": "飞行路径叠加大振幅高频波浪，扫荡更宽",
+      "short_desc": "子弹走大幅 S 形蛇形波浪路线，清场更宽",
+      "full_desc": "飞行轨迹叠加大幅正弦 S 形蛇形波浪，扫荡宽度大幅提升",
       "charges": null,
       "cast_delay": 0,
       "recharge_time": 0,
@@ -1050,8 +1050,8 @@
       "rarity": "rare",
       "drop_weight": 60,
       "grid_tag": "力场",
-      "short_desc": "子弹每 0.3 秒闪现到最近敌人身边",
-      "full_desc": "每 0.3s 瞬间传送到最近敌人身旁",
+      "short_desc": "每 0.3 秒瞬移贴脸最近敌人并留残影线",
+      "full_desc": "每 0.3s 真正瞬间传送到最近敌人身旁追击，并留下清晰的闪现残影轨迹线",
       "charges": null,
       "cast_delay": 0,
       "recharge_time": 0,
@@ -1253,8 +1253,8 @@
       "rarity": "rare",
       "drop_weight": 60,
       "grid_tag": "形态",
-      "short_desc": "0.8 秒内旋转喷出 6 发螺旋子弹",
-      "full_desc": "0.8s 内边旋转边依次喷出 6 发螺旋偏移子体",
+      "short_desc": "高速旋转连喷 6 发自带螺旋弯道的子弹",
+      "full_desc": "旋转连喷 6 发自带切向弯道的螺旋子弹，形成肉眼可见的旋转银河弹幕扫荡敌群",
       "charges": null,
       "cast_delay": 0,
       "recharge_time": 0,
@@ -1447,7 +1447,7 @@
       "liquid_fx": {
         "tint_hex": "#FF3E84",
         "surface_style": "plasma",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "laser_sparks",
         "fusion_note": "伤害类：以 plasma 液面叠加 #FF3E84 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 laser_sparks"
       }
@@ -1590,8 +1590,8 @@
       "rarity": "rare",
       "drop_weight": 60,
       "grid_tag": "伤害",
-      "short_desc": "把周围敌人抛起再砸向地面",
-      "full_desc": "把 175px 内敌人抛起再狠砸地面，造成高额摔伤与二次震波",
+      "short_desc": "将周围敌人拉起滞空再狠狠砸地引爆震波",
+      "full_desc": "把 175px 内敌人拉近并抛向空中滞空，随后狠砸地面引爆双环震波并造成高额摔伤",
       "charges": null,
       "cast_delay": 0,
       "recharge_time": 0,
@@ -1709,7 +1709,7 @@
       "liquid_fx": {
         "tint_hex": "#78E84A",
         "surface_style": "toxic",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "bubble_splash",
         "fusion_note": "元素类：以 toxic 液面叠加 #78E84A 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 bubble_splash"
       }
@@ -1735,7 +1735,7 @@
       "liquid_fx": {
         "tint_hex": "#FFEE48",
         "surface_style": "plasma",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "arc_sparks",
         "fusion_note": "元素类：以 plasma 液面叠加 #FFEE48 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 arc_sparks"
       }
@@ -1788,7 +1788,7 @@
       "liquid_fx": {
         "tint_hex": "#B0FF44",
         "surface_style": "acid",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "fizz_splash",
         "fusion_note": "元素类：以 acid 液面叠加 #B0FF44 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 fizz_splash"
       }
@@ -1840,7 +1840,7 @@
       "liquid_fx": {
         "tint_hex": "#FF76CC",
         "surface_style": "radiant",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "heart_puff",
         "fusion_note": "元素类：以 radiant 液面叠加 #FF76CC 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 heart_puff"
       }
@@ -1866,7 +1866,7 @@
       "liquid_fx": {
         "tint_hex": "#FFC470",
         "surface_style": "glossy",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "crack_shards",
         "fusion_note": "元素类：以 glossy 液面叠加 #FFC470 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 crack_shards"
       }
@@ -1915,7 +1915,7 @@
       "liquid_fx": {
         "tint_hex": "#CDB6FF",
         "surface_style": "plasma",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "spark_splash",
         "fusion_note": "黑科技类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
       }
@@ -1939,7 +1939,7 @@
       "liquid_fx": {
         "tint_hex": "#CDB6FF",
         "surface_style": "plasma",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "spark_splash",
         "fusion_note": "黑科技类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
       }
@@ -1963,7 +1963,7 @@
       "liquid_fx": {
         "tint_hex": "#CDB6FF",
         "surface_style": "plasma",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "spark_splash",
         "fusion_note": "黑科技类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
       }
@@ -1987,7 +1987,7 @@
       "liquid_fx": {
         "tint_hex": "#CDB6FF",
         "surface_style": "plasma",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "spark_splash",
         "fusion_note": "黑科技类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
       }
@@ -2015,7 +2015,7 @@
       "liquid_fx": {
         "tint_hex": "#CDB6FF",
         "surface_style": "plasma",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "spark_splash",
         "fusion_note": "黑科技类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
       }
@@ -2040,21 +2040,21 @@
       "liquid_fx": {
         "tint_hex": "#CDB6FF",
         "surface_style": "plasma",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "spark_splash",
         "fusion_note": "黑科技类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
       }
     },
     {
       "id": "meta_random_host",
-      "name": "随机选宿主",
+      "name": "随机空投",
       "category": "meta_chaos",
       "category_zh": "元编程与混沌控制流",
       "rarity": "epic",
       "drop_weight": 45,
       "grid_tag": "黑科技",
-      "short_desc": "把后续效果随机装到场上某个单位身上",
-      "full_desc": "无视常规归属，把后续组件随机塞给场上某个活体单位（敌/弹/锚点/分身）",
+      "short_desc": "开火时额外随机空投 2 只敌人直接引爆效果",
+      "full_desc": "每次开火额外随机锁定场上 2 只活体敌人，直接空投落点预警并引爆本杯效果",
       "charges": null,
       "cast_delay": 0,
       "recharge_time": 0,
@@ -2064,7 +2064,7 @@
       "liquid_fx": {
         "tint_hex": "#CDB6FF",
         "surface_style": "plasma",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "spark_splash",
         "fusion_note": "黑科技类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
       }
@@ -2089,7 +2089,7 @@
       "liquid_fx": {
         "tint_hex": "#CDB6FF",
         "surface_style": "plasma",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "spark_splash",
         "fusion_note": "黑科技类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
       }
@@ -2197,7 +2197,7 @@
       "liquid_fx": {
         "tint_hex": "#CDB6FF",
         "surface_style": "plasma",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "spark_splash",
         "fusion_note": "黑科技类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
       }
@@ -2222,7 +2222,7 @@
       "liquid_fx": {
         "tint_hex": "#CDB6FF",
         "surface_style": "plasma",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "spark_splash",
         "fusion_note": "指针类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
       }
@@ -2247,7 +2247,7 @@
       "liquid_fx": {
         "tint_hex": "#CDB6FF",
         "surface_style": "plasma",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "spark_splash",
         "fusion_note": "指针类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
       }
@@ -2272,7 +2272,7 @@
       "liquid_fx": {
         "tint_hex": "#CDB6FF",
         "surface_style": "plasma",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "spark_splash",
         "fusion_note": "指针类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
       }
@@ -2297,7 +2297,7 @@
       "liquid_fx": {
         "tint_hex": "#CDB6FF",
         "surface_style": "plasma",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "spark_splash",
         "fusion_note": "指针类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
       }
@@ -2322,7 +2322,7 @@
       "liquid_fx": {
         "tint_hex": "#CDB6FF",
         "surface_style": "plasma",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "spark_splash",
         "fusion_note": "指针类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
       }
@@ -2346,7 +2346,7 @@
       "liquid_fx": {
         "tint_hex": "#CDB6FF",
         "surface_style": "plasma",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "spark_splash",
         "fusion_note": "指针类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
       }
@@ -2373,7 +2373,7 @@
       "liquid_fx": {
         "tint_hex": "#CDB6FF",
         "surface_style": "plasma",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "spark_splash",
         "fusion_note": "指针类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
       }
@@ -2397,7 +2397,7 @@
       "liquid_fx": {
         "tint_hex": "#CDB6FF",
         "surface_style": "plasma",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "spark_splash",
         "fusion_note": "黑科技类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
       }
@@ -2422,7 +2422,7 @@
       "liquid_fx": {
         "tint_hex": "#CDB6FF",
         "surface_style": "plasma",
-        "metaball_scale": 1.0,
+        "metaball_scale": 1,
         "splash_style": "spark_splash",
         "fusion_note": "黑科技类：以 plasma 液面叠加 #CDB6FF 染色，融合进 BulletLiquidField 软体液滴，飞溅样式 spark_splash"
       }
