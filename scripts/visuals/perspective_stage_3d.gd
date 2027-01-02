@@ -1177,6 +1177,14 @@ func _sync_enemies(delta: float = 0.0) -> void:
 				hp_idx += 1
 
 			_apply_enemy_locomotion(vis, e, eid, is_elite, is_asleep, r, pos, sh_s, delta)
+			if e.has_meta("visual_lift_px"):
+				var lift_px := maxf(0.0, float(e.get_meta("visual_lift_px")))
+				if lift_px > 0.5:
+					vis.sprite.global_position.y += lift_px * WORLD_SCALE
+					var lift_t := clampf(lift_px / 180.0, 0.0, 1.0)
+					var sh_mul := lerpf(1.0, 0.45, lift_t)
+					vis.shadow.scale = Vector3(vis.shadow.scale.x * sh_mul, 1.0, vis.shadow.scale.z * sh_mul)
+					vis.shadow.alpha *= lerpf(1.0, 0.48, lift_t)
 			_apply_enemy_hit_feedback(vis, e, mod, delta)
 
 			# Write batched shadow & elite ring MultiMesh instances
