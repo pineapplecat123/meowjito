@@ -20,6 +20,11 @@ func after_each() -> void:
 	var main_script := load(MAIN_SCRIPT_PATH) as Script
 	main_script.set("force_async_boot_in_headless", false)
 	main_script.set("min_showcase_seconds_override", -1.0)
+	HotPatcher.android_platform_override = -1
+	HotPatcher.web_platform_override = -1
+	HotPatcher.patch_path_override = ""
+	HotPatcher.meta_path_override = ""
+	HotPatcher.version_url_override = ""
 	get_tree().paused = false
 
 
@@ -149,3 +154,44 @@ func test_async_boot_completes_into_playable_combat_run_with_hot_patcher_and_set
 	var patcher := main.get_node_or_null("HotPatcher")
 	assert_not_null(patcher, "HotPatcher 应正常挂载")
 	assert_eq(Engine.max_fps, GameSettings.TARGET_MAX_FPS, "帧率上限应与 GameSettings.TARGET_MAX_FPS 一致")
+
+
+func test_did_mount_local_patch_parses_dictionary_without_bool_cast_crash() -> void:
+	var main_script := load(MAIN_SCRIPT_PATH) as Script
+	assert_false(bool(main_script.call("_did_mount_local_patch", {"mounted": false, "reason": "no_patch"})), "mounted=false 的 Dictionary 应解析为 false")
+	assert_true(bool(main_script.call("_did_mount_local_patch", {"mounted": true, "commit": "d32ca3a"})), "mounted=true 的 Dictionary 应解析为 true")
+	assert_false(bool(main_script.call("_did_mount_local_patch", {})), "空 Dictionary 应解析为 false")
+	assert_false(bool(main_script.call("_did_mount_local_patch", null)), "null 应解析为 false")
+	assert_false(bool(main_script.call("_did_mount_local_patch", false)), "bool false 应解析为 false")
+	assert_true(bool(main_script.call("_did_mount_local_patch", true)), "bool true 应解析为 true")
+
+
+func test_android_first_boot_with_no_local_patch_reaches_main_menu_without_white_screen() -> void:
+	var main_script := load(MAIN_SCRIPT_PATH) as Script
+	main_script.set("force_async_boot_in_headless", true)
+	main_script.set("min_showcase_seconds_override", 0.05)
+
+	# 模拟 Android 真机首启（无本地 hot_patch.pck，is_hot_patch_platform() == true）
+	HotPatcher.android_platform_override = 1
+	HotPatcher.web_platform_override = 0
+	HotPatcher.patch_path_override = "user://__test_absent_patch__.pck"
+	HotPatcher.meta_path_override = "user://__test_absent_meta__.json"
+	HotPatcher.version_url_override = "http://127.0.0.1:9/disabled_for_test.json"
+
+	var main: Node = (load(MAIN_SCENE_PATH) as PackedScene).instantiate()
+	add_child_autofree(main)
+
+	# 第 0 帧：mount_patch 不得因 bool(Dictionary) 崩溃，BootLoadingOverlay 必须已挂载
+	assert_not_null(main.get("boot_loader"), "Android 首启第 0 帧必须成功挂载 BootLoadingOverlay（防纯白屏回归）")
+	assert_false(bool(main.get("_patch_mounted")), "无本地补丁时 _patch_mounted 必须为 false")
+
+	for _tick in range(240):
+		await get_tree().process_frame
+		if str(main.get("boot_stage")) == "completed":
+			break
+
+	assert_true(bool(main.get("boot_ready")), "Android 首启必须顺利完成到 boot_ready=true")
+	assert_eq(str(main.get("boot_stage")), "completed", "Android 首启必须到达 completed 阶段")
+	assert_not_null(main.get("main_menu"), "Android 首启完成后必须挂载 MainMenuUI")
+	assert_not_null(main.get_node_or_null("CombatRun"), "Android 首启完成后必须挂载 CombatRun")
+	assert_not_null(main.get_node_or_null("HotPatcher"), "Android 首启完成后必须挂载 HotPatcher")

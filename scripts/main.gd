@@ -88,11 +88,22 @@ func _set_stage(stage: String) -> void:
 	boot_stage_changed.emit(stage)
 
 
+static func _did_mount_local_patch(mount_result: Variant) -> bool:
+	if mount_result is Dictionary:
+		return bool((mount_result as Dictionary).get("mounted", false))
+	if mount_result is bool:
+		return mount_result
+	return false
+
+
 func _boot_sync_headless() -> void:
 	_set_stage("sync_headless")
 	var hp_script := ResourceLoader.load(HOT_PATCHER_SCRIPT_PATH) as Script
-	if hp_script != null and hp_script.call("is_hot_patch_platform"):
-		hp_script.call("mount_local_patch_if_valid")
+	_patch_mounted = false
+	if hp_script != null and bool(hp_script.call("is_hot_patch_platform")):
+		_patch_mounted = _did_mount_local_patch(hp_script.call("mount_local_patch_if_valid"))
+		if _patch_mounted:
+			hp_script = ResourceLoader.load(HOT_PATCHER_SCRIPT_PATH, "", ResourceLoader.CACHE_MODE_REPLACE) as Script
 
 	var run_script := ResourceLoader.load(COMBAT_RUN_SCRIPT_PATH) as Script
 	if run_script != null:
@@ -114,8 +125,8 @@ func _start_async_boot() -> void:
 	_set_stage("mount_patch")
 	var hp_script := ResourceLoader.load(HOT_PATCHER_SCRIPT_PATH) as Script
 	_patch_mounted = false
-	if hp_script != null and hp_script.call("is_hot_patch_platform"):
-		_patch_mounted = bool(hp_script.call("mount_local_patch_if_valid"))
+	if hp_script != null and bool(hp_script.call("is_hot_patch_platform")):
+		_patch_mounted = _did_mount_local_patch(hp_script.call("mount_local_patch_if_valid"))
 		if _patch_mounted:
 			hp_script = ResourceLoader.load(HOT_PATCHER_SCRIPT_PATH, "", ResourceLoader.CACHE_MODE_REPLACE) as Script
 
@@ -398,6 +409,3 @@ func _preload_resources_async(paths: PackedStringArray) -> void:
 			else:
 				still_pending.append(path)
 		pending = still_pending
-		await get_tree().process_frame
-		if not _is_alive():
-			return
