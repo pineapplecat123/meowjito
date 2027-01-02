@@ -2401,12 +2401,40 @@ var overlay_engine_fx_count: int = 0
 
 
 func set_perspective_stage(stage: Node) -> void:
+	if _pstage != null and is_instance_valid(_pstage) and _pstage != stage and _pstage.has_method("clear_ground_fx"):
+		_pstage.clear_ground_fx()
 	_pstage = stage
 	if stage == null:
 		if _ov_layer != null:
 			_ov_layer.visible = false
+		if _fx_batch_ov != null and is_instance_valid(_fx_batch_ov):
+			_fx_batch_ov.scorch_marks_routed_to_3d = false
 		return
 	_ensure_overlay()
+
+
+func ground_fx_routed_to_3d() -> bool:
+	return _pstage != null and is_instance_valid(_pstage) and _pstage.visible and _pstage.has_method("sync_ground_fx")
+
+
+func sync_3d_ground_fx() -> void:
+	var routed := ground_fx_routed_to_3d()
+	if _fx_batch_ov != null and is_instance_valid(_fx_batch_ov):
+		_fx_batch_ov.scorch_marks_routed_to_3d = routed
+	if not routed:
+		if _pstage != null and is_instance_valid(_pstage) and _pstage.has_method("clear_ground_fx"):
+			_pstage.clear_ground_fx()
+		return
+	var fx_list: Array = _active_if_engine_fx()
+	var fx_alpha: float = float(_last_density_lod.get("fx_alpha", 1.0))
+	var cap: int = _overlay_engine_fx_cap()
+	var scorches: Array = _fx_batch_ov.active_scorch_marks() if (_fx_batch_ov != null and is_instance_valid(_fx_batch_ov)) else []
+	var lod_lvl: int = int(_fx_batch_ov.get("_lod_level")) if (_fx_batch_ov != null and is_instance_valid(_fx_batch_ov)) else 0
+	var hazards: Array = []
+	var tree := get_tree()
+	if tree != null:
+		hazards = tree.get_nodes_in_group("enemy_hazards")
+	_pstage.sync_ground_fx(fx_list, fx_alpha, cap, _fx_time, scorches, hazards, lod_lvl)
 
 
 func set_if_engine(engine: Node) -> void:
@@ -3116,6 +3144,7 @@ func _update_perspective_overlay() -> void:
 	_upload_overlay_items(_ov_splash_rect, _ov_splash_mat, sitems, splash_cap)
 	overlay_ring_count = _splash_rings.size()
 	overlay_engine_fx_count = mini(_active_if_engine_fx().size(), _overlay_engine_fx_cap())
+	sync_3d_ground_fx()
 	if _ov_fx != null:
 		_ov_fx.queue_redraw()
 	_hide_stage_bullet_sprites()
@@ -3489,6 +3518,8 @@ class _OverlaySplashFx extends Node2D:
 
 	# --------------------------------------------------------- enemy hazards & projectiles
 	func _draw_enemy_hazards(cull_on: bool, cull_rect: Rect2) -> void:
+		if field != null and field.ground_fx_routed_to_3d():
+			return
 		var tree := get_tree()
 		if tree == null:
 			return
@@ -3569,6 +3600,8 @@ class _OverlaySplashFx extends Node2D:
 			if alpha <= 0.02 and str(fx.get("kind", "")) != "delayed_detonate" and str(fx.get("kind", "")) != "lob_target":
 				continue
 			var kind := str(fx.get("kind", ""))
+			if field != null and field.ground_fx_routed_to_3d() and GroundFxMesh3D.is_ground_fx_kind(kind, fx):
+				continue
 			var p1: Vector2 = fx.get("pos", Vector2.ZERO)
 			var base_w := maxf(1.2, float(fx.get("width", 3.0)))
 
@@ -4267,6 +4300,8 @@ func spawn_enemy_hit_fx(world_pos: Vector2, fx_flags: int, bullet_dir: Vector2 =
 	if perspective_overlay_active() and _ov_root != null and is_instance_valid(_ov_root):
 		# 存世界坐标，每帧在 BulletFxBatchOverlay._draw() 中实时重投影，so FX stay pinned to map when camera moves
 		_ensure_fx_batch_overlay().spawn_hit_fx(world_pos, masked, d, 1.0)
+		if (masked & FxBatchLayer.FX_BOMB) != 0:
+			sync_3d_ground_fx()
 		if (masked & FxBatchLayer.FX_BOMB) != 0 and _pstage != null and is_instance_valid(_pstage) and _pstage.has_method("trigger_bomb_shake"):
 			_pstage.call("trigger_bomb_shake", 1.0)
 			if _fx_batch_ov != null and is_instance_valid(_fx_batch_ov):
@@ -5156,6 +5191,7 @@ func _update_overlay_low_cost() -> void:
 		_ov_splash_mat.set_shader_parameter("bullet_count", 0)
 	overlay_ring_count = _splash_rings.size()
 	overlay_engine_fx_count = mini(_active_if_engine_fx().size(), _overlay_engine_fx_cap())
+	sync_3d_ground_fx()
 	if _ov_fx != null:
 		_ov_fx.queue_redraw()
 	_hide_stage_bullet_sprites()

@@ -89,6 +89,7 @@ var _env: Environment
 
 var _ground_mesh: MeshInstance3D
 var _ground_mat: StandardMaterial3D
+var _ground_fx_mesh: GroundFxMesh3D
 var _floor_tex_3d: Texture2D
 ## 模拟云关闭时铺在地面上的 4 张四方连续云彩贴图（同边缘，按格子哈希随机混铺）。
 var _cloud_tile_mat: ShaderMaterial
@@ -307,6 +308,29 @@ func player_sprite_3d() -> Sprite3D:
 	return _player_sprite
 
 
+func ground_fx_mesh() -> GroundFxMesh3D:
+	return _ground_fx_mesh
+
+
+func sync_ground_fx(
+	fx_list: Array,
+	fx_alpha: float,
+	fx_cap: int,
+	fx_time: float,
+	scorch_marks: Array,
+	enemy_hazards: Array,
+	lod_level: int = 0
+) -> void:
+	if _ground_fx_mesh == null or not is_instance_valid(_ground_fx_mesh):
+		return
+	_ground_fx_mesh.rebuild(fx_list, fx_alpha, fx_cap, fx_time, scorch_marks, enemy_hazards, _cam_world, lod_level)
+
+
+func clear_ground_fx() -> void:
+	if _ground_fx_mesh != null and is_instance_valid(_ground_fx_mesh):
+		_ground_fx_mesh.clear_ground_fx()
+
+
 func active_3d_clouds() -> Array:
 	var out: Array = []
 	for key in _cloud_active.keys():
@@ -431,6 +455,8 @@ func _build_ground() -> void:
 	_build_cloud_tile_material()
 	_ground_mesh.position = Vector3(0.0, 0.0, 0.0)
 	_world_root.add_child(_ground_mesh)
+	_ground_fx_mesh = GroundFxMesh3D.new()
+	_world_root.add_child(_ground_fx_mesh)
 
 
 func _exit_tree() -> void:
@@ -945,7 +971,7 @@ func _rebuild_camp_visuals(force: bool) -> void:
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.vertex_color_use_as_albedo = true
 	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	mat.render_priority = -2
+	mat.render_priority = -3
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_camp_lines_mesh.mesh = st.commit()
 	_camp_lines_mesh.material_override = mat

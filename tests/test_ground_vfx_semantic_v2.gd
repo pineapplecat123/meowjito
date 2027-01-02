@@ -134,9 +134,14 @@ func test_overlay_splash_fx_batches_all_6_kinds_in_single_triangle_draw() -> voi
 	var ov_fx: Node2D = lf.get("_ov_fx")
 	assert_not_null(ov_fx, "EngineFxOverlay (_ov_fx) exists")
 	if lf.perspective_overlay_active():
+		lf.sync_3d_ground_fx()
 		ov_fx._draw()
-		assert_eq(int(ov_fx.get("last_draw_call_estimate")), 1, "EngineFxOverlay batches all 6 semantic VFX kinds into 1 triangle-array draw call")
-		assert_gt(int(ov_fx.get("last_tri_count")), 50, "EngineFxOverlay generated batched triangles for all 6 kinds")
+		var gm: GroundFxMesh3D = run.perspective_stage.ground_fx_mesh()
+		assert_not_null(gm, "3D ground FX mesh exists")
+		assert_eq(gm.last_draw_call_estimate, 1, "GroundFxMesh3D batches all ground semantic VFX into 1 draw call")
+		assert_gt(gm.last_tri_count, 150, "GroundFxMesh3D generated batched 3D triangles for all ground kinds")
+		assert_eq(int(ov_fx.get("last_draw_call_estimate")), 1, "EngineFxOverlay batches aerial hook_pulse into 1 triangle-array draw call")
+		assert_gt(int(ov_fx.get("last_tri_count")), 10, "EngineFxOverlay generated batched triangles for aerial hook_pulse")
 
 
 func test_bullet_fx_batch_layer_single_triangle_draw() -> void:
@@ -254,3 +259,83 @@ func test_bomb_v4_3d_2d_synced_shake_and_chain_cap() -> void:
 		stage._step_hitstop_and_shake(0.02)
 	assert_almost_eq(stage.current_shake_px(), 0.0, 0.05, "bomb v4 shake decays crisply to zero within 0.30s")
 	assert_almost_eq(stage.current_shake_offset_3d().length(), 0.0, 0.001, "3D shake offset resets cleanly to zero")
+
+
+func test_ground_vfx_and_scorch_marks_route_to_3d_ground_mesh_below_characters() -> void:
+	var run := _make_run()
+	run._player.global_position = Vector2.ZERO
+	_spawn_enemy(run, Vector2(0.0, -160.0))
+	_step(run, 2)
+	var stage: PerspectiveStage3D = run.perspective_stage
+	var gm: GroundFxMesh3D = stage.ground_fx_mesh()
+	assert_not_null(gm, "PerspectiveStage3D exposes GroundFxMesh3D")
+	assert_lte(gm.position.y, 0.05, "GroundFxMesh3D sits strictly on ground plane (y <= 0.05)")
+	var gmat: StandardMaterial3D = gm.ground_material()
+	assert_not_null(gmat, "GroundFxMesh3D has StandardMaterial3D")
+	assert_eq(gmat.depth_draw_mode, BaseMaterial3D.DEPTH_DRAW_DISABLED, "GroundFxMesh3D disables depth write so characters never clip")
+	assert_false(gmat.no_depth_test, "GroundFxMesh3D keeps depth test enabled against ground plane")
+	assert_lt(gmat.render_priority, 0, "GroundFxMesh3D render_priority is strictly below cat/enemy Sprite3D (0)")
+	assert_lt(gmat.render_priority, stage.player_sprite_3d().render_priority, "GroundFxMesh3D draws strictly before PlayerCat3D")
+
+	var lf: BulletLiquidField = run.if_engine.liquid_field as BulletLiquidField
+	var ov_fx: Node2D = lf.get("_ov_fx")
+	var fx_batch: BulletFxBatchLayer = lf._ensure_fx_batch_overlay()
+
+	# Inject ONLY ground-plane kinds + a bomb scorch crater (no aerial FX)
+	run.if_engine._fx_list.clear()
+	for k in ["lob_target", "slam_wave", "force_attract", "force_repel", "force_vortex", "grind_field", "element_pool", "delayed_detonate"]:
+		var e: Dictionary = run.if_engine._add_fx(k, Vector2(0.0, -160.0), Vector2(0.0, -160.0), 80.0, Color.html("#FF1A38"), 1.0, 3.5)
+		if not e.is_empty():
+			e["age"] = 0.25
+			if k == "element_pool":
+				e["element"] = "fire"
+			elif k == "delayed_detonate":
+				e["progress"] = 0.55
+
+	fx_batch.clear_entries()
+	fx_batch.spawn_hit_fx(Vector2(0.0, -160.0), FxBatch.FX_BOMB, Vector2.RIGHT, 1.0)
+	# Clear aerial hit burst so only the ground scorch mark remains in fx_batch
+	(fx_batch.get("_hit_fx") as Array).clear()
+
+	lf.sync_3d_ground_fx()
+	ov_fx._draw()
+	fx_batch._draw()
+
+	assert_true(lf.ground_fx_routed_to_3d(), "ground FX routed to 3D stage when active")
+	assert_true(fx_batch.scorch_marks_routed_to_3d, "scorch marks routed to 3D stage when active")
+	assert_eq(gm.last_draw_call_estimate, 1, "3D ground mesh uses exactly 1 draw call")
+	assert_eq(gm.last_fx_count, 8, "all 8 ground semantic kinds rendered in 3D ground mesh")
+	assert_eq(gm.last_scorch_count, 1, "bomb scorch crater rendered in 3D ground mesh")
+	assert_gt(gm.last_tri_count, 200, "3D ground mesh contains full semantic + crater geometry")
+	assert_eq(int(ov_fx.get("last_draw_call_estimate")), 0, "layer 2 EngineFxOverlay skips ground kinds (0 dc, no double-draw)")
+	assert_eq(int(ov_fx.get("last_tri_count")), 0, "layer 2 EngineFxOverlay emits 0 triangles for ground kinds")
+	assert_eq(fx_batch.last_draw_call_estimate, 0, "layer 2 BulletFxBatchLayer skips scorch marks (0 dc when no aerial bursts)")
+	assert_eq(fx_batch.last_tri_count, 0, "layer 2 BulletFxBatchLayer emits 0 triangles for scorch marks")
+
+
+func test_aerial_fx_stay_on_layer2_above_characters() -> void:
+	var run := _make_run()
+	run._player.global_position = Vector2.ZERO
+	_step(run, 2)
+	var stage: PerspectiveStage3D = run.perspective_stage
+	var gm: GroundFxMesh3D = stage.ground_fx_mesh()
+	var lf: BulletLiquidField = run.if_engine.liquid_field as BulletLiquidField
+	var ov_fx: Node2D = lf.get("_ov_fx")
+	var fx_batch: BulletFxBatchLayer = lf._ensure_fx_batch_overlay()
+
+	run.if_engine._fx_list.clear()
+	var hp: Dictionary = run.if_engine._add_fx("hook_pulse", Vector2(0.0, -160.0), Vector2(0.0, -160.0), 48.0, Color.html("#90F9E4"), 0.5, 3.0)
+	hp["age"] = 0.1
+	fx_batch.clear_entries()
+	fx_batch.spawn_hit_fx(Vector2(0.0, -160.0), FxBatch.FX_BOMB, Vector2.RIGHT, 1.0)
+
+	lf.sync_3d_ground_fx()
+	ov_fx._draw()
+	fx_batch._draw()
+
+	assert_eq(gm.last_fx_count, 0, "aerial hook_pulse is NOT routed to 3D ground mesh")
+	assert_eq(gm.last_scorch_count, 1, "bomb crater IS routed to 3D ground mesh")
+	assert_eq(int(ov_fx.get("last_draw_call_estimate")), 1, "aerial hook_pulse remains on layer 2 EngineFxOverlay")
+	assert_gt(int(ov_fx.get("last_tri_count")), 10, "aerial hook_pulse emits triangles on layer 2")
+	assert_eq(fx_batch.last_draw_call_estimate, 1, "aerial bomb blast/smoke/debris remains on layer 2 BulletFxBatchLayer")
+	assert_gt(fx_batch.last_tri_count, 80, "aerial bomb v4 blast emits triangles on layer 2")

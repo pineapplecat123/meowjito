@@ -150,6 +150,7 @@ var _tri_pts: PackedVector2Array = PackedVector2Array()
 var _tri_cols: PackedColorArray = PackedColorArray()
 var _tri_idx: PackedInt32Array = PackedInt32Array()
 var last_tri_count: int = 0
+var scorch_marks_routed_to_3d: bool = false
 
 var last_draw_stats: Dictionary = {
 	"entry_count": 0,
@@ -611,8 +612,8 @@ func _draw() -> void:
 	var cull_on := vr.size.x > 64.0 and vr.size.y > 64.0
 	var cull_rect := vr.grow(80.0) if cull_on else Rect2()
 
-	# 0. Persistent charred ground scorch marks from timed-bomb explosions
-	if not _scorch_marks.is_empty():
+	# 0. Persistent charred ground scorch marks (2D fallback only when not routed to 3D ground mesh)
+	if not _scorch_marks.is_empty() and not scorch_marks_routed_to_3d:
 		_draw_scorch_marks(cull_on, cull_rect)
 
 	# 1. Falling oil drips (drawn beneath bullets for clean layering)
@@ -1325,6 +1326,10 @@ func _build_jagged_blast_poly(center: Vector2, base_r: float, verts: int, seed_p
 		var rr := maxf(4.0, base_r * spike)
 		pts[i] = center + Vector2(cos(a) * rr, sin(a) * rr * y_squash)
 	return pts
+
+
+func active_scorch_marks() -> Array:
+	return _scorch_marks
 
 
 func _draw_scorch_marks(cull_on: bool = false, cull_rect: Rect2 = Rect2()) -> void:
