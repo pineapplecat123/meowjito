@@ -1,10 +1,12 @@
 shader_type spatial;
-render_mode unshaded, cull_disabled, depth_draw_opaque;
+render_mode unshaded, cull_disabled, depth_draw_never, blend_mix;
 
-// Flat-XZ ground pixel shadow dots underneath airborne 3D bomb debris chunks (1 DC MultiMesh).
+// Smooth dual-layer procedural soft ground shadow underneath airborne 3D bomb debris chunks (1 DC MultiMesh).
 // Sits at y = 0.025 (render_priority = -1) strictly under characters & debris.
+// INSTANCE_CUSTOM: (height_norm, softness, base_alpha, aspect_bias)
+// Zero textures, zero Bayer checkerboard pixel dots, zero return statements in fragment().
 
-uniform float pixel_grid : hint_range(4.0, 12.0) = 6.0;
+uniform vec3 shadow_color : source_color = vec3(0.15, 0.15, 0.18);
 
 varying vec4 v_custom;
 
@@ -12,44 +14,28 @@ void vertex() {
 	v_custom = INSTANCE_CUSTOM;
 }
 
-float bayer4(vec2 px) {
-	int x = int(mod(px.x, 4.0));
-	int y = int(mod(px.y, 4.0));
-	int idx = y * 4 + x;
-	float m = 0.0;
-	if (idx == 0) m = 0.0;
-	else if (idx == 1) m = 8.0;
-	else if (idx == 2) m = 2.0;
-	else if (idx == 3) m = 10.0;
-	else if (idx == 4) m = 12.0;
-	else if (idx == 5) m = 4.0;
-	else if (idx == 6) m = 14.0;
-	else if (idx == 7) m = 6.0;
-	else if (idx == 8) m = 3.0;
-	else if (idx == 9) m = 11.0;
-	else if (idx == 10) m = 1.0;
-	else if (idx == 11) m = 9.0;
-	else if (idx == 12) m = 15.0;
-	else if (idx == 13) m = 7.0;
-	else if (idx == 14) m = 13.0;
-	else m = 5.0;
-	return (m + 0.5) / 16.0;
-}
-
 void fragment() {
-	float fade = clamp(v_custom.x, 0.0, 1.0);
-	vec2 px_id = floor(UV * pixel_grid);
-	vec2 p = ((px_id + 0.5) / pixel_grid) * 2.0 - 1.0;
-	float r = length(p);
-	bool keep = false;
-	if (r < 0.78 && fade > 0.08) {
-		float dens = smoothstep(0.78, 0.25, r) * fade * 0.78;
-		if (bayer4(px_id) < dens) {
-			keep = true;
-		}
-	}
-	if (!keep) {
-		discard;
-	}
-	ALBEDO = vec3(0.24, 0.22, 0.20);
+	float h = clamp(v_custom.x, 0.0, 1.0);
+	float soft = clamp(v_custom.y > 0.01 ? v_custom.y : 0.52, 0.05, 1.0);
+	float alpha_in = clamp(v_custom.z, 0.0, 1.0);
+	float asp = clamp(v_custom.w > 0.01 ? v_custom.w : 0.84, 0.4, 1.6);
+
+	vec2 p = (UV - 0.5) * 2.0;
+	p.y /= asp;
+	float d = length(p);
+
+	float core_weight = mix(1.0, 0.16, smoothstep(0.0, 0.85, h));
+	float core_r = mix(0.46, 0.64, h);
+	float core = (1.0 - smoothstep(0.10, core_r, d)) * core_weight;
+
+	float edge_cut = 1.0 - smoothstep(0.68, 1.0, d);
+	float k = mix(3.5, 2.0, clamp(soft + h * 0.35, 0.0, 1.0));
+	float penumbra = exp(-k * d * d) * edge_cut;
+
+	float mask = clamp(penumbra * 0.64 + core * 0.48, 0.0, 1.0);
+	float height_fade = mix(1.0, 0.30, h);
+	float out_alpha = mask * alpha_in * height_fade;
+
+	ALBEDO = shadow_color;
+	ALPHA = out_alpha;
 }

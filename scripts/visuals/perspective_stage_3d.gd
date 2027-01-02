@@ -153,7 +153,6 @@ static var _tex_xp_gem_elite: Texture2D
 static var _tex_loot: Texture2D
 static var _tex_bottle: Texture2D
 static var _tex_bullet: Texture2D
-static var _tex_shadow: Texture2D
 static var _ridge_day_textures: Array[Texture2D] = []
 static var _ridge_night_textures: Array[Texture2D] = []
 const RIDGE_VARIANTS := 4
@@ -182,7 +181,8 @@ class _VisualTransformProxy:
 	var global_position: Vector3 = Vector3.ZERO
 	var scale: Vector3 = Vector3.ONE
 	var rotation: Vector3 = Vector3.ZERO
-	var alpha: float = 0.55
+	var alpha: float = 0.50
+	var height_norm: float = 0.0
 
 
 class EnemyVis3D:
@@ -357,6 +357,14 @@ func clear_bomb_explosions_3d() -> void:
 
 func shockwave_3d() -> Shockwave3D:
 	return _shockwave_3d
+
+
+func player_shadow_3d() -> MeshInstance3D:
+	return _player_shadow
+
+
+func enemy_shadow_multimesh() -> MultiMeshInstance3D:
+	return _mm_enemy_shadow
 
 
 func spawn_shockwave_3d(world_pos: Vector2, radius_px: float = 150.0, style: int = 0, seed_i: int = -1) -> int:
@@ -707,8 +715,7 @@ func _build_dynamic_roots() -> void:
 	_turret_preview_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_turret_preview_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	_turret_preview_mat.render_priority = -1
-	_turret_preview_mat.albedo_texture = _tex_shadow
-	_turret_preview_mat.albedo_color = Color(0.3, 0.95, 0.45, 0.65)
+	_turret_preview_mat.albedo_color = Color(0.3, 0.95, 0.45, 0.38)
 	_turret_preview_ring.mesh = pmesh
 	_turret_preview_ring.material_override = _turret_preview_mat
 	_turret_preview_ring.visible = false
@@ -1111,6 +1118,17 @@ func _sync_player(delta: float = 0.016) -> void:
 	var pos := Vector3(player.global_position.x * WORLD_SCALE, 0.0, player.global_position.y * WORLD_SCALE)
 	_player_sprite.global_position = pos
 	_player_shadow.global_position = Vector3(pos.x, 0.022, pos.z)
+	var cat_h_norm := 0.0
+	if _cat_mirror != null and is_instance_valid(_cat_mirror):
+		var rig_node := _cat_mirror.get("_rig") as Node2D
+		if rig_node != null:
+			var lift_px := maxf(0.0, CatVisual.FOOT_Y - rig_node.position.y)
+			cat_h_norm = clampf(lift_px / 18.0, 0.0, 1.0)
+	var psh_mat := _player_shadow.material_override as ShaderMaterial
+	if psh_mat != null:
+		psh_mat.set_shader_parameter("height_norm", cat_h_norm)
+	var psh_sc := lerpf(1.0, 1.10, cat_h_norm)
+	_player_shadow.scale = Vector3(psh_sc, 1.0, psh_sc)
 
 	# Sync mirror CatVisual state from Player's live CatVisual
 	var src: Variant = player.get("_visual")
@@ -1136,7 +1154,27 @@ func _sync_player(delta: float = 0.016) -> void:
 
 
 const ENEMY_FLASH_SHADER_PATH := "res://shaders/enemy_sprite_flash.gdshader"
+const PROCEDURAL_SHADOW_SHADER_PATH := "res://shaders/procedural_ground_shadow.gdshader"
 var _enemy_flash_shader: Shader = null
+var _procedural_shadow_shader: Shader = null
+
+
+func _get_procedural_shadow_shader() -> Shader:
+	if _procedural_shadow_shader == null:
+		_procedural_shadow_shader = load(PROCEDURAL_SHADOW_SHADER_PATH) as Shader
+	return _procedural_shadow_shader
+
+
+func _make_procedural_shadow_material(use_instance_custom: bool, base_alpha: float = 0.48, softness: float = 0.48, aspect_bias: float = 0.78) -> ShaderMaterial:
+	var sm := ShaderMaterial.new()
+	sm.shader = _get_procedural_shadow_shader()
+	sm.render_priority = -1
+	sm.set_shader_parameter("use_instance_custom", use_instance_custom)
+	sm.set_shader_parameter("height_norm", 0.0)
+	sm.set_shader_parameter("softness", softness)
+	sm.set_shader_parameter("base_alpha", base_alpha)
+	sm.set_shader_parameter("aspect_bias", aspect_bias)
+	return sm
 
 
 func _get_enemy_flash_shader() -> Shader:
@@ -1155,22 +1193,36 @@ func _make_enemy_flash_material() -> ShaderMaterial:
 	return sm
 
 
+func _make_procedural_shadow_multimesh(batch_name: String, max_instances: int, base_alpha: float = 0.48, softness: float = 0.48, aspect_bias: float = 0.78) -> MultiMeshInstance3D:
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = batch_name
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(1.0, 1.0)
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = false
+	mm.use_custom_data = true
+	mm.mesh = pm
+	mm.instance_count = max_instances
+	mm.visible_instance_count = 0
+	mmi.multimesh = mm
+	mmi.material_override = _make_procedural_shadow_material(true, base_alpha, softness, aspect_bias)
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.visible = false
+	_entity_root.add_child(mmi)
+	return mmi
+
+
 func _ensure_entity_multimeshes() -> void:
 	if _mm_enemy_shadow == null and _entity_root != null:
-		var pm := PlaneMesh.new()
-		pm.size = Vector2(1.0, 1.0)
-		_mm_enemy_shadow = _make_fx_multimesh("EnemyShadowBatch", pm, ENEMY_SHADOW_MAX_INSTANCES, _tex_shadow, false, false)
-		(_mm_enemy_shadow.material_override as StandardMaterial3D).render_priority = -1
+		_mm_enemy_shadow = _make_procedural_shadow_multimesh("EnemyShadowBatch", ENEMY_SHADOW_MAX_INSTANCES, 0.48, 0.48, 0.78)
 	if _mm_enemy_elite_ring == null and _entity_root != null:
 		var ep := PlaneMesh.new()
 		ep.size = Vector2(1.0, 1.0)
 		_mm_enemy_elite_ring = _make_fx_multimesh("EnemyEliteRingBatch", ep, ENEMY_ELITE_RING_MAX_INSTANCES, EnemyStageVisuals.get_elite_aura_texture(), false, false)
 		(_mm_enemy_elite_ring.material_override as StandardMaterial3D).render_priority = 1
 	if _mm_bullet_shadow == null and _entity_root != null:
-		var bp := PlaneMesh.new()
-		bp.size = Vector2(1.0, 1.0)
-		_mm_bullet_shadow = _make_fx_multimesh("BulletShadowBatch", bp, BULLET_SHADOW_MAX_INSTANCES, _tex_shadow, false, false)
-		(_mm_bullet_shadow.material_override as StandardMaterial3D).render_priority = -1
+		_mm_bullet_shadow = _make_procedural_shadow_multimesh("BulletShadowBatch", BULLET_SHADOW_MAX_INSTANCES, 0.36, 0.52, 0.85)
 
 
 func _get_enemy_sprite_batch(tex: Texture2D) -> MultiMeshInstance3D:
@@ -1280,11 +1332,18 @@ func _sync_enemies(delta: float = 0.0) -> void:
 				mmi.multimesh.set_instance_transform(bi, Transform3D(Basis.from_scale(Vector3(world_w, world_h, 1.0)), Vector3(px, world_y, pz)))
 				mmi.multimesh.set_instance_color(bi, mod)
 				_mm_enemy_counts[desired_tex] = bi + 1
-				# Shadow & elite ring
-				var sh_sc := sh_s * (1.0 - 0.14 * bob)
+				# Shadow & elite ring (procedural dual-layer soft shadow)
+				var sh_h := clampf(bob * 0.48, 0.0, 0.60)
+				var sh_sc := sh_s * 1.26 * lerpf(1.0 - 0.14 * bob, 1.06, sh_h * 0.4)
+				if e.has_meta("visual_lift_px"):
+					var meta_lift := maxf(0.0, float(e.get_meta("visual_lift_px")))
+					if meta_lift > 0.5:
+						var meta_lift_t := clampf(meta_lift / 160.0, 0.0, 1.0)
+						sh_h = maxf(sh_h, meta_lift_t)
+						sh_sc *= lerpf(1.0, 1.18, meta_lift_t)
 				if mm_sh != null and sh_idx < ENEMY_SHADOW_MAX_INSTANCES:
 					mm_sh.set_instance_transform(sh_idx, Transform3D(Basis.from_scale(Vector3(sh_sc, 1.0, sh_sc)), Vector3(px, 0.022, pz)))
-					mm_sh.set_instance_color(sh_idx, Color(0.180, 0.180, 0.180, 0.55 * (1.0 - 0.20 * bob)))
+					mm_sh.set_instance_custom_data(sh_idx, Color(sh_h, 0.48, 0.50 * (1.0 - 0.20 * bob), 0.78))
 					sh_idx += 1
 				if is_elite and mm_er != null and er_idx < ENEMY_ELITE_RING_MAX_INSTANCES:
 					var pulse := 1.0 + 0.08 * sin(_cloud_time * 5.0 + float(bi))
@@ -1345,16 +1404,16 @@ func _sync_enemies(delta: float = 0.0) -> void:
 			var lift_px := maxf(0.0, float(e.get_meta("visual_lift_px")))
 			if lift_px > 0.5:
 				vis.sprite.global_position.y += lift_px * WORLD_SCALE
-				var lift_t := clampf(lift_px / 180.0, 0.0, 1.0)
-				var sh_mul := lerpf(1.0, 0.45, lift_t)
+				var lift_t := clampf(lift_px / 160.0, 0.0, 1.0)
+				vis.shadow.height_norm = clampf(maxf(vis.shadow.height_norm, lift_t), 0.0, 1.0)
+				var sh_mul := lerpf(1.0, 1.18, lift_t)
 				vis.shadow.scale = Vector3(vis.shadow.scale.x * sh_mul, 1.0, vis.shadow.scale.z * sh_mul)
-				vis.shadow.alpha *= lerpf(1.0, 0.48, lift_t)
 		_apply_enemy_hit_feedback(vis, e, mod, delta)
 
-		# Write batched shadow & elite ring MultiMesh instances
+		# Write batched procedural shadow & elite ring MultiMesh instances
 		if mm_sh != null and vis.shadow.visible and sh_idx < ENEMY_SHADOW_MAX_INSTANCES:
 			mm_sh.set_instance_transform(sh_idx, Transform3D(Basis.from_scale(vis.shadow.scale), vis.shadow.global_position))
-			mm_sh.set_instance_color(sh_idx, Color(0.180, 0.180, 0.180, vis.shadow.alpha))
+			mm_sh.set_instance_custom_data(sh_idx, Color(vis.shadow.height_norm, 0.48, vis.shadow.alpha, 0.78))
 			sh_idx += 1
 		if mm_er != null and vis.elite_ring.visible and er_idx < ENEMY_ELITE_RING_MAX_INSTANCES:
 			var er_basis := Basis(Vector3.UP, vis.elite_ring.rotation.y).scaled(vis.elite_ring.scale)
@@ -1491,6 +1550,7 @@ func _apply_enemy_locomotion(vis: EnemyVis3D, e: Enemy, eid: String, is_elite: b
 	var sway := 0.0
 	var sh_scale := 1.0
 	var sh_alpha := 1.0
+	var sh_height := 0.0
 	var is_float: bool = bool(st_d["is_float"])
 	if asleep or not moving:
 		var b := sin(_anim_time * TAU * EnemyMotionFx.IDLE_BREATH_HZ + float(st_d["id_ph"]))
@@ -1501,6 +1561,7 @@ func _apply_enemy_locomotion(vis: EnemyVis3D, e: Enemy, eid: String, is_elite: b
 			var fb := 0.5 + 0.5 * sin(_anim_time * TAU * float(st_d["freq"]) + float(st_d["id_ph"]))
 			var fh := 0.35 + 0.3 * fb
 			lift_px = float(st_d["hop_px"]) * fh
+			sh_height = fh
 			sh_scale = 1.0 - float(st_d["sh_shrink"]) * fh
 			sh_alpha = 1.0 - float(st_d["sh_fade"]) * fh
 	else:
@@ -1522,6 +1583,7 @@ func _apply_enemy_locomotion(vis: EnemyVis3D, e: Enemy, eid: String, is_elite: b
 			sx = (1.0 - air * 0.8) * (1.0 + sq)
 			sway = float(st_d["sway_amp"]) * sin(phase)
 		lift_px = float(st_d["hop_px"]) * h
+		sh_height = h
 		sh_scale = 1.0 - float(st_d["sh_shrink"]) * h
 		sh_alpha = 1.0 - float(st_d["sh_fade"]) * h
 	var spr := vis.sprite
@@ -1534,9 +1596,11 @@ func _apply_enemy_locomotion(vis: EnemyVis3D, e: Enemy, eid: String, is_elite: b
 		var off := spr.offset
 		var sway_px := sin(sway) * float(spr.texture.get_height() if spr.texture != null else 64) * 0.35
 		spr.offset = Vector2(off.x + sway_px, off.y)
-	var ss := sh_s * sh_scale
+	var pose_h := clampf(sh_height * 0.48, 0.0, 0.60)
+	var ss := sh_s * 1.26 * lerpf(sh_scale, 1.06, pose_h * 0.4)
 	vis.shadow.scale = Vector3(ss, 1.0, ss)
-	vis.shadow.alpha = 0.55 * sh_alpha
+	vis.shadow.height_norm = pose_h
+	vis.shadow.alpha = 0.50 * sh_alpha
 
 
 func _apply_enemy_hit_feedback(vis: EnemyVis3D, e: Enemy, mod: Color, delta: float) -> void:
@@ -3624,17 +3688,10 @@ func _make_elite_ring_disc(size_units: float) -> MeshInstance3D:
 func _make_shadow_disc(size_units: float) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	var pm := PlaneMesh.new()
-	pm.size = Vector2(size_units, size_units)
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	mat.render_priority = -1
-	mat.albedo_texture = _tex_shadow
-	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-	mat.albedo_color = Color(0.180, 0.180, 0.180, 0.55)
+	pm.size = Vector2(size_units * 1.28, size_units * 1.28)
 	mi.mesh = pm
-	mi.material_override = mat
+	mi.material_override = _make_procedural_shadow_material(false, 0.48, 0.46, 0.76)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return mi
 
 
@@ -3665,29 +3722,6 @@ static func _ensure_shared_textures() -> void:
 	_tex_loot = _bake_loot_tex()
 	_tex_bottle = _bake_bottle_tex()
 	_tex_bullet = _bake_bullet_tex()
-	_tex_shadow = _bake_shadow_tex()
-
-
-static func _bake_shadow_tex() -> Texture2D:
-	# v5: Bayer 4x4 dithered ellipse shadow, crisp 3x3 px grains, charcoal ink.
-	var sz := 48
-	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
-	var c := float(sz) * 0.5
-	var bayer := [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
-	for y in sz:
-		for x in sz:
-			var dx := (float(x) + 0.5 - c) / c
-			var dy := (float(y) + 0.5 - c) / c
-			var r := sqrt(dx * dx + dy * dy)
-			if r > 1.0:
-				continue
-			var dens := clampf(1.05 - r * 0.95, 0.0, 1.0)
-			var gx := x / 3
-			var gy := y / 3
-			var th := (float(bayer[(gx % 4) + (gy % 4) * 4]) + 0.5) / 16.0
-			if th < dens:
-				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, 1.0))
-	return ImageTexture.create_from_image(img)
 
 
 static func _bake_enemy_tex() -> Texture2D:

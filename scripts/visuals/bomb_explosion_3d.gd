@@ -525,16 +525,17 @@ func _upload_all_multimeshes() -> void:
 			dmm.set_instance_transform(i, xf)
 			dmm.set_instance_custom_data(i, Color(float(d["kind"]), float(d["rot"]), t, float(d["seed_f"])))
 
-			# Project tiny pixel shadow dot directly below airborne debris chunks
+			# Project smooth procedural soft shadow directly below airborne debris chunks
 			if smm != null and (not bool(d["is_spark"])) and dy > 0.04 and n_sh < MAX_SHADOWS:
-				var sh_scale := clampf(1.0 - dy * 0.22, 0.42, 1.0) * SHADOW_QUAD_SIZE_3D * (q_sz / DEBRIS_QUAD_SIZE_3D)
-				var sh_fade := (1.0 - smoothstep(0.74, 1.0, t)) * clampf(1.0 - dy * 0.14, 0.35, 1.0)
+				var h_norm := clampf(dy / 2.2, 0.0, 1.0)
+				var sh_scale := lerpf(1.18, 1.48, h_norm) * SHADOW_QUAD_SIZE_3D * (q_sz / DEBRIS_QUAD_SIZE_3D)
+				var sh_alpha := (1.0 - smoothstep(0.74, 1.0, t)) * 0.46
 				var sxf := Transform3D(
 					Basis.from_scale(Vector3(sh_scale, 1.0, sh_scale)),
 					Vector3(dx, 0.025, dz)
 				)
 				smm.set_instance_transform(n_sh, sxf)
-				smm.set_instance_custom_data(n_sh, Color(sh_fade, 0.0, 0.0, 0.0))
+				smm.set_instance_custom_data(n_sh, Color(h_norm, 0.52, sh_alpha, 0.84))
 				n_sh += 1
 		if smm != null:
 			smm.visible_instance_count = n_sh

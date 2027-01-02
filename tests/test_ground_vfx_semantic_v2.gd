@@ -146,7 +146,7 @@ func test_lob_target_draws_growing_ground_oval_shadow_only() -> void:
 	var early_fx := [{"kind": "lob_target", "pos": Vector2.ZERO, "radius": 80.0, "age": 0.10, "life": 1.0, "color": Color.RED}]
 	gm.rebuild(early_fx, 1.0, 16, 0.0, [], [], Vector2.ZERO, 0)
 	assert_eq(gm.last_draw_call_estimate, 1, "lob_target oval shadow draws in 1 DC")
-	assert_eq(gm.last_tri_count, 36, "lob_target renders clean 2-layer 18-seg oval shadow (no brackets/crosshair/ring)")
+	assert_eq(gm.last_tri_count, 100, "lob_target renders seamless 3-ring 20-seg radial gradient oval shadow (no brackets/crosshair/ring)")
 	# Vanishes cleanly on impact (t >= 0.99)
 	var done_fx := [{"kind": "lob_target", "pos": Vector2.ZERO, "radius": 80.0, "age": 0.995, "life": 1.0, "color": Color.RED}]
 	gm.rebuild(done_fx, 1.0, 16, 0.0, [], [], Vector2.ZERO, 0)
@@ -716,3 +716,76 @@ func test_procedural_3d_pixel_shockwave() -> void:
 	assert_eq(sw3d.active_count(), 0, "all shockwaves expire cleanly with zero leftovers")
 	assert_eq(sw3d.active_puff_count(), 0, "all dust puffs expire cleanly with zero leftovers")
 	assert_false(sw3d.visible, "Shockwave3D hides cleanly when idle")
+
+
+func test_procedural_ground_shadows_zero_bayer_and_height_coupling() -> void:
+	# 1. Both procedural shadow shaders load cleanly with zero Bayer checkerboard & zero bare returns
+	for sh_path in [
+		"res://shaders/procedural_ground_shadow.gdshader",
+		"res://shaders/bomb_pixel_shadow.gdshader",
+	]:
+		var sh: Shader = load(sh_path)
+		assert_not_null(sh, "procedural shadow shader loads: %s" % sh_path)
+		assert_false(sh.code.contains("bayer4"), "zero Bayer checkerboard in %s" % sh_path)
+		assert_false(sh.code.contains("sampler2D"), "zero texture samplers in %s" % sh_path)
+		assert_false(sh.code.contains("return;"), "no bare return in %s" % sh_path)
+
+	var run := _make_run()
+	run._player.global_position = Vector2.ZERO
+	var e := _spawn_enemy(run, Vector2(0.0, -140.0), 5000.0)
+	_step(run, 2)
+
+	var stage: PerspectiveStage3D = run.perspective_stage as PerspectiveStage3D
+	assert_not_null(stage, "PerspectiveStage3D exists")
+	stage._process(0.016)
+
+	# 2. Cat shadow uses zero-texture procedural_ground_shadow.gdshader at render_priority = -1
+	var psh: MeshInstance3D = stage.player_shadow_3d()
+	assert_not_null(psh, "cat ground shadow exists")
+	assert_true(psh.material_override is ShaderMaterial, "cat shadow uses ShaderMaterial")
+	var pmat: ShaderMaterial = psh.material_override as ShaderMaterial
+	assert_eq(pmat.shader.resource_path, "res://shaders/procedural_ground_shadow.gdshader", "cat shadow uses procedural_ground_shadow.gdshader")
+	assert_eq(pmat.render_priority, -1, "cat shadow sits at render_priority = -1 below characters")
+
+	# 3. Enemy shadow batch uses MultiMeshInstance3D + procedural_ground_shadow.gdshader (INSTANCE_CUSTOM, zero texture)
+	var emm: MultiMeshInstance3D = stage.enemy_shadow_multimesh()
+	assert_not_null(emm, "enemy shadow MultiMeshInstance3D exists")
+	assert_true(emm.multimesh.use_custom_data, "enemy shadow MultiMesh enables INSTANCE_CUSTOM")
+	assert_true(emm.material_override is ShaderMaterial, "enemy shadow batch uses ShaderMaterial")
+	var emat: ShaderMaterial = emm.material_override as ShaderMaterial
+	assert_eq(emat.shader.resource_path, "res://shaders/procedural_ground_shadow.gdshader", "enemy shadow batch uses procedural_ground_shadow.gdshader")
+	assert_eq(emat.render_priority, -1, "enemy shadow batch sits at render_priority = -1")
+
+	# 4. Dynamic height coupling responds cleanly when enemy is lifted high (dmg_pull_slam visual_lift_px)
+	e.global_position = Vector2(0.0, -20.0)
+	stage._sync_enemies(0.016)
+	var pool: Array = stage.get("_enemy_pool")
+	assert_gt(pool.size(), 0, "enemy visual pool populated")
+	var h_grounded: float = float(pool[0].shadow.height_norm)
+	for c in run._entities.get_children():
+		if c is Enemy:
+			c.set_meta("visual_lift_px", 140.0)
+	stage._sync_enemies(0.016)
+	var h_airborne: float = float(pool[0].shadow.height_norm)
+	assert_gt(h_airborne, h_grounded + 0.35, "airborne enemy lift increases shadow height_norm cleanly")
+	for c in run._entities.get_children():
+		if c is Enemy and c.has_meta("visual_lift_px"):
+			c.remove_meta("visual_lift_px")
+
+
+func test_aoe_damage_routes_to_shockwave_3d_with_zero_legacy_ring() -> void:
+	var run := _make_run()
+	run._player.global_position = Vector2.ZERO
+	var e := _spawn_enemy(run, Vector2(0.0, -120.0), 5000.0)
+	_step(run, 2)
+
+	var stage: PerspectiveStage3D = run.perspective_stage as PerspectiveStage3D
+	var sw3d: Shockwave3D = stage.shockwave_3d()
+	sw3d.clear_all()
+	run.if_engine._fx_list.clear()
+	run.if_engine._aoe_calls_this_frame = 0
+
+	run.if_engine._trigger_aoe_damage(Vector2(0.0, -120.0), 130.0, 25.0, 240.0, Color.html("#73D7FF"), {}, [e], true)
+	assert_eq(sw3d.active_count(), 1, "_trigger_aoe_damage(..., true) routes to Shockwave3D on 3D stage")
+	for fx in run.if_engine._fx_list:
+		assert_ne(str(fx.get("kind", "")), "ring", "_trigger_aoe_damage must NOT emit legacy black ring when 3D Shockwave3D is active")

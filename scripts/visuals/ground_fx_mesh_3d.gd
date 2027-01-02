@@ -496,20 +496,59 @@ func _emit_enemy_hazard(hz: HazardZone, fx_time: float) -> void:
 
 # --------------------------------------------------------- 5 Ground Semantic VFX Categories
 
-# 1. lob_target: clean growing & darkening ground oval shadow (no brackets/crosshair/ring)
+# 1. lob_target: seamless dual-layer radial soft contact shadow (height-coupled tightening & darkening)
 func _emit_lob_target(wp: Vector2, r_tgt: float, t: float, fx_alpha: float) -> void:
 	if t >= 0.99:
 		return
 	var ease_t := pow(clampf(t, 0.0, 1.0), 0.85)
-	var sc := lerpf(0.30, 1.0, ease_t)
-	var rx := maxf(10.0, r_tgt * 0.62 * sc)
-	var ry := rx * 0.65
-	var base_a := lerpf(0.14, 0.56, ease_t) * clampf(fx_alpha, 0.0, 1.0)
+	var sc := lerpf(0.34, 1.0, ease_t)
+	var rx := maxf(12.0, r_tgt * 0.68 * sc)
+	var ry := rx * 0.68
+	var base_a := lerpf(0.16, 0.54, ease_t) * clampf(fx_alpha, 0.0, 1.0)
 	if base_a <= 0.01:
 		return
-	# Soft outer feather + crisp darker core oval shadow
-	_emit_oval_g(wp, rx * 1.16, ry * 1.16, Color(0.04, 0.04, 0.06, base_a * 0.42), 18)
-	_emit_oval_g(wp, rx, ry, Color(0.02, 0.02, 0.04, base_a * 0.88), 18)
+	# Seamless 3-ring vertex-alpha radial gradient (Contact Core -> Soft Penumbra -> 0 alpha edge)
+	_emit_soft_radial_oval_g(wp, rx, ry, Color(0.14, 0.15, 0.19, base_a), ease_t, 20)
+
+
+func _emit_soft_radial_oval_g(center: Vector2, rx: float, ry: float, col: Color, tightness: float, segs: int = 20) -> void:
+	if rx <= 0.5 or ry <= 0.5 or col.a <= 0.005:
+		return
+	var r_core := lerpf(0.38, 0.52, tightness)
+	var r_mid := lerpf(0.76, 0.82, tightness)
+	var r_out := 1.24
+	var a_core := col.a * lerpf(0.55, 1.0, tightness)
+	var a_mid := col.a * lerpf(0.28, 0.42, tightness)
+	var c_center := Color(col.r, col.g, col.b, a_core)
+	var c_core := Color(col.r, col.g, col.b, a_core * 0.84)
+	var c_mid := Color(col.r, col.g, col.b, a_mid)
+	var c_out := Color(col.r, col.g, col.b, 0.0)
+	var base := _verts.size()
+	_verts.append(_v(center))
+	_cols.append(c_center)
+	var step := TAU / float(segs)
+	for i in segs:
+		var a := float(i) * step
+		_verts.append(_v(center + Vector2(cos(a) * rx * r_core, sin(a) * ry * r_core)))
+		_cols.append(c_core)
+	for i in segs:
+		var a := float(i) * step
+		_verts.append(_v(center + Vector2(cos(a) * rx * r_mid, sin(a) * ry * r_mid)))
+		_cols.append(c_mid)
+	for i in segs:
+		var a := float(i) * step
+		_verts.append(_v(center + Vector2(cos(a) * rx * r_out, sin(a) * ry * r_out)))
+		_cols.append(c_out)
+	var r1 := base + 1
+	var r2 := r1 + segs
+	var r3 := r2 + segs
+	for i in segs:
+		var ni := (i + 1) % segs
+		_idx.append(base); _idx.append(r1 + i); _idx.append(r1 + ni)
+		_idx.append(r1 + i); _idx.append(r2 + i); _idx.append(r2 + ni)
+		_idx.append(r1 + i); _idx.append(r2 + ni); _idx.append(r1 + ni)
+		_idx.append(r2 + i); _idx.append(r3 + i); _idx.append(r3 + ni)
+		_idx.append(r2 + i); _idx.append(r3 + ni); _idx.append(r2 + ni)
 
 
 func _emit_oval_g(center: Vector2, rx: float, ry: float, col: Color, segs: int = 16) -> void:

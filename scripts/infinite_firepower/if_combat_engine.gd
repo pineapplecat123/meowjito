@@ -1348,7 +1348,11 @@ func _attach_card_to_target(target: Dictionary, cid: String, power_mult: float, 
 			if _aoe_calls_this_frame < MAX_AOE_CALLS_PER_FRAME:
 				_aoe_calls_this_frame += 1
 				var r := float(p.get("radius", 150.0))
-				_add_fx("slam_wave", tpos, tpos, r, Color.html("#FF1A38"), 0.36, 5.0)
+				var cat_routed_3d := false
+				if liquid_field != null and is_instance_valid(liquid_field) and liquid_field.has_method("spawn_shockwave_3d"):
+					cat_routed_3d = bool(liquid_field.call("spawn_shockwave_3d", tpos, r, 1, -1, 0.55))
+				if not cat_routed_3d:
+					_add_fx("slam_wave", tpos, tpos, r, Color.html("#FF1A38"), 0.36, 5.0)
 				for e in _query_enemies_in_radius(tpos, r, enemies):
 					var sr: float = r + (e as Enemy).radius
 					if (e as Enemy).global_position.distance_squared_to(tpos) <= sr * sr:
@@ -1360,7 +1364,12 @@ func _attach_card_to_target(target: Dictionary, cid: String, power_mult: float, 
 							_deal_damage_to_enemy(e, bonus, source, enemies)
 		"dmg_reflect_shield":
 			_reflect_shield_timer = maxf(_reflect_shield_timer, 3.0 * power_mult)
-			_add_fx("ring", player.global_position if player != null else tpos, player.global_position if player != null else tpos, 110.0, Color.html("#73D7FF"), 0.35, 4.0)
+			var sh_pos: Vector2 = player.global_position if player != null else tpos
+			var sh_routed_3d := false
+			if liquid_field != null and is_instance_valid(liquid_field) and liquid_field.has_method("spawn_shockwave_3d"):
+				sh_routed_3d = bool(liquid_field.call("spawn_shockwave_3d", sh_pos, 110.0, 0, -1, 0.25))
+			if not sh_routed_3d:
+				_add_fx("ring", sh_pos, sh_pos, 110.0, Color.html("#73D7FF"), 0.35, 4.0)
 		"meta_contagion":
 			if ttype == "enemy" and target.get("ref") != null:
 				_spread_contagion(target["ref"] as Enemy, source, enemies)
@@ -1517,7 +1526,6 @@ func _step_entities(delta: float, enemies: Array) -> void:
 				_trigger_aoe_damage(ent["pos"], sky_r, float(ent["damage"]) * float(ent["damage_mult"]) * 1.25, 260.0, ent["color"], ent, enemies)
 			elif bool(ent["is_lob"]):
 				var lob_r := maxf(88.0, float(ent["radius"]) * 3.4)
-				_add_fx("slam_wave", ent["pos"], ent["pos"], lob_r, ent["color"], 0.36, 4.5)
 				_trigger_aoe_damage(ent["pos"], lob_r, float(ent["damage"]) * float(ent["damage_mult"]) * 1.15, 230.0, ent["color"], ent, enemies)
 			_fire_entity_hooks(ent, "on_land", null, null, enemies)
 			_fire_entity_hooks(ent, "on_expire", null, null, enemies)
@@ -2221,7 +2229,11 @@ func _trigger_random_airdrop(source: Dictionary, applied_cards: Array[String], e
 	for target_e in picks:
 		var epos := target_e.global_position
 		_add_fx("lob_target", epos, epos, 58.0, Color.html("#FFB84D"), 0.35, 3.5)
-		_add_fx("slam_wave", epos, epos, 72.0, Color.html("#FF7A45"), 0.30, 4.0)
+		var drop_routed_3d := false
+		if liquid_field != null and is_instance_valid(liquid_field) and liquid_field.has_method("spawn_shockwave_3d"):
+			drop_routed_3d = bool(liquid_field.call("spawn_shockwave_3d", epos, 72.0, 1, -1, 0.25))
+		if not drop_routed_3d:
+			_add_fx("slam_wave", epos, epos, 72.0, Color.html("#FF7A45"), 0.30, 4.0)
 		_deal_damage_to_enemy(target_e, 26.0, source, enemies)
 		drop_targets.append({"type": "enemy", "ref": target_e})
 	if not applied_cards.is_empty() and not drop_targets.is_empty():
@@ -2375,10 +2387,17 @@ func _trigger_aoe_damage(center: Vector2, radius: float, damage: float, knockbac
 	var hit_fx: Dictionary = {}
 	var candidates := _query_enemies_in_radius(center, radius, enemies)
 	if spawn_fx:
-		hit_fx = _add_fx("ring", center, center, radius, color, 0.28, 4.0, true)
-		if not hit_fx.is_empty():
-			hit_fx["hit_pct"] = 100
+		var aoe_routed_3d := false
+		if liquid_field != null and is_instance_valid(liquid_field) and liquid_field.has_method("spawn_shockwave_3d"):
+			var sw_style := 1 if (color.r > 0.72 and color.g < 0.50) else 0
+			aoe_routed_3d = bool(liquid_field.call("spawn_shockwave_3d", center, radius, sw_style, -1, 0.35))
+		if aoe_routed_3d:
 			_emit_liquid_splash(center, Vector2.RIGHT, 320.0, clampf(radius * 0.22, 10.0, 28.0), source, null)
+		else:
+			hit_fx = _add_fx("ring", center, center, radius, color, 0.28, 4.0, true)
+			if not hit_fx.is_empty():
+				hit_fx["hit_pct"] = 100
+				_emit_liquid_splash(center, Vector2.RIGHT, 320.0, clampf(radius * 0.22, 10.0, 28.0), source, null)
 	var near_r := 24.0
 	var best_d := INF
 	for e in candidates:
