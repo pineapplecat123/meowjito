@@ -3128,6 +3128,7 @@ class _OverlaySplashFx extends Node2D:
 	const PRINT_BAYER := [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
 
 	var field: Node
+	var _fuse_draw_duration: float = 0.8
 	var _tri_pts := PackedVector2Array()
 	var _tri_cols := PackedColorArray()
 	var _tri_idx := PackedInt32Array()
@@ -3540,7 +3541,16 @@ class _OverlaySplashFx extends Node2D:
 		var fx_alpha: float = float(field._last_density_lod.get("fx_alpha", 1.0))
 		var cap: int = field._overlay_engine_fx_cap()
 		var drawn := 0
-		for raw in fx_list:
+		var ordered_fx: Array = fx_list
+		if fx_list.size() > cap:
+			ordered_fx = []
+			for item in fx_list:
+				if item is Dictionary and str(item.get("kind", "")) == "delayed_detonate":
+					ordered_fx.append(item)
+			for item in fx_list:
+				if not (item is Dictionary and str(item.get("kind", "")) == "delayed_detonate"):
+					ordered_fx.append(item)
+		for raw in ordered_fx:
 			if drawn >= cap:
 				break
 			if typeof(raw) != TYPE_DICTIONARY:
@@ -3597,6 +3607,7 @@ class _OverlaySplashFx extends Node2D:
 						_draw_semantic_element_pool(p1, rad, t, elem_k, base_col, alpha, ws)
 					"delayed_detonate":
 						var prog := clampf(float(fx.get("progress", t)), 0.0, 1.0)
+						_fuse_draw_duration = float(fx.get("fuse_duration", 0.8))
 						_draw_semantic_delayed_detonate(p1, pr_c["screen"], rad, prog, fx_alpha, ws)
 					"hook_pulse":
 						_draw_semantic_hook_pulse(pr_c["screen"], rad, t, base_col, alpha, ws, p1)
@@ -3979,44 +3990,48 @@ class _OverlaySplashFx extends Node2D:
 
 	# 5. delayed_detonate: radial sector fuse progress fill (0->360 deg) + accelerating red/white strobe
 	func _draw_semantic_delayed_detonate(wp: Vector2, sp: Vector2, rad: float, progress: float, fx_alpha: float, ws: float) -> void:
-		var prog := clampf(progress, 0.02, 1.0)
-		var a_vis := clampf(0.88 * fx_alpha, 0.2, 1.0)
+		var prog := clampf(progress, 0.0, 1.0)
+		var a_vis := clampf(maxf(0.94 * fx_alpha, 0.80), 0.0, 1.0)
 		var ink := Color(0.0, 0.0, 0.0, a_vis)
-		# Accelerating red/white strobe frequency: 6 Hz -> 28 Hz
-		var strobe_phase := prog * (6.0 + 22.0 * prog) * 1.6
-		var flash_white := sin(strobe_phase * PI) > 0.0
-		var fill_c := Color(1.0, 1.0, 1.0, a_vis * 0.88) if flash_white else Color(C_CRIMSON.r, C_CRIMSON.g, C_CRIMSON.b, a_vis * 0.86)
-		var rim_c := Color(C_CRIMSON.r, C_CRIMSON.g, C_CRIMSON.b, a_vis) if flash_white else Color(1.0, 1.0, 1.0, a_vis)
-
-		# Filled radial pie sector 0 -> prog * TAU on ground plane
-		var segs := maxi(4, int(ceil(prog * 22.0)))
-		var rim_pts := PackedVector2Array()
+		# Integrated accelerating phase: readable ticks that speed up toward detonation.
+		# Warning frequency rises from 2 Hz to 8 Hz, readable at 30 fps.
+		var strobe_cycles := _fuse_draw_duration * (2.0 * prog + 2.0 * prog * prog * prog)
+		var flash_white := fposmod(strobe_cycles, 1.0) >= 0.5
+		var fill_c := Color(1.0, 1.0, 1.0, a_vis) if flash_white else Color(C_CRIMSON.r, C_CRIMSON.g, C_CRIMSON.b, a_vis)
+		var red := Color(C_CRIMSON.r, C_CRIMSON.g, C_CRIMSON.b, a_vis)
 		var a_start := -PI * 0.5
 		var a_end := a_start + prog * TAU
-		for i in range(segs + 1):
-			var a := lerpf(a_start, a_end, float(i) / float(segs))
-			rim_pts.append(wp + Vector2.from_angle(a) * rad)
-		_world_fan(wp, rim_pts, fill_c)
+		var lw := clampf(3.6 * ws, 2.6, 4.6)
 
-		# Bold comic ink border along the active sector arc + leading/trailing radii
-		var lw := maxf(2.4, 4.0 * ws)
-		_arc(wp, rad, a_start, a_end, segs, ink, lw + 2.4)
-		_arc(wp, rad, a_start, a_end, segs, rim_c, lw * 0.65)
-		_world_line(wp, wp + Vector2.from_angle(a_start) * rad, ink, lw + 1.5)
-		_world_line(wp, wp + Vector2.from_angle(a_end) * rad, ink, lw + 1.5)
+		# Dark paper backing keeps both red and white strobe phases readable on pale ground.
+		var backing := PackedVector2Array()
+		for i in range(37):
+			backing.append(wp + Vector2.from_angle(a_start + TAU * float(i) / 36.0) * rad)
+		_world_fan(wp, backing, Color(0.0, 0.0, 0.0, 0.42 * a_vis))
 
-		# 8 outer tactical countdown ticks (broken dial frame, not a plain circle)
-		for k in 8:
-			var ta := a_start + float(k) * (TAU / 8.0)
-			var p_in := wp + Vector2.from_angle(ta) * (rad * 0.92)
-			var p_out := wp + Vector2.from_angle(ta) * (rad * 1.14)
-			_world_line(p_in, p_out, ink, lw + 1.6)
-			_world_line(p_in, p_out, rim_c, lw * 0.6)
+		# Remaining countdown boundary is divided into black comic ticks.
+		for k in range(12):
+			var ta := a_start + float(k) * TAU / 12.0
+			_arc(wp, rad, ta + 0.06, ta + 0.40, 3, ink, lw)
+			var d := Vector2.from_angle(ta)
+			_world_line(wp + d * (rad * 0.90), wp + d * (rad * 1.10), ink, lw + 1.0)
 
-		# Urgent center warning spark star growing sharper right before detonation
-		var sr := maxf(6.0, (10.0 + 9.0 * prog) * ws)
-		_b_star_screen(sp, sr + 2.4, (sr + 2.4) * 0.28, 4, prog * 4.0, ink)
-		_b_star_screen(sp, sr, sr * 0.22, 4, prog * 4.0, C_WHITE if flash_white else C_CRIMSON)
+		if prog > 0.001:
+			var segs := maxi(2, int(ceil(prog * 36.0)))
+			var rim_pts := PackedVector2Array()
+			for i in range(segs + 1):
+				var a := lerpf(a_start, a_end, float(i) / float(segs))
+				rim_pts.append(wp + Vector2.from_angle(a) * rad)
+			_world_fan(wp, rim_pts, fill_c)
+			_world_polyline(rim_pts, ink, lw + 2.0)
+			_world_line(wp, wp + Vector2.from_angle(a_start) * rad, ink, lw + 1.5)
+			var tip := wp + Vector2.from_angle(a_end) * (rad * 1.08)
+			_world_line(wp, tip, ink, lw + 3.0)
+			_world_line(wp, tip, red if flash_white else Color(1.0, 1.0, 1.0, a_vis), maxf(1.5, lw * 0.55))
+
+		var sr := clampf((10.0 + 8.0 * prog) * ws, 6.0, 20.0)
+		_b_star_screen(sp, sr + 2.8, (sr + 2.8) * 0.30, 4, 0.0, ink)
+		_b_star_screen(sp, sr, sr * 0.24, 4, 0.0, C_CRIMSON if flash_white else C_WHITE)
 
 	# 6. hook_pulse: compact comic 4-point star flash + 2 short sharp trigger spikes (zero ground circle)
 	func _draw_semantic_hook_pulse(sp: Vector2, rad: float, t: float, base_col: Color, alpha: float, ws: float, wp: Vector2) -> void:

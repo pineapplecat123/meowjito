@@ -1548,8 +1548,16 @@ func _step_entities(delta: float, enemies: Array) -> void:
 		if bool(ent["alive"]):
 			kept.append(ent)
 		else:
+			_clear_entity_fuse_fx(ent)
 			_free_entity_node(ent)
 	_entities = kept
+
+
+func _clear_entity_fuse_fx(ent: Dictionary) -> void:
+	var fuse_fx: Variant = ent.get("delayed_detonate_fx", null)
+	if typeof(fuse_fx) == TYPE_DICTIONARY and not (fuse_fx as Dictionary).is_empty():
+		_fx_list.erase(fuse_fx)
+		ent.erase("delayed_detonate_fx")
 
 
 func _step_entity_motion(ent: Dictionary, delta: float, enemies: Array) -> void:
@@ -1791,17 +1799,18 @@ func _step_entity_components(ent: Dictionary, delta: float, enemies: Array) -> v
 					var dd_r := float(p.get("radius", 150.0))
 					var dd_fx: Variant = ent.get("delayed_detonate_fx", null)
 					if typeof(dd_fx) != TYPE_DICTIONARY or not _fx_list.has(dd_fx):
-						dd_fx = _add_fx("delayed_detonate", pos, pos, dd_r * 0.62, Color.html("#FF1A38"), fuse_total + 0.15, 3.6)
+						dd_fx = _add_fx("delayed_detonate", pos, pos, maxf(140.0, dd_r), Color.html("#FF1A38"), fuse_total + 0.15, 3.6)
 						ent["delayed_detonate_fx"] = dd_fx
 					if typeof(dd_fx) == TYPE_DICTIONARY and not (dd_fx as Dictionary).is_empty():
 						(dd_fx as Dictionary)["pos"] = pos
 						(dd_fx as Dictionary)["pos2"] = pos
 						(dd_fx as Dictionary)["progress"] = urgency
-						(dd_fx as Dictionary)["age"] = urgency * float((dd_fx as Dictionary)["life"]) * 0.92
+						(dd_fx as Dictionary)["age"] = 0.0
+						(dd_fx as Dictionary)["fuse_duration"] = fuse_total
 					if float(ent["bomb_timer"]) <= 0.0:
 						ent["bomb_exploded"] = true
 						if typeof(dd_fx) == TYPE_DICTIONARY and not (dd_fx as Dictionary).is_empty():
-							(dd_fx as Dictionary)["age"] = float((dd_fx as Dictionary)["life"])
+							_fx_list.erase(dd_fx)
 						_emit_effect_hit(pos, LiquidFxProfile.FX_BOMB, null)
 						_add_fx("slam_wave", pos, pos, dd_r, Color.html("#FF1A38"), 0.40, 5.0)
 						_trigger_aoe_damage(pos, dd_r, float(p.get("damage", 58.0)) * pm, 340.0, Color.html("#FF1A38"), ent, enemies, false)
@@ -2464,12 +2473,16 @@ func _step_enemy_states(delta: float, enemies: Array) -> void:
 						var dd_r_e := float(cp.get("radius", 150.0))
 						var dd_efx: Variant = cdict.get("dd_fx", null)
 						if typeof(dd_efx) != TYPE_DICTIONARY or not _fx_list.has(dd_efx):
-							dd_efx = _add_fx("delayed_detonate", host_pos, host_pos, dd_r_e * 0.62, Color.html("#FF1A38"), 3.2, 3.6)
+							dd_efx = _add_fx("delayed_detonate", host_pos, host_pos, maxf(140.0, dd_r_e), Color.html("#FF1A38"), 3.2, 3.6)
 							cdict["dd_fx"] = dd_efx
 						if typeof(dd_efx) == TYPE_DICTIONARY and not (dd_efx as Dictionary).is_empty():
 							(dd_efx as Dictionary)["pos"] = host_pos
 							(dd_efx as Dictionary)["progress"] = dd_prog
+							(dd_efx as Dictionary)["fuse_duration"] = 3.0
+							(dd_efx as Dictionary)["age"] = 0.0
 						if life <= 0.0:
+							if typeof(dd_efx) == TYPE_DICTIONARY and not (dd_efx as Dictionary).is_empty():
+								_fx_list.erase(dd_efx)
 							_emit_effect_hit(host_pos, LiquidFxProfile.FX_BOMB, null)
 							_add_fx("slam_wave", host_pos, host_pos, dd_r_e, Color.html("#FF1A38"), 0.40, 5.0)
 							_trigger_aoe_damage(host_pos, dd_r_e, float(cp.get("damage", 58.0)) * pm, 280.0, Color.html("#FF1A38"), {}, enemies, false)
@@ -2771,7 +2784,12 @@ func _add_fx(kind: String, pos: Vector2, pos2: Vector2, radius: float, color: Co
 	var max_fx := tier_fx if _vfx_lod_level == 0 else (maxi(6, int(round(float(tier_fx) * 0.75))) if _vfx_lod_level == 1 else maxi(5, tier_fx / 2))
 	max_fx = mini(max_fx, tier_fx)
 	while _fx_list.size() >= max_fx:
-		_fx_list.pop_front()
+		var evict := 0
+		for ei in range(_fx_list.size()):
+			if str(_fx_list[ei].get("kind", "")) != "delayed_detonate":
+				evict = ei
+				break
+		_fx_list.remove_at(evict)
 	var entry := {
 		"kind": kind,
 		"pos": pos,

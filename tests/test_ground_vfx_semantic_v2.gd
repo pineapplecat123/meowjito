@@ -163,3 +163,35 @@ func test_zero_antialiased_true_in_modified_vfx_scripts() -> void:
 		var bad_rx := RegEx.new()
 		bad_rx.compile("draw_(line|polyline|arc)\\([^\\n]*,\\s*true\\s*\\)")
 		assert_null(bad_rx.search(txt), "no antialiased=true in %s" % p)
+
+func test_delayed_fuse_survives_fx_pressure_and_clears_on_detonation() -> void:
+	var run := _make_run()
+	run._player.global_position = Vector2.ZERO
+	var enemy := _spawn_enemy(run, Vector2(400.0, -160.0))
+	var eng: Node = run.if_engine
+	var cards: Array[String] = ["dmg_delayed_detonate"]
+	var enemies: Array = [enemy]
+	var center := Vector2(0.0, -160.0)
+	var bomb: Dictionary = eng._spawn_carrier("car_static", center, -PI * 0.5, 0, [], cards, enemies)
+	assert_false(bomb.is_empty())
+	eng._attach_card_to_target({"type": "entity", "ref": bomb}, "dmg_delayed_detonate", 1.0, bomb, enemies, 0)
+	bomb["pos"] = center
+	bomb["vel"] = Vector2.ZERO
+	bomb["bomb_timer"] = 1.7
+	bomb["bomb_fuse_total"] = 1.7
+	bomb["lifetime"] = 5.0
+	eng._cast_timer = 999.0
+	_step(run, 1)
+	var fuse: Dictionary = bomb.get("delayed_detonate_fx", {})
+	assert_false(fuse.is_empty(), "delayed bomb creates a ground fuse")
+	assert_gte(float(fuse.get("radius", 0.0)), 140.0)
+	for i in range(30):
+		eng._add_fx("beam", center, center + Vector2(20, 0), 4.0, Color.WHITE, 0.1, 2.0)
+	assert_true(eng._fx_list.has(fuse), "later effects must not evict an active fuse warning")
+	_step(run, 60)
+	assert_false(bool(bomb["bomb_exploded"]))
+	assert_gt(float(fuse.get("progress", 0.0)), 0.5)
+	assert_lt(float(fuse.get("progress", 0.0)), 0.75)
+	_step(run, 45)
+	assert_true(bool(bomb["bomb_exploded"]), "bomb detonates when fuse completes")
+	assert_false(eng._fx_list.has(fuse), "fuse warning is removed at detonation")
