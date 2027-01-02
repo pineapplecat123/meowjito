@@ -263,6 +263,7 @@ func setup(item_or_id: Variant, mode: String = "slot", catalog: InfiniteFirepowe
 	if size.x <= 0.0 or size.y <= 0.0 or not is_inside_tree():
 		size = custom_minimum_size
 	_apply_visual_state()
+	_sync_material()
 
 
 func _palette_for(d: Dictionary) -> String:
@@ -331,6 +332,7 @@ func _theme_accent() -> Color:
 func refresh_skin() -> void:
 	accent_color = _theme_accent()
 	_apply_visual_state()
+	_sync_material()
 	queue_redraw()
 
 
@@ -435,6 +437,10 @@ func _apply_visual_state() -> void:
 	z_index = 4 if (_pop_t >= 0.0 or _pulse_t >= 0.0) else (2 if kind == "burst" else 0)
 	if _mat != null:
 		_mat.set_shader_parameter("flash", _flash)
+		_mat.set_shader_parameter("pulse", 0.0 if _uses_lockon_activate() else _pulse)
+		_mat.set_shader_parameter("pulse_color", _pulse_tint)
+		_mat.set_shader_parameter("sweep", _sweep_t / _sweep_duration if _sweep_t >= 0.0 else -1.0)
+		_mat.set_shader_parameter("sweep_color", _sweep_color)
 	queue_redraw()
 	if _bg:
 		_bg.queue_redraw()
