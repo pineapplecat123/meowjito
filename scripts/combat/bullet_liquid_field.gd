@@ -133,6 +133,11 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	_sync_field(delta)
+	if _pstage != null and is_instance_valid(_pstage) and _pstage.has_method("current_shake_px") and float(_pstage.call("current_shake_px")) > 0.01:
+		if _fx_batch_ov != null and is_instance_valid(_fx_batch_ov):
+			_fx_batch_ov.queue_redraw()
+		if _ov_fx != null and is_instance_valid(_ov_fx):
+			_ov_fx.queue_redraw()
 	_update_perspective_overlay()
 
 
@@ -4264,6 +4269,10 @@ func spawn_enemy_hit_fx(world_pos: Vector2, fx_flags: int, bullet_dir: Vector2 =
 		_ensure_fx_batch_overlay().spawn_hit_fx(world_pos, masked, d, 1.0)
 		if (masked & FxBatchLayer.FX_BOMB) != 0 and _pstage != null and is_instance_valid(_pstage) and _pstage.has_method("trigger_bomb_shake"):
 			_pstage.call("trigger_bomb_shake", 1.0)
+			if _fx_batch_ov != null and is_instance_valid(_fx_batch_ov):
+				_fx_batch_ov.queue_redraw()
+			if _ov_fx != null and is_instance_valid(_ov_fx):
+				_ov_fx.queue_redraw()
 		return
 	_ensure_fx_batch_2d().spawn_hit_fx(to_local(world_pos), masked, d, 1.0)
 

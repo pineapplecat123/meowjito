@@ -1374,7 +1374,12 @@ var _hitstop_count: int = 0
 
 
 func current_shake_px() -> float:
-	return _shake_px
+	var bomb_px := _bomb_shake_amp_px * (_bomb_shake_timer / maxf(0.01, _bomb_shake_duration)) if _bomb_shake_timer > 0.0 else 0.0
+	return maxf(_shake_px, bomb_px)
+
+
+func current_shake_offset_3d() -> Vector3:
+	return _shake_offset_3d
 
 
 func current_camera_kick_px() -> Vector2:
@@ -1396,18 +1401,39 @@ func _trigger_camera_kick(dir: Vector2) -> void:
 	_cam_kick_offset_3d = Vector3(_cam_kick_2d.x * WORLD_SCALE, 0.0, _cam_kick_2d.y * WORLD_SCALE)
 
 
+const BOMB_SHAKE_PX := 34.0
+const BOMB_SHAKE_CHAIN_CAP_PX := 46.0
+const BOMB_SHAKE_DURATION := 0.26
+const BOMB_SHAKE_CD := 0.055
+
 var _bomb_shake_cd: float = 0.0
+var _bomb_shake_timer: float = 0.0
+var _bomb_shake_duration: float = BOMB_SHAKE_DURATION
+var _bomb_shake_amp_px: float = 0.0
+var _bomb_shake_kick_dir: Vector2 = Vector2.RIGHT
+var _bomb_shake_seed: int = 0
 
 
 func trigger_bomb_shake(strength: float = 1.0) -> void:
-	## Bomb detonation camera shake with rapid-chain throttle and anti-dizzy cap.
+	## Bomb detonation v4 camera shake: heavy frame-0 directional kick + crisp 0.26s high-freq decay,
+	## rapid-chain throttled & capped to prevent nausea, and immediately synced to Camera3D for 2D lockstep.
 	if _bomb_shake_cd > 0.0:
 		return
-	_bomb_shake_cd = 0.075
+	_bomb_shake_cd = BOMB_SHAKE_CD
 	var s := clampf(strength, 0.4, 1.5)
-	var target := EnemyMotionFx.SHAKE_BIG_PX * 1.12 * s
-	var cap := EnemyMotionFx.SHAKE_MAX_PX * 1.15
-	_shake_px = minf(cap, maxf(_shake_px, target))
+	var boost := BOMB_SHAKE_PX * s
+	if _bomb_shake_timer > 0.0:
+		_bomb_shake_amp_px = minf(BOMB_SHAKE_CHAIN_CAP_PX, maxf(_bomb_shake_amp_px * 0.72 + boost * 0.55, boost))
+	else:
+		_bomb_shake_amp_px = minf(BOMB_SHAKE_CHAIN_CAP_PX, boost)
+	_bomb_shake_duration = BOMB_SHAKE_DURATION
+	_bomb_shake_timer = _bomb_shake_duration
+	_bomb_shake_seed += 1
+	_bomb_shake_kick_dir = Vector2.from_angle(float(_bomb_shake_seed) * 2.39996 + 0.45)
+	var kick_mag := _bomb_shake_amp_px * WORLD_SCALE
+	_shake_offset_3d = Vector3(_bomb_shake_kick_dir.x * kick_mag, 0.0, _bomb_shake_kick_dir.y * kick_mag * 0.85)
+	_sync_camera_transform()
+	_refresh_cull_bounds()
 
 
 func _trigger_screen_shake(big: bool) -> void:
@@ -1454,7 +1480,26 @@ func _step_hitstop_and_shake(delta: float) -> float:
 	else:
 		_cam_kick_2d = Vector2.ZERO
 		_cam_kick_offset_3d = Vector3.ZERO
-	if _shake_px > 0.01:
+	if _bomb_shake_timer > 0.0:
+		_bomb_shake_timer = maxf(0.0, _bomb_shake_timer - delta)
+		var u := _bomb_shake_timer / maxf(0.01, _bomb_shake_duration)
+		var env := u * u
+		_shake_phase += delta * 92.0
+		var b_mag := _bomb_shake_amp_px * env * WORLD_SCALE
+		var kick_w := clampf((u - 0.72) / 0.28, 0.0, 1.0)
+		var osc := Vector2(sin(_shake_phase * 1.9 + float(_bomb_shake_seed)), cos(_shake_phase * 2.7 + float(_bomb_shake_seed) * 1.3) * 0.85)
+		var off_2d := _bomb_shake_kick_dir.lerp(osc, 1.0 - kick_w * 0.65) * b_mag
+		_shake_offset_3d = Vector3(off_2d.x, 0.0, off_2d.y)
+		if _shake_px > 0.01:
+			_shake_px = maxf(0.0, _shake_px - EnemyMotionFx.SHAKE_DECAY * delta)
+		else:
+			_shake_px = 0.0
+		if _bomb_shake_timer <= 0.0001:
+			_bomb_shake_timer = 0.0
+			_bomb_shake_amp_px = 0.0
+			if _shake_px <= 0.01:
+				_shake_offset_3d = Vector3.ZERO
+	elif _shake_px > 0.01:
 		_shake_phase += delta * 68.0
 		var mag := _shake_px * WORLD_SCALE
 		_shake_offset_3d = Vector3(sin(_shake_phase * 1.7) * mag, 0.0, cos(_shake_phase * 2.3) * mag * 0.7)

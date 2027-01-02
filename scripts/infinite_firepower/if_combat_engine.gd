@@ -2343,8 +2343,11 @@ func _trigger_capped_camera_shake(big: bool) -> void:
 		var p := run.get_parent()
 		if p != null and p.get("perspective_stage") != null:
 			var stage: Variant = p.get("perspective_stage")
-			if is_instance_valid(stage) and stage.has_method("_trigger_screen_shake"):
-				stage.call("_trigger_screen_shake", big)
+			if is_instance_valid(stage):
+				if big and stage.has_method("trigger_bomb_shake"):
+					stage.call("trigger_bomb_shake", 1.0)
+				elif stage.has_method("_trigger_screen_shake"):
+					stage.call("_trigger_screen_shake", big)
 
 
 func _trigger_chain_jump(origin: Vector2, jumps: int, max_range: float, damage: float, source: Dictionary, enemies: Array, exclude_enemy: Enemy = null) -> void:

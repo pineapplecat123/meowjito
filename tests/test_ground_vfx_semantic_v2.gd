@@ -195,3 +195,62 @@ func test_delayed_fuse_survives_fx_pressure_and_clears_on_detonation() -> void:
 	_step(run, 45)
 	assert_true(bool(bomb["bomb_exploded"]), "bomb detonates when fuse completes")
 	assert_false(eng._fx_list.has(fuse), "fuse warning is removed at detonation")
+
+
+func test_bomb_v4_scale_smoke_debris_and_single_draw_call() -> void:
+	var layer := FxBatch.new()
+	add_child_autofree(layer)
+	layer.spawn_hit_fx(Vector2(240.0, 260.0), FxBatch.FX_BOMB, Vector2.RIGHT, 1.0)
+	var scorches: Array = layer.get("_scorch_marks")
+	assert_eq(scorches.size(), 1, "bomb v4 spawns enlarged scorch crater")
+	assert_gte(float((scorches[0] as Dictionary).get("radius", 0.0)), 44.0, "bomb v4 crater radius scaled ~1.8x")
+	# Impact frame (age=0.02)
+	layer.step_pools(0.02)
+	layer._draw()
+	assert_eq(layer.last_draw_call_estimate, 1, "bomb v4 impact frame stays 1 draw call")
+	var impact_tris := layer.last_tri_count
+	assert_gt(impact_tris, 80, "bomb v4 impact frame generates rich jagged geometry")
+	# Mid-blast: blast clouds + billowing comic smoke puffs + flying parabolic debris (age=0.32)
+	layer.step_pools(0.30)
+	layer._draw()
+	assert_eq(layer.last_draw_call_estimate, 1, "bomb v4 mid-blast smoke+debris stays 1 draw call")
+	assert_gt(layer.last_tri_count, 160, "bomb v4 mid-blast batches smoke puffs + flying debris shards")
+	# Late smoke billow & debris settle (age=0.72)
+	layer.step_pools(0.40)
+	layer._draw()
+	assert_eq(layer.last_draw_call_estimate, 1, "bomb v4 late smoke settle stays 1 draw call")
+	assert_gt(layer.last_tri_count, 80, "bomb v4 smoke & debris persist smoothly into late lifetime")
+
+
+func test_bomb_v4_3d_2d_synced_shake_and_chain_cap() -> void:
+	var run := _make_run()
+	run._player.global_position = Vector2.ZERO
+	_step(run, 2)
+	var stage: PerspectiveStage3D = run.perspective_stage
+	assert_not_null(stage, "perspective stage exists")
+	var field: BulletLiquidField = run._bullets.get_node_or_null("LiquidField") as BulletLiquidField
+	assert_not_null(field, "liquid field exists")
+	var world_pt := Vector2(120.0, -40.0)
+	var before_proj: Dictionary = field._project_world_fx_point(world_pt)
+	var before_cam_pos: Vector3 = stage._camera_3d.global_position
+	# Trigger bomb v4 shake: immediate frame-0 kick + 3D/2D projection lockstep
+	stage.trigger_bomb_shake(1.0)
+	assert_gte(stage.current_shake_px(), 30.0, "bomb v4 shake amplitude is punchy (>=30px)")
+	assert_gt(stage.current_shake_offset_3d().length(), 0.05, "frame-0 3D shake offset applied immediately")
+	var after_cam_pos: Vector3 = stage._camera_3d.global_position
+	assert_gt(after_cam_pos.distance_to(before_cam_pos), 0.05, "3D camera immediately moved on frame 0")
+	if bool(before_proj.get("ok", false)):
+		var after_proj: Dictionary = field._project_world_fx_point(world_pt)
+		assert_true(bool(after_proj.get("ok", false)), "2D overlay projection valid during shake")
+		var scr_delta: float = (after_proj["screen"] as Vector2).distance_to(before_proj["screen"] as Vector2)
+		assert_gt(scr_delta, 4.0, "2D world-to-screen projection shifts in exact lockstep with 3D camera shake")
+	# 5-bomb rapid chain respects cooldown & anti-dizzy cap
+	for _i in range(5):
+		stage._step_hitstop_and_shake(0.06)
+		stage.trigger_bomb_shake(1.0)
+	assert_lte(stage.current_shake_px(), stage.BOMB_SHAKE_CHAIN_CAP_PX + 0.01, "5-bomb chain stays within anti-dizzy cap")
+	# Clean crisp decay within 0.30s
+	for _j in range(18):
+		stage._step_hitstop_and_shake(0.02)
+	assert_almost_eq(stage.current_shake_px(), 0.0, 0.05, "bomb v4 shake decays crisply to zero within 0.30s")
+	assert_almost_eq(stage.current_shake_offset_3d().length(), 0.0, 0.001, "3D shake offset resets cleanly to zero")
