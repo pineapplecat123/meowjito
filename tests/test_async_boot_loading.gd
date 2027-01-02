@@ -36,7 +36,9 @@ func test_entry_scene_and_main_script_have_no_heavy_sync_preloads() -> void:
 	assert_false(gd_text.contains("PerspectiveStage3D"), "main.gd 不应有 PerspectiveStage3D 编译期类名强引用")
 	assert_true(gd_text.contains("load_threaded_request"), "main.gd 应使用 ResourceLoader.load_threaded_request 后台加载")
 	assert_true(gd_text.contains("load_threaded_get_status"), "main.gd 应逐帧轮询 load_threaded_get_status")
-	assert_true(gd_text.contains("BootLoadingOverlay"), "main.gd 应仅挂载轻量 BootLoadingOverlay")
+	assert_false(gd_text.contains("BootLoadingOverlay."), "main.gd 不应有 BootLoadingOverlay 编译期类名强引用")
+	assert_false(gd_text.contains(": BootLoadingOverlay"), "main.gd 不应将 boot_loader 硬类型为 BootLoadingOverlay")
+	assert_true(gd_text.contains("boot_loading_overlay.gd"), "main.gd 应动态加载 boot_loading_overlay.gd 以支持热更")
 
 
 func test_boot_loading_overlay_delta_clamp_prevents_single_hitch_skipping_showcase() -> void:
@@ -92,6 +94,7 @@ func test_async_boot_renders_smooth_overlay_animation_and_respects_min_showcase(
 	assert_eq(str(main.get("boot_stage")), "completed", "启动阶段应最终到达 completed")
 	assert_true(seen_stages.has("overlay_intro"), "应经历 overlay_intro 阶段")
 	assert_true(seen_stages.has("mount_patch"), "应经历 mount_patch 阶段")
+	assert_lt(seen_stages.find("mount_patch"), seen_stages.find("overlay_intro"), "应先挂载本地热更包再动态实例化加载页")
 	assert_true(seen_stages.has("preload_resources"), "应经历 preload_resources 阶段")
 	assert_true(seen_stages.has("instantiate_slices"), "应经历 instantiate_slices 阶段")
 	assert_true(seen_stages.has("warmup_render"), "应经历 warmup_render 阶段")

@@ -9,6 +9,7 @@ signal boot_stage_changed(stage: String)
 signal boot_completed
 
 const HOT_PATCHER_SCRIPT_PATH := "res://scripts/core/hot_patcher.gd"
+const BOOT_OVERLAY_SCRIPT_PATH := "res://scripts/ui/boot_loading_overlay.gd"
 const COMBAT_RUN_SCRIPT_PATH := "res://scripts/combat/combat_run.gd"
 const PRELOAD_RESOURCE_PATHS: PackedStringArray = [
 	"res://assets/fonts/NotoSansSC-UI.ttf",
@@ -37,7 +38,7 @@ static var min_showcase_seconds_override: float = -1.0
 
 var boot_ready: bool = false
 var boot_stage: String = "init"
-var boot_loader: BootLoadingOverlay = null
+var boot_loader: CanvasLayer = null
 var combat_run: Node = null
 var hot_patcher: Node = null
 var _preloaded_resources: Array[Resource] = []
@@ -94,22 +95,23 @@ func _boot_sync_headless() -> void:
 
 
 func _start_async_boot() -> void:
-	# 阶段 1：极轻入口秒出 -20° 95 图标滚动墙，先稳定跑出若干流畅帧
-	_set_stage("overlay_intro")
-	boot_loader = BootLoadingOverlay.new()
-	add_child(boot_loader)
-	for _i in range(INTRO_SMOOTH_FRAMES):
-		await get_tree().process_frame
-		if not _is_alive():
-			return
-
-	# 阶段 2A：异步加载 HotPatcher 并挂载本地有效热更包（确保后续加载优先命中热更覆盖资源）
+	# 阶段 0：先同步挂载本地有效热更包（仅数毫秒），确保 BootLoadingOverlay 及后续资源优先命中热更覆盖
 	_set_stage("mount_patch")
-	var hp_script := await _load_resource_async(HOT_PATCHER_SCRIPT_PATH) as Script
-	if not _is_alive():
-		return
+	var hp_script := ResourceLoader.load(HOT_PATCHER_SCRIPT_PATH) as Script
+	var patch_mounted := false
 	if hp_script != null and hp_script.call("is_hot_patch_platform"):
-		hp_script.call("mount_local_patch_if_valid")
+		patch_mounted = bool(hp_script.call("mount_local_patch_if_valid"))
+		if patch_mounted:
+			hp_script = ResourceLoader.load(HOT_PATCHER_SCRIPT_PATH, "", ResourceLoader.CACHE_MODE_REPLACE) as Script
+
+	# 阶段 1：动态加载 BootLoadingOverlay（无编译期强引用，可吃热更）并秒出 -20° 95 图标滚动墙
+	_set_stage("overlay_intro")
+	var overlay_cache_mode := ResourceLoader.CACHE_MODE_REPLACE if patch_mounted else ResourceLoader.CACHE_MODE_REUSE
+	var overlay_script := ResourceLoader.load(BOOT_OVERLAY_SCRIPT_PATH, "", overlay_cache_mode) as Script
+	if overlay_script != null:
+		boot_loader = overlay_script.new() as CanvasLayer
+		add_child(boot_loader)
+	for _i in range(INTRO_SMOOTH_FRAMES):
 		await get_tree().process_frame
 		if not _is_alive():
 			return
@@ -149,7 +151,7 @@ func _start_async_boot() -> void:
 	# 阶段 3：最短丝滑展示时长兜底，避免快设备一闪而过看不到滚动动效
 	_set_stage("showcase_hold")
 	var min_sec := _effective_min_showcase_seconds()
-	while is_instance_valid(boot_loader) and boot_loader.get_elapsed_time() < min_sec:
+	while is_instance_valid(boot_loader) and float(boot_loader.call("get_elapsed_time")) < min_sec:
 		await get_tree().process_frame
 		if not _is_alive():
 			return
@@ -163,9 +165,9 @@ func _start_async_boot() -> void:
 
 	if is_instance_valid(boot_loader):
 		var loader_ref := boot_loader
-		loader_ref.dismiss()
+		loader_ref.call("dismiss")
 		if loader_ref.is_inside_tree():
-			await loader_ref.dismissed
+			await Signal(loader_ref, "dismissed")
 			if not _is_alive():
 				return
 
