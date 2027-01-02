@@ -90,6 +90,7 @@ var _env: Environment
 var _ground_mesh: MeshInstance3D
 var _ground_mat: StandardMaterial3D
 var _ground_fx_mesh: GroundFxMesh3D
+var _bomb_explosion_3d: BombExplosion3D
 var _floor_tex_3d: Texture2D
 ## 模拟云关闭时铺在地面上的 4 张四方连续云彩贴图（同边缘，按格子哈希随机混铺）。
 var _cloud_tile_mat: ShaderMaterial
@@ -331,6 +332,21 @@ func clear_ground_fx() -> void:
 		_ground_fx_mesh.clear_ground_fx()
 
 
+func bomb_explosion_3d() -> BombExplosion3D:
+	return _bomb_explosion_3d
+
+
+func spawn_bomb_explosion_3d(world_pos: Vector2, scale_mul: float = 1.0, seed_i: int = -1) -> int:
+	if _bomb_explosion_3d == null or not is_instance_valid(_bomb_explosion_3d):
+		return -1
+	return _bomb_explosion_3d.spawn_explosion(world_pos, scale_mul, seed_i)
+
+
+func clear_bomb_explosions_3d() -> void:
+	if _bomb_explosion_3d != null and is_instance_valid(_bomb_explosion_3d):
+		_bomb_explosion_3d.clear_all()
+
+
 func active_3d_clouds() -> Array:
 	var out: Array = []
 	for key in _cloud_active.keys():
@@ -457,6 +473,8 @@ func _build_ground() -> void:
 	_world_root.add_child(_ground_mesh)
 	_ground_fx_mesh = GroundFxMesh3D.new()
 	_world_root.add_child(_ground_fx_mesh)
+	_bomb_explosion_3d = BombExplosion3D.new()
+	_world_root.add_child(_bomb_explosion_3d)
 
 
 func _exit_tree() -> void:
@@ -684,6 +702,8 @@ func _process(delta: float) -> void:
 	_rebuild_camp_visuals(false)
 	_sync_player(delta)
 	_anim_time += sim_delta
+	if _bomb_explosion_3d != null and is_instance_valid(_bomb_explosion_3d):
+		_bomb_explosion_3d.step(sim_delta)
 	_ensure_death_watch_container()
 	_sync_enemies(sim_delta)
 	_step_death_fx(sim_delta)

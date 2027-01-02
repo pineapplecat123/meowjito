@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Bake 512x512 RGBA bomb_scorch_decal.png: asymmetric organic soft-feathered charred soot
-smudge (#1E1D1C deep charcoal centre -> soft feathered soot lobes -> alpha 0) with subtle
-ordered Bayer dither stipple. No hard border, no cracks."""
+"""Bake 128x128 RGBA pixel-art Ordered Bayer Dither bomb_scorch_decal.png:
+Asymmetric organic charred soot smudge matching the cat's pixel-dither foot shadow.
+- Deep charcoal center (#221E1B) -> dithered mid soot (#36312C / #4E4842) -> Bayer dithered edge -> alpha 0.
+- Crisp Nearest-neighbor pixel aesthetic, ZERO hard border, ZERO cracks."""
 import os
 import numpy as np
 from PIL import Image
 
-N = 512
+N = 128
 lin = np.linspace(-1.0, 1.0, N, dtype=np.float32)
 XX, YY = np.meshgrid(lin, lin)
 PX = np.arange(N)
@@ -27,75 +28,97 @@ def value_noise(x, y, freq, seed):
     iy = np.floor(fy).astype(np.int32)
     tx = fx - ix
     ty = fy - iy
-    ux = tx * tx * tx * (tx * (tx * 6.0 - 15.0) + 10.0)
-    uy = ty * ty * ty * (ty * (ty * 6.0 - 15.0) + 10.0)
-    v00 = _hash2(ix, iy, seed); v10 = _hash2(ix + 1, iy, seed)
-    v01 = _hash2(ix, iy + 1, seed); v11 = _hash2(ix + 1, iy + 1, seed)
+    ux = tx * tx * (3.0 - 2.0 * tx)
+    uy = ty * ty * (3.0 - 2.0 * ty)
+    v00 = _hash2(ix, iy, seed)
+    v10 = _hash2(ix + 1, iy, seed)
+    v01 = _hash2(ix, iy + 1, seed)
+    v11 = _hash2(ix + 1, iy + 1, seed)
     return (v00 * (1 - ux) + v10 * ux) * (1 - uy) + (v01 * (1 - ux) + v11 * ux) * uy
 
 
 def fbm(x, y, f, oct, seed):
-    v = np.zeros_like(x); a = 0.5; fr = f; n = 0.0
+    v = np.zeros_like(x)
+    a = 0.5
+    fr = f
+    n = 0.0
     for o in range(oct):
-        v += a * value_noise(x, y, fr, seed + o * 97); n += a; a *= 0.5; fr *= 2.03
+        v += a * value_noise(x, y, fr, seed + o * 97)
+        n += a
+        a *= 0.5
+        fr *= 2.03
     return v / n
 
 
 def ss(a, b, x):
-    t = np.clip((x - a) / (b - a), 0, 1)
-    return t * t * (3 - 2 * t)
+    t = np.clip((x - a) / (b - a), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
 
 
-B8 = np.array([[0,32,8,40,2,34,10,42],[48,16,56,24,50,18,58,26],[12,44,4,36,14,46,6,38],[60,28,52,20,62,30,54,22],
-               [3,35,11,43,1,33,9,41],[51,19,59,27,49,17,57,25],[15,47,7,39,13,45,5,37],[63,31,55,23,61,29,53,21]], dtype=np.float32)
+# 8x8 Bayer ordered dither matrix
+B8 = np.array([
+    [0, 32, 8, 40, 2, 34, 10, 42],
+    [48, 16, 56, 24, 50, 18, 58, 26],
+    [12, 44, 4, 36, 14, 46, 6, 38],
+    [60, 28, 52, 20, 62, 30, 54, 22],
+    [3, 35, 11, 43, 1, 33, 9, 41],
+    [51, 19, 59, 27, 49, 17, 57, 25],
+    [15, 47, 7, 39, 13, 45, 5, 37],
+    [63, 31, 55, 23, 61, 29, 53, 21],
+], dtype=np.float32)
 BAYER = (B8[PYY % 8, PXX % 8] + 0.5) / 64.0
 
-# asymmetric lobes: (cx, cy, rx, ry, weight)
+# Asymmetric organic soot lobes
 LOBES = [
-    (-0.05, 0.02, 0.46, 0.40, 1.00),
-    (0.26, -0.12, 0.30, 0.26, 0.86),
-    (-0.30, 0.16, 0.27, 0.22, 0.80),
-    (0.10, 0.28, 0.30, 0.20, 0.74),
-    (-0.18, -0.28, 0.24, 0.20, 0.70),
-    (0.40, 0.18, 0.16, 0.13, 0.55),
-    (-0.44, -0.12, 0.14, 0.12, 0.50),
-    (0.02, -0.42, 0.15, 0.11, 0.48),
+    (-0.04, 0.03, 0.44, 0.38, 1.00),
+    (0.26, -0.11, 0.29, 0.24, 0.86),
+    (-0.29, 0.15, 0.26, 0.22, 0.82),
+    (0.09, 0.27, 0.28, 0.20, 0.74),
+    (-0.18, -0.26, 0.24, 0.19, 0.70),
+    (0.39, 0.17, 0.16, 0.13, 0.54),
+    (-0.42, -0.10, 0.14, 0.12, 0.48),
+    (0.03, -0.40, 0.15, 0.11, 0.46),
 ]
 
-wx = (fbm(XX, YY, 2.2, 4, 17) - 0.5) * 0.30
-wy = (fbm(XX, YY, 2.2, 4, 53) - 0.5) * 0.30
+wx = (fbm(XX, YY, 2.3, 3, 17) - 0.5) * 0.28
+wy = (fbm(XX, YY, 2.3, 3, 53) - 0.5) * 0.28
 nx = XX + wx
 ny = YY + wy
+
 field = np.zeros_like(XX)
 for cx, cy, rx, ry, w in LOBES:
-    d = np.sqrt(((nx - cx) / rx) ** 2 + ((ny - cy) / ry) ** 2)
-    field = np.maximum(field, np.clip(1.0 - d, 0.0, 1.0) * w)
-grain = fbm(nx, ny, 6.0, 4, 91)
-field = field + (grain - 0.5) * 0.22 * np.clip(field / 0.3, 0, 1)
-edge = np.clip((0.97 - np.maximum(np.abs(XX), np.abs(YY))) / 0.05, 0, 1)
-field *= edge
+    d2 = ((nx - cx) / rx) ** 2 + ((ny - cy) / ry) ** 2
+    field = np.maximum(field, w * np.exp(-d2 * 1.45))
 
-alpha = ss(0.02, 0.78, field) * 0.86
-# subtle dither stipple on the feathered fringe and mid tones
-levels = 9.0
-q = np.clip(np.floor(alpha * levels + BAYER) / levels, 0, 1)
-w = 0.55 * (1 - ss(0.70, 0.86, alpha)) * ss(0.02, 0.10, alpha)
-alpha = alpha * (1 - w) + q * w
-alpha = np.where(alpha < 0.03, 0.0, alpha)
+# Add subtle mottled soot texture and clean circular outer fade
+mottle = fbm(XX, YY, 5.0, 3, 131)
+r_dist = np.sqrt(XX * XX + YY * YY)
+outer_mask = 1.0 - ss(0.70, 0.96, r_dist)
+density = np.clip(field * (0.82 + 0.32 * mottle) * outer_mask, 0.0, 1.0)
 
-# colour: deep charcoal centre, slightly lighter warm soot toward fringe
-core = ss(0.25, 0.85, field)
-c_deep = np.array([0x1E, 0x1D, 0x1C], dtype=np.float32)
-c_soft = np.array([0x3A, 0x36, 0x33], dtype=np.float32)
-rgb = c_soft[None, None, :] * (1 - core[..., None]) + c_deep[None, None, :] * core[..., None]
+# Ordered Bayer dither quantization -> crisp pixel-art stippled soot!
+# Core (>0.62): solid deep charcoal; mid (0.28..0.62): dithered soot; outer (0.06..0.28): sparse stipple
+keep = density > (BAYER * 0.72 + 0.05)
 
-out = np.zeros((N, N, 4), dtype=np.uint8)
-out[..., :3] = np.clip(rgb, 0, 255).astype(np.uint8)
-out[..., 3] = np.clip(alpha * 255 + 0.5, 0, 255).astype(np.uint8)
-root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-path = os.path.join(root, "assets", "vfx", "bomb_scorch_decal.png")
-Image.fromarray(out, "RGBA").save(path, optimize=True)
-bg = Image.new("RGBA", (N, N), (234, 232, 228, 255))
-bg.alpha_composite(Image.fromarray(out, "RGBA"))
-bg.convert("RGB").save("/workspace/bomb-v6-work/scorch_preview.png")
-print("saved", path, os.path.getsize(path), "alpha max", out[..., 3].max())
+# 3 stepped pixel charcoal tones (warm dark ash/soot, matches cat shadow)
+R = np.zeros((N, N), dtype=np.uint8)
+G = np.zeros((N, N), dtype=np.uint8)
+B = np.zeros((N, N), dtype=np.uint8)
+A = np.zeros((N, N), dtype=np.uint8)
+
+core_mask = keep & (density > 0.56)
+mid_mask = keep & (density > 0.30) & (~core_mask)
+edge_mask = keep & (~core_mask) & (~mid_mask)
+
+R[core_mask], G[core_mask], B[core_mask], A[core_mask] = 32, 29, 27, 200
+R[mid_mask], G[mid_mask], B[mid_mask], A[mid_mask] = 52, 48, 44, 162
+R[edge_mask], G[edge_mask], B[edge_mask], A[edge_mask] = 74, 69, 64, 122
+
+# Guarantee outer border stays strictly transparent
+A[0, :] = 0; A[-1, :] = 0; A[:, 0] = 0; A[:, -1] = 0
+
+rgba = np.stack([R, G, B, A], axis=-1)
+out_path = os.path.join(os.path.dirname(__file__), "..", "assets", "vfx", "bomb_scorch_decal.png")
+out_path = os.path.abspath(out_path)
+Image.fromarray(rgba, mode="RGBA").save(out_path)
+print(f"Wrote pixel-dither scorch decal: {out_path} ({N}x{N}, nonzero px={int((A > 0).sum())})")

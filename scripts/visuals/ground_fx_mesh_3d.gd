@@ -88,6 +88,7 @@ func _init() -> void:
 	_scorch_mat.no_depth_test = false
 	_scorch_mat.render_priority = GROUND_RENDER_PRIORITY
 	_scorch_mat.albedo_texture = SCORCH_DECAL_TEX
+	_scorch_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	_scorch_mesh_node.material_override = _scorch_mat
 	_scorch_mesh_node.visible = false
 	add_child(_scorch_mesh_node)

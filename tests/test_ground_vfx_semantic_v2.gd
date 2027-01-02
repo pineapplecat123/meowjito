@@ -360,15 +360,16 @@ func test_aerial_fx_stay_on_layer2_above_characters() -> void:
 	assert_eq(gm.last_scorch_count, 1, "bomb scorch IS routed to 3D ground scorch decal mesh")
 	assert_eq(gm.last_scorch_decal_count, 1, "bomb scorch renders 1 soot decal quad on 3D ground")
 	assert_eq(int(ov_fx.get("last_draw_call_estimate")), 1, "aerial hook_pulse remains on layer 2 EngineFxOverlay")
-	assert_eq(fx_batch.last_flipbook_count, 1, "aerial bomb v5 flipbook renders on layer 2")
-	assert_gt(fx_batch.last_tri_count, 20, "aerial bomb v5 2-bounce debris renders on layer 2")
+	assert_true(fx_batch.bombs_routed_to_3d, "3D stage routes bomb explosions to BombExplosion3D")
+	assert_eq(fx_batch.last_flipbook_count, 0, "layer 2 flipbook is skipped when BombExplosion3D is active")
+	assert_gt(fx_batch.last_tri_count, 8, "lightweight bouncing pixel sparks render cleanly")
 
 
 func test_bomb_scorch_uses_soft_soot_decal_and_no_crack_decal() -> void:
 	assert_true(ResourceLoader.exists("res://assets/vfx/bomb_scorch_decal.png"), "bomb_scorch_decal.png exists")
 	var img := (load("res://assets/vfx/bomb_scorch_decal.png") as Texture2D).get_image()
-	assert_eq(img.get_width(), 512, "soot decal is 512px wide")
-	assert_eq(img.get_height(), 512, "soot decal is 512px tall")
+	assert_eq(img.get_width(), 128, "pixel-dither soot decal is 128px wide")
+	assert_eq(img.get_height(), 128, "pixel-dither soot decal is 128px tall")
 	assert_lt(img.get_pixel(2, 2).a, 0.02, "soot decal corners are fully transparent (no hard border)")
 	var run := _make_run()
 	run._player.global_position = Vector2.ZERO
@@ -378,7 +379,8 @@ func test_bomb_scorch_uses_soft_soot_decal_and_no_crack_decal() -> void:
 	var smat: StandardMaterial3D = gm.scorch_decal_material()
 	assert_not_null(smat, "GroundScorchDecalMesh3D has StandardMaterial3D")
 	assert_eq(gm.scorch_decal_mesh().name, "GroundScorchDecalMesh3D")
-	assert_eq(smat.albedo_texture.resource_path, "res://assets/vfx/bomb_scorch_decal.png", "bomb scorch binds soft charred soot decal")
+	assert_eq(smat.albedo_texture.resource_path, "res://assets/vfx/bomb_scorch_decal.png", "bomb scorch binds pixel-dither charred soot decal")
+	assert_eq(smat.texture_filter, BaseMaterial3D.TEXTURE_FILTER_NEAREST, "soot decal uses Nearest filter matching cat shadow")
 	assert_eq(smat.render_priority, -2, "soot scorch render_priority -2 (under characters)")
 	assert_null(gm.get_node_or_null("GroundCrackDecalMesh3D"), "no GroundCrackDecalMesh3D child remains")
 	assert_eq(smat.depth_draw_mode, BaseMaterial3D.DEPTH_DRAW_DISABLED)
@@ -485,3 +487,42 @@ func test_stun_quake_emits_slam_wave_ripples_and_ground_mesh_is_visible() -> voi
 	var gm3: GroundFxMesh3D = run.perspective_stage.ground_fx_mesh()
 	assert_true(gm3.visible, "ground mesh parent visible so soot scorch child renders")
 	assert_true(gm3.scorch_decal_mesh().visible, "soot scorch decal mesh visible")
+
+
+func test_bomb_explosion_3d_procedural_pixel_multimesh_and_meteor_reuse() -> void:
+	var run := _make_run()
+	run._player.global_position = Vector2.ZERO
+	_step(run, 2)
+	var stage: PerspectiveStage3D = run.perspective_stage
+	var b3d: BombExplosion3D = stage.bomb_explosion_3d()
+	assert_not_null(b3d, "PerspectiveStage3D owns BombExplosion3D")
+	assert_true(b3d is MultiMeshInstance3D, "BombExplosion3D is a MultiMeshInstance3D (1 DC)")
+	assert_not_null(b3d.multimesh, "BombExplosion3D has a MultiMesh")
+	assert_true(b3d.multimesh.use_custom_data, "MultiMesh enables INSTANCE_CUSTOM for per-bomb seed/progress")
+	assert_gte(b3d.multimesh.instance_count, 32, "MultiMesh supports >= 32 simultaneous explosions")
+	var smat := b3d.material_override as ShaderMaterial
+	assert_not_null(smat, "BombExplosion3D uses ShaderMaterial")
+	assert_not_null(smat.shader, "procedural pixel bomb shader loaded cleanly")
+	assert_eq(smat.shader.resource_path, "res://shaders/bomb_procedural_pixel.gdshader")
+	assert_eq(smat.render_priority, 0, "BombExplosion3D shares character render_priority 0 for real 3D depth occlusion")
+
+	var lf: BulletLiquidField = run.if_engine.liquid_field as BulletLiquidField
+	assert_true(lf.bombs_routed_to_3d(), "BulletLiquidField routes FX_BOMB to 3D stage")
+	b3d.clear_all()
+	lf.spawn_enemy_hit_fx(Vector2(60.0, -40.0), FxBatch.FX_BOMB, Vector2.RIGHT, 1.0)
+	lf.spawn_enemy_hit_fx(Vector2(-60.0, 40.0), FxBatch.FX_BOMB, Vector2.LEFT, 1.0)
+	lf.spawn_enemy_hit_fx(Vector2(120.0, 0.0), FxBatch.FX_BOMB, Vector2.UP, 0.58)
+	assert_eq(b3d.active_count(), 3, "3 simultaneous explosions batched into BombExplosion3D")
+	assert_eq(b3d.last_draw_call_estimate(), 1, "all active explosions draw in 1 Draw Call")
+	var entries := b3d.active_entries()
+	assert_ne(int(entries[0]["seed_i"]), int(entries[1]["seed_i"]), "consecutive bombs get unique procedural seeds")
+	assert_almost_eq(float(entries[2]["scale"]), 0.58, 0.001, "fin_meteor_storm reuses BombExplosion3D at 0.58x scale")
+
+	var ov: BulletFxBatchLayer = lf.get_fx_batch_layer_overlay()
+	ov._draw()
+	assert_eq(ov.last_flipbook_count, 0, "layer 2 flipbook stays 0 when BombExplosion3D is active")
+
+	# Verify clean lifecycle completion
+	b3d.step(1.2)
+	assert_eq(b3d.active_count(), 0, "explosions expire cleanly after lifetime")
+	assert_false(b3d.visible, "BombExplosion3D hides itself when 0 active")

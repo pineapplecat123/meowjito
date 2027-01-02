@@ -160,6 +160,7 @@ const BOMB_V5_DEBRIS_BOUNCE_RESTITUTION: float = 0.38
 var last_tri_count: int = 0
 var last_flipbook_count: int = 0
 var scorch_marks_routed_to_3d: bool = false
+var bombs_routed_to_3d: bool = false
 var _bomb_flipbook_quads: Array[Dictionary] = []
 
 
@@ -466,16 +467,16 @@ func step_pools(dt: float) -> void:
 
 
 ## Spawn pooled enemy-hit elemental FX in this layer's local coordinate space.
-func spawn_hit_fx(pos: Vector2, fx_flags: int, bullet_dir: Vector2 = Vector2.RIGHT, scale_mul: float = 1.0) -> void:
+func spawn_hit_fx(pos: Vector2, fx_flags: int, bullet_dir: Vector2 = Vector2.RIGHT, scale_mul: float = 1.0) -> int:
 	var masked := fx_flags & HIT_FX_SUPPORTED_MASK
 	if masked == 0:
-		return
+		return -1
 	# Deduplicate near-identical spawns within 0.04s so engine + splash fallback never double-spawn.
 	for h_var in _hit_fx:
 		var h: Dictionary = h_var
 		if float(h["age"]) < 0.04 and (int(h["flags"]) & masked) == masked:
 			if (h["pos"] as Vector2).distance_squared_to(pos) < 400.0:
-				return
+				return -1
 	_sync_quality_caps()
 	var dir := bullet_dir.normalized() if bullet_dir.length_squared() > 0.0001 else Vector2.RIGHT
 	var cap := mini(_max_hit_fx, LOD2_MAX_HIT_FX) if _lod_level >= 2 else _max_hit_fx
@@ -490,6 +491,7 @@ func spawn_hit_fx(pos: Vector2, fx_flags: int, bullet_dir: Vector2 = Vector2.RIG
 		life = 0.78
 	elif (masked & FX_ICE) != 0:
 		life = 0.48
+	var spawned_seed := _rng.randi()
 	_hit_fx.append({
 		"pos": pos,
 		"dir": dir,
@@ -497,7 +499,7 @@ func spawn_hit_fx(pos: Vector2, fx_flags: int, bullet_dir: Vector2 = Vector2.RIG
 		"age": 0.0,
 		"life": life,
 		"scale": clampf(scale_mul, 0.40, 2.0),
-		"seed": _rng.randi(),
+		"seed": spawned_seed,
 	})
 	_hit_fx_spawned_total += 1
 	if (masked & FX_BOMB) != 0:
@@ -508,6 +510,7 @@ func spawn_hit_fx(pos: Vector2, fx_flags: int, bullet_dir: Vector2 = Vector2.RIG
 	last_draw_stats["scorch_marks_spawned_total"] = _scorch_spawned_total
 	visible = true
 	queue_redraw()
+	return spawned_seed
 
 
 func _spawn_scorch_mark(pos: Vector2, scale_mul: float) -> void:
@@ -1204,9 +1207,10 @@ func _draw_hit_fx_pool(ink: Color) -> void:
 			var r_b := 126.0 * sc
 			var bias_ang := float(seed_i % 360) * (TAU / 360.0)
 
-			# Queue one watercolor atlas cell (variant = seed & 3, 16 frames)
+			# When PerspectiveStage3D is active, BombExplosion3D renders the procedural pixel blast
+			# in the true 3D character depth layer (1 DC); skip layer 2 flipbook to avoid sticker overlay.
 			var fi := bomb_flipbook_frame_index(t)
-			if fi < 15 or t < 0.999:
+			if (not bombs_routed_to_3d) and (fi < 15 or t < 0.999):
 				var src_rect := bomb_atlas_src_rect(bomb_atlas_variant(seed_i), fi)
 				var flip_h := (seed_i % 2) == 1
 				# Keep atlas source regions positive; negative source widths sample the next cell.
@@ -1223,7 +1227,7 @@ func _draw_hit_fx_pool(ink: Color) -> void:
 
 			# 8-12 sharp jagged char/yellow-orange debris shards with REAL gravity + 2 ground bounces (0.38 restitution decay)
 			if t >= 0.03 and t < 0.98:
-				var shard_n := 7 if _lod_level == 0 else (5 if _lod_level == 1 else 4)
+				var shard_n := 5 if _lod_level == 0 else (4 if _lod_level == 1 else 3)
 				var rest := BOMB_V5_DEBRIS_BOUNCE_RESTITUTION
 				for di in shard_n:
 					var dh1 := sin(phase * 5.13 + float(di) * 9.37)
@@ -1267,7 +1271,7 @@ func _draw_hit_fx_pool(ink: Color) -> void:
 						rot_t = t_b1 + t_b2 * 0.65 + t_b3 * 0.35
 					var g_pos := pos + d_dir * dist_xy
 					var s_pos := g_pos - Vector2(0.0, z_h)
-					var sz := maxf(1.6, (2.2 + 1.6 * absf(dh2)) * sc)
+					var sz := maxf(1.2, (1.5 + 1.0 * absf(dh2)) * sc)
 					# Contact shadow directly underneath airborne shard
 					if z_h > 1.0:
 						var sh_scale := clampf(1.0 - (z_h / maxf(1.0, r_b * 1.3)) * 0.45, 0.42, 1.0)
