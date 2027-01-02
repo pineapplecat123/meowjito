@@ -996,7 +996,7 @@ func _make_entity_dict(
 		"spiral_timer": 0.16,
 		"spawner_timer": 0.45,
 		"grind_timer": 0.12,
-		"trail_timer": 0.22,
+		"trail_timer": 0.06,
 		"bomb_timer": 0.8,
 		"bomb_fuse_total": 0.8,
 		"bomb_exploded": false,
@@ -1245,7 +1245,9 @@ func _attach_card_to_target(target: Dictionary, cid: String, power_mult: float, 
 	# 立即触发的一次性效果（无论宿主是子弹、敌人、地面、尸体还是猫猫）
 	match cid:
 		"dmg_shockwave":
-			_trigger_aoe_damage(tpos, float(p.get("radius", 150.0)), float(p.get("damage", 42.0)) * power_mult, float(p.get("knockback", 360.0)), Color.html("#FFB199"), source, enemies)
+			var sw_r := float(p.get("radius", 150.0))
+			_add_fx("slam_wave", tpos, tpos, sw_r, Color.html("#FF1A38"), 0.36, 4.5)
+			_trigger_aoe_damage(tpos, sw_r, float(p.get("damage", 42.0)) * power_mult, float(p.get("knockback", 360.0)), Color.html("#FFB199"), source, enemies)
 			if not _fx_list.is_empty() and bool(_fx_list[_fx_list.size() - 1].get("print_hit", false)) and float(_fx_list[_fx_list.size() - 1].get("age", 1.0)) == 0.0:
 				_fx_list[_fx_list.size() - 1]["hit_pct"] = int(round(power_mult * 100.0))
 		"dmg_chain_jump":
@@ -1255,7 +1257,7 @@ func _attach_card_to_target(target: Dictionary, cid: String, power_mult: float, 
 				_aoe_calls_this_frame += 1
 				var r := float(p.get("radius", 160.0))
 				var dur := float(p.get("stun_duration", 1.1)) * power_mult
-				_add_fx("ring", tpos, tpos, r, Color.html("#FFD24A"), 0.32, 4.0)
+				_add_fx("slam_wave", tpos, tpos, r, Color.html("#FF1A38"), 0.38, 4.8)
 				for e in _query_enemies_in_radius(tpos, r, enemies):
 					var sr: float = r + (e as Enemy).radius
 					if (e as Enemy).global_position.distance_squared_to(tpos) <= sr * sr:
@@ -1294,7 +1296,7 @@ func _attach_card_to_target(target: Dictionary, cid: String, power_mult: float, 
 			if _aoe_calls_this_frame < MAX_AOE_CALLS_PER_FRAME:
 				_aoe_calls_this_frame += 1
 				var r := float(p.get("radius", 150.0))
-				_add_fx("ring", tpos, tpos, r, Color.html("#FF6B9D"), 0.3, 5.0)
+				_add_fx("slam_wave", tpos, tpos, r, Color.html("#FF1A38"), 0.36, 5.0)
 				for e in _query_enemies_in_radius(tpos, r, enemies):
 					var sr: float = r + (e as Enemy).radius
 					if (e as Enemy).global_position.distance_squared_to(tpos) <= sr * sr:
@@ -1508,7 +1510,9 @@ func _step_entities(delta: float, enemies: Array) -> void:
 			ent["grind_timer"] = float(ent["grind_timer"]) - delta
 			if float(ent["grind_timer"]) <= 0.0:
 				ent["grind_timer"] = 0.25
-				_add_fx("ring", ent["pos"], ent["pos"], float(ent["radius"]), ent["color"], 0.22, 2.5)
+				var cg_fx := _add_fx("element_pool", ent["pos"], ent["pos"], float(ent["radius"]), ent["color"], 0.45, 3.0)
+				if not cg_fx.is_empty():
+					cg_fx["element"] = _pick_entity_element(ent)
 				for e in enemies:
 					if e.global_position.distance_to(ent["pos"]) <= float(ent["radius"]) + e.radius:
 						_deal_damage_to_enemy(e, float(ent["damage"]) * 0.45 * float(ent["damage_mult"]), ent, enemies)
@@ -1663,6 +1667,10 @@ func _step_entity_components(ent: Dictionary, delta: float, enemies: Array) -> v
 				var r := float(p.get("radius", 200.0))
 				var r2 := r * r
 				var pull := float(p.get("strength", 240.0)) * pm * delta
+				ent["force_fx_timer"] = float(ent.get("force_fx_timer", 0.0)) - delta
+				if float(ent["force_fx_timer"]) <= 0.0:
+					ent["force_fx_timer"] = 0.20
+					_add_fx("force_attract", pos, pos, r * 0.62, Color.html("#90F9E4"), 0.34, 3.2)
 				for e in _query_enemies_in_radius(pos, r, enemies):
 					var d: Vector2 = pos - (e as Enemy).global_position
 					var d2: float = d.length_squared()
@@ -1673,6 +1681,10 @@ func _step_entity_components(ent: Dictionary, delta: float, enemies: Array) -> v
 				var r := float(p.get("radius", 170.0))
 				var r2 := r * r
 				var push := float(p.get("strength", 260.0)) * pm * delta
+				ent["force_fx_timer"] = float(ent.get("force_fx_timer", 0.0)) - delta
+				if float(ent["force_fx_timer"]) <= 0.0:
+					ent["force_fx_timer"] = 0.20
+					_add_fx("force_repel", pos, pos, r * 0.62, Color.html("#FF1A38"), 0.34, 3.2)
 				for e in _query_enemies_in_radius(pos, r, enemies):
 					var d: Vector2 = (e as Enemy).global_position - pos
 					var d2: float = d.length_squared()
@@ -1682,6 +1694,10 @@ func _step_entity_components(ent: Dictionary, delta: float, enemies: Array) -> v
 				var r := float(p.get("radius", 210.0))
 				var r2 := r * r
 				var pull := 160.0 * pm * delta
+				ent["force_fx_timer"] = float(ent.get("force_fx_timer", 0.0)) - delta
+				if float(ent["force_fx_timer"]) <= 0.0:
+					ent["force_fx_timer"] = 0.20
+					_add_fx("force_vortex", pos, pos, r * 0.65, Color.html("#90F9E4"), 0.38, 3.4)
 				for e in _query_enemies_in_radius(pos, r, enemies):
 					var d: Vector2 = pos - (e as Enemy).global_position
 					var d2: float = d.length_squared()
@@ -1704,7 +1720,12 @@ func _step_entity_components(ent: Dictionary, delta: float, enemies: Array) -> v
 				ent["trail_timer"] = float(ent["trail_timer"]) - delta
 				if float(ent["trail_timer"]) <= 0.0:
 					ent["trail_timer"] = 0.18
-					_trigger_aoe_damage(pos, float(p.get("radius", 68.0)), float(p.get("damage", 16.0)) * pm, 0.0, ent["color"], ent, enemies)
+					var tp_r := float(p.get("radius", 68.0))
+					var tp_elem := _pick_entity_element(ent)
+					var tp_fx := _add_fx("element_pool", pos, pos, tp_r, _element_pool_color(tp_elem, ent["color"]), 0.72, 3.0)
+					if not tp_fx.is_empty():
+						tp_fx["element"] = tp_elem
+					_trigger_aoe_damage(pos, tp_r, float(p.get("damage", 16.0)) * pm, 0.0, ent["color"], ent, enemies, false)
 			"dmg_tether_cut":
 				ent["grind_timer"] = float(ent["grind_timer"]) - delta
 				if float(ent["grind_timer"]) <= 0.0:
@@ -1750,7 +1771,7 @@ func _step_entity_components(ent: Dictionary, delta: float, enemies: Array) -> v
 				if float(ent["grind_timer"]) <= 0.0:
 					ent["grind_timer"] = 0.14
 					var r := float(p.get("radius", 110.0))
-					_add_fx("ring", pos, pos, r, Color.html("#B15CFF"), 0.14, 2.5)
+					_add_fx("grind_field", pos, pos, r, Color.html("#FF1A38"), 0.24, 3.2)
 					for e in _query_enemies_in_radius(pos, r, enemies):
 						var sum_r: float = r + (e as Enemy).radius
 						if (e as Enemy).global_position.distance_squared_to(pos) <= sum_r * sum_r:
@@ -1767,10 +1788,23 @@ func _step_entity_components(ent: Dictionary, delta: float, enemies: Array) -> v
 					if bn != null and is_instance_valid(bn):
 						(bn as Node).set_meta("bomb_urgency", urgency)
 						(bn as Node).set_meta("fuse_ratio", fuse_ratio)
+					var dd_r := float(p.get("radius", 150.0))
+					var dd_fx: Variant = ent.get("delayed_detonate_fx", null)
+					if typeof(dd_fx) != TYPE_DICTIONARY or not _fx_list.has(dd_fx):
+						dd_fx = _add_fx("delayed_detonate", pos, pos, dd_r * 0.62, Color.html("#FF1A38"), fuse_total + 0.15, 3.6)
+						ent["delayed_detonate_fx"] = dd_fx
+					if typeof(dd_fx) == TYPE_DICTIONARY and not (dd_fx as Dictionary).is_empty():
+						(dd_fx as Dictionary)["pos"] = pos
+						(dd_fx as Dictionary)["pos2"] = pos
+						(dd_fx as Dictionary)["progress"] = urgency
+						(dd_fx as Dictionary)["age"] = urgency * float((dd_fx as Dictionary)["life"]) * 0.92
 					if float(ent["bomb_timer"]) <= 0.0:
 						ent["bomb_exploded"] = true
+						if typeof(dd_fx) == TYPE_DICTIONARY and not (dd_fx as Dictionary).is_empty():
+							(dd_fx as Dictionary)["age"] = float((dd_fx as Dictionary)["life"])
 						_emit_effect_hit(pos, LiquidFxProfile.FX_BOMB, null)
-						_trigger_aoe_damage(pos, float(p.get("radius", 150.0)), float(p.get("damage", 58.0)) * pm, 340.0, Color.html("#FF5A26"), ent, enemies)
+						_add_fx("slam_wave", pos, pos, dd_r, Color.html("#FF1A38"), 0.40, 5.0)
+						_trigger_aoe_damage(pos, dd_r, float(p.get("damage", 58.0)) * pm, 340.0, Color.html("#FF1A38"), ent, enemies, false)
 						ent["alive"] = false
 			"geo_spiral":
 				var waves_left := int(ent.get("spiral_waves_left", 6))
@@ -2420,19 +2454,35 @@ func _step_enemy_states(delta: float, enemies: Array) -> void:
 						if float(cdict["timer"]) <= 0.0:
 							cdict["timer"] = 0.2
 							var r := float(cp.get("radius", 110.0))
-							_add_fx("ring", host_pos, host_pos, r, Color.html("#B15CFF"), 0.16, 2.5)
+							_add_fx("grind_field", host_pos, host_pos, r, Color.html("#FF1A38"), 0.24, 3.2)
 							for oe in _query_enemies_in_radius(host_pos, r, enemies):
 								var sum_r: float = r + (oe as Enemy).radius
 								if (oe as Enemy).global_position.distance_squared_to(host_pos) <= sum_r * sum_r:
 									_deal_damage_to_enemy(oe, float(cp.get("damage_per_tick", 14.0)) * pm, {}, enemies)
 					"dmg_delayed_detonate":
+						var dd_prog := clampf(1.0 - life / 3.0, 0.0, 1.0)
+						var dd_r_e := float(cp.get("radius", 150.0))
+						var dd_efx: Variant = cdict.get("dd_fx", null)
+						if typeof(dd_efx) != TYPE_DICTIONARY or not _fx_list.has(dd_efx):
+							dd_efx = _add_fx("delayed_detonate", host_pos, host_pos, dd_r_e * 0.62, Color.html("#FF1A38"), 3.2, 3.6)
+							cdict["dd_fx"] = dd_efx
+						if typeof(dd_efx) == TYPE_DICTIONARY and not (dd_efx as Dictionary).is_empty():
+							(dd_efx as Dictionary)["pos"] = host_pos
+							(dd_efx as Dictionary)["progress"] = dd_prog
 						if life <= 0.0:
-							_trigger_aoe_damage(host_pos, float(cp.get("radius", 150.0)), float(cp.get("damage", 58.0)) * pm, 280.0, Color.html("#FFB199"), {}, enemies)
+							_emit_effect_hit(host_pos, LiquidFxProfile.FX_BOMB, null)
+							_add_fx("slam_wave", host_pos, host_pos, dd_r_e, Color.html("#FF1A38"), 0.40, 5.0)
+							_trigger_aoe_damage(host_pos, dd_r_e, float(cp.get("damage", 58.0)) * pm, 280.0, Color.html("#FF1A38"), {}, enemies, false)
 					"dmg_trail_paint":
 						cdict["timer"] = float(cdict.get("timer", 0.25)) - delta
 						if float(cdict["timer"]) <= 0.0:
 							cdict["timer"] = 0.25
-							_trigger_aoe_damage(host_pos, float(cp.get("radius", 64.0)), float(cp.get("damage", 14.0)) * pm, 0.0, Color.html("#FFB199"), {}, enemies)
+							var tp_er := float(cp.get("radius", 64.0))
+							var tp_ee := _pick_enemy_element(elems)
+							var tp_efx := _add_fx("element_pool", host_pos, host_pos, tp_er, _element_pool_color(tp_ee, Color.html("#90F9E4")), 0.72, 3.0)
+							if not tp_efx.is_empty():
+								tp_efx["element"] = tp_ee
+							_trigger_aoe_damage(host_pos, tp_er, float(cp.get("damage", 14.0)) * pm, 0.0, Color.html("#FFB199"), {}, enemies, false)
 				if life > 0.0:
 					kept_comps.append(cdict)
 			st["components"] = kept_comps
@@ -2631,19 +2681,73 @@ func _sync_vfx_lod() -> void:
 			liquid_field.call("set_vfx_lod_level", lod)
 
 
+static func _is_radial_fx_kind(kind: String) -> bool:
+	return kind == "ring" or kind == "lob_target" or kind == "slam_wave" or kind == "hook_pulse" or kind == "force_attract" or kind == "force_repel" or kind == "force_vortex" or kind == "grind_field" or kind == "element_pool" or kind == "delayed_detonate"
+
+
+static func _pick_entity_element(ent: Dictionary) -> String:
+	var elems: Array = ent.get("elements", [])
+	for el in elems:
+		var s := str(el)
+		if s == "fire" or s == "burn" or s == "elem_fire":
+			return "fire"
+		elif s == "ice" or s == "freeze" or s == "elem_ice":
+			return "ice"
+		elif s == "poison" or s == "toxic" or s == "elem_poison":
+			return "poison"
+	for comp in ent.get("components", []):
+		var cid := str((comp as Dictionary).get("id", ""))
+		if cid == "elem_fire":
+			return "fire"
+		elif cid == "elem_ice":
+			return "ice"
+		elif cid == "elem_poison":
+			return "poison"
+	var lfx: Dictionary = ent.get("liquid_fx", {})
+	var fl := int(lfx.get("fx_flags", 0))
+	if (fl & LiquidFxProfile.FX_FIRE) != 0:
+		return "fire"
+	if (fl & LiquidFxProfile.FX_ICE) != 0:
+		return "ice"
+	if (fl & LiquidFxProfile.FX_POISON) != 0:
+		return "poison"
+	return "paint"
+
+
+static func _pick_enemy_element(elems: Dictionary) -> String:
+	if elems.has("fire") or elems.has("burn"):
+		return "fire"
+	if elems.has("ice") or elems.has("freeze"):
+		return "ice"
+	if elems.has("poison") or elems.has("toxic"):
+		return "poison"
+	return "paint"
+
+
+static func _element_pool_color(elem: String, fallback: Color) -> Color:
+	match elem:
+		"fire":
+			return Color.html("#FF1A38")
+		"ice":
+			return Color.html("#90F9E4")
+		"poison":
+			return Color.html("#A5FF75")
+	return fallback
+
+
 func _add_fx(kind: String, pos: Vector2, pos2: Vector2, radius: float, color: Color, life: float, width: float, is_print_hit: bool = false) -> Dictionary:
 	# 屏幕外纯视觉特效裁剪（不改变任何伤害/碰撞逻辑）
-	if kind == "ring" or kind == "lob_target" or kind == "slam_wave" or kind == "hook_pulse":
+	if _is_radial_fx_kind(kind):
 		if not is_world_pos_visible(pos, SCREEN_CULL_MARGIN_PX + radius):
 			culled_fx_count += 1
 			return {}
 	elif not is_world_pos_visible(pos, SCREEN_CULL_MARGIN_PX) and not is_world_pos_visible(pos2, SCREEN_CULL_MARGIN_PX):
 		culled_fx_count += 1
 		return {}
-	# 重叠特效去重合并：同一 0.06s 时间窗 + 半径阈值内的环形冲击波/爆炸圈/法阵合并，avoid overdraw bursts.
-	if kind == "ring":
+	# 重叠特效去重合并：同一时间窗 + 半径阈值内的同语义特效合并，avoid overdraw bursts.
+	if kind == "ring" or kind == "slam_wave" or kind == "force_attract" or kind == "force_repel" or kind == "force_vortex" or kind == "grind_field" or kind == "element_pool":
 		for existing in _fx_list:
-			if str(existing.get("kind", "")) != "ring":
+			if str(existing.get("kind", "")) != kind:
 				continue
 			if bool(existing.get("print_hit", false)) != is_print_hit:
 				continue
@@ -2705,7 +2809,7 @@ func _draw() -> void:
 	for fx in _fx_list:
 		var kind := str(fx["kind"])
 		var p1: Vector2 = fx["pos"]
-		if kind == "ring" or kind == "lob_target" or kind == "slam_wave" or kind == "hook_pulse":
+		if _is_radial_fx_kind(kind):
 			if not is_world_pos_visible(p1, SCREEN_CULL_MARGIN_PX + float(fx["radius"])):
 				continue
 		else:
@@ -2765,7 +2869,7 @@ func _draw_lightning_arc(a: Vector2, b: Vector2, col: Color, width: float, t: fl
 	var core_c := Color(1.0, 0.99, 0.88, alpha)
 	draw_polyline(pts, glow, w * 2.4, false)
 	draw_polyline(pts, main_c, w, false)
-	draw_polyline(pts, core_c, maxf(1.0, w * 0.45), true)
+	draw_polyline(pts, core_c, maxf(1.0, w * 0.45), false)
 	# 1-2 forked thin branches crawling off middle vertices
 	var branch_count := 2 if segs >= 5 else 1
 	for bi in range(branch_count):
@@ -2776,8 +2880,8 @@ func _draw_lightning_arc(a: Vector2, b: Vector2, col: Color, width: float, t: fl
 		var mid_p := start_p + b_dir * (b_len * 0.52) + perp * (6.0 if bi % 2 == 0 else -6.0)
 		var end_p := start_p + b_dir * b_len
 		var bpts := PackedVector2Array([start_p, mid_p, end_p])
-		draw_polyline(bpts, Color(col.r, col.g, col.b, alpha * 0.82), maxf(1.0, w * 0.58), true)
-		draw_polyline(bpts, Color(1.0, 0.99, 0.88, alpha * 0.78), maxf(0.8, w * 0.28), true)
+		draw_polyline(bpts, Color(col.r, col.g, col.b, alpha * 0.82), maxf(1.0, w * 0.58), false)
+		draw_polyline(bpts, Color(1.0, 0.99, 0.88, alpha * 0.78), maxf(0.8, w * 0.28), false)
 
 
 const PRINT_BAYER := [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]

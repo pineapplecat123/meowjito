@@ -3116,30 +3116,266 @@ func _update_perspective_overlay() -> void:
 	_hide_stage_bullet_sprites()
 
 
-## Crown rings projected point-by-point through the 3D camera.
+## Single-draw-call triangle-array batched overlay for world-projected semantic VFX,
+## enemy hazards, tethers, auras, projectiles, and splash rings.
+## Zero antialiased=true, zero generic hollow circles, real-time world reprojection + off-screen culling.
 class _OverlaySplashFx extends Node2D:
+	const C_INK := Color(0.0, 0.0, 0.0, 1.0)
+	const C_WHITE := Color(1.0, 1.0, 1.0, 1.0)
+	const C_CRIMSON := Color(1.0, 0.102, 0.220, 1.0)
+	const C_MINT := Color(0.565, 0.976, 0.894, 1.0)
+	const C_TOXIC := Color(0.647, 1.0, 0.459, 1.0)
+	const PRINT_BAYER := [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+
 	var field: Node
+	var _tri_pts := PackedVector2Array()
+	var _tri_cols := PackedColorArray()
+	var _tri_idx := PackedInt32Array()
+	var _deferred_labels: Array = []
+	var last_draw_call_estimate: int = 0
+	var last_tri_count: int = 0
 
 	func _draw() -> void:
+		last_draw_call_estimate = 0
+		last_tri_count = 0
 		if field == null or not field.perspective_overlay_active():
 			return
-		_draw_enemy_hazards()
-		_draw_if_engine_fx()
+		_tri_pts.clear()
+		_tri_cols.clear()
+		_tri_idx.clear()
+		_deferred_labels.clear()
+
+		var vr := get_viewport_rect()
+		var cull_on := vr.size.x > 64.0 and vr.size.y > 64.0
+		var cull_rect := vr.grow(120.0) if cull_on else Rect2()
+
+		_draw_enemy_hazards(cull_on, cull_rect)
+		_draw_if_engine_fx(cull_on, cull_rect)
 		_draw_fx_tethers()
 		_draw_fx_auras()
-		_draw_enemy_projectiles()
+		_draw_enemy_projectiles(cull_on, cull_rect)
+		_draw_splash_rings(cull_on, cull_rect)
+
+		if not _tri_idx.is_empty():
+			RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), _tri_idx, _tri_pts, _tri_cols)
+			last_draw_call_estimate += 1
+			last_tri_count = _tri_idx.size() / 3
+		for lbl in _deferred_labels:
+			draw_string(lbl["font"], lbl["pos"], lbl["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, int(lbl["fs"]), lbl["col"])
+			last_draw_call_estimate += 1
+
+	# --------------------------------------------------------- triangle batchers
+	func _b_quad(a: Vector2, b: Vector2, c: Vector2, d: Vector2, col: Color) -> void:
+		if col.a <= 0.004:
+			return
+		var base := _tri_pts.size()
+		_tri_pts.append(a)
+		_tri_pts.append(b)
+		_tri_pts.append(c)
+		_tri_pts.append(d)
+		_tri_cols.append(col)
+		_tri_cols.append(col)
+		_tri_cols.append(col)
+		_tri_cols.append(col)
+		_tri_idx.append(base)
+		_tri_idx.append(base + 1)
+		_tri_idx.append(base + 2)
+		_tri_idx.append(base)
+		_tri_idx.append(base + 2)
+		_tri_idx.append(base + 3)
+
+	func _b_rect(r: Rect2, col: Color) -> void:
+		if col.a <= 0.004:
+			return
+		var p := r.position
+		var s := r.size
+		_b_quad(p, Vector2(p.x + s.x, p.y), p + s, Vector2(p.x, p.y + s.y), col)
+
+	func _b_tri(a: Vector2, b: Vector2, c: Vector2, col: Color) -> void:
+		if col.a <= 0.004:
+			return
+		var base := _tri_pts.size()
+		_tri_pts.append(a)
+		_tri_pts.append(b)
+		_tri_pts.append(c)
+		_tri_cols.append(col)
+		_tri_cols.append(col)
+		_tri_cols.append(col)
+		_tri_idx.append(base)
+		_tri_idx.append(base + 1)
+		_tri_idx.append(base + 2)
+
+	func _b_line(a: Vector2, b: Vector2, col: Color, width: float) -> void:
+		if col.a <= 0.004:
+			return
+		var d := b - a
+		var lsq := d.length_squared()
+		if lsq < 0.0001:
+			return
+		var inv_l := maxf(width, 0.8) * 0.5 / sqrt(lsq)
+		var n := Vector2(-d.y * inv_l, d.x * inv_l)
+		_b_quad(a + n, b + n, b - n, a - n, col)
+
+	func _b_polyline(pts: PackedVector2Array, col: Color, width: float) -> void:
+		var n := pts.size()
+		if n < 2 or col.a <= 0.004:
+			return
+		var hw := maxf(width, 0.8) * 0.5
+		for i in range(n - 1):
+			var a := pts[i]
+			var b := pts[i + 1]
+			var d := b - a
+			var lsq := d.length_squared()
+			if lsq < 0.0001:
+				continue
+			var inv_l := hw / sqrt(lsq)
+			var perp := Vector2(-d.y * inv_l, d.x * inv_l)
+			_b_quad(a + perp, b + perp, b - perp, a - perp, col)
+
+	func _b_polygon(pts: PackedVector2Array, col: Color) -> void:
+		var n := pts.size()
+		if n < 3 or col.a <= 0.004:
+			return
+		var base := _tri_pts.size()
+		for i in range(n):
+			_tri_pts.append(pts[i])
+			_tri_cols.append(col)
+		for i in range(1, n - 1):
+			_tri_idx.append(base)
+			_tri_idx.append(base + i)
+			_tri_idx.append(base + i + 1)
+
+	func _b_fan(center: Vector2, rim: PackedVector2Array, col: Color) -> void:
+		var n := rim.size()
+		if n < 2 or col.a <= 0.004:
+			return
+		var base := _tri_pts.size()
+		_tri_pts.append(center)
+		_tri_cols.append(col)
+		for i in range(n):
+			_tri_pts.append(rim[i])
+			_tri_cols.append(col)
+		for i in range(n - 1):
+			_tri_idx.append(base)
+			_tri_idx.append(base + 1 + i)
+			_tri_idx.append(base + 2 + i)
+
+	func _b_circle(center: Vector2, radius: float, col: Color, segs: int = 12) -> void:
+		if radius <= 0.2 or col.a <= 0.004:
+			return
+		var s := maxi(6, segs)
+		var base := _tri_pts.size()
+		_tri_pts.append(center)
+		_tri_cols.append(col)
+		var step := TAU / float(s)
+		for i in range(s):
+			var a := float(i) * step
+			_tri_pts.append(center + Vector2(cos(a) * radius, sin(a) * radius))
+			_tri_cols.append(col)
+		for i in range(s):
+			_tri_idx.append(base)
+			_tri_idx.append(base + 1 + i)
+			_tri_idx.append(base + 1 + ((i + 1) % s))
+
+	func _b_arc_screen(center: Vector2, radius: float, a0: float, a1: float, segs: int, col: Color, width: float) -> void:
+		if radius <= 0.2 or col.a <= 0.004:
+			return
+		var s := maxi(4, segs)
+		var hw := maxf(width, 0.8) * 0.5
+		var r_in := maxf(0.1, radius - hw)
+		var r_out := radius + hw
+		var base := _tri_pts.size()
+		var step := (a1 - a0) / float(s)
+		for i in range(s + 1):
+			var a := a0 + float(i) * step
+			var ca := cos(a)
+			var sa := sin(a)
+			_tri_pts.append(center + Vector2(ca * r_in, sa * r_in))
+			_tri_pts.append(center + Vector2(ca * r_out, sa * r_out))
+			_tri_cols.append(col)
+			_tri_cols.append(col)
+		for i in range(s):
+			var v := base + i * 2
+			_tri_idx.append(v)
+			_tri_idx.append(v + 1)
+			_tri_idx.append(v + 3)
+			_tri_idx.append(v)
+			_tri_idx.append(v + 3)
+			_tri_idx.append(v + 2)
+
+	func _b_star_screen(center: Vector2, r_outer: float, r_inner: float, spikes: int, rot: float, col: Color) -> void:
+		if r_outer <= 0.4 or col.a <= 0.004:
+			return
+		var rim := PackedVector2Array()
+		var total := spikes * 2
+		for i in range(total + 1):
+			var a := rot + float(i % total) * (TAU / float(total))
+			var rr := r_outer if (i % 2 == 0) else r_inner
+			rim.append(center + Vector2(cos(a) * rr, sin(a) * rr))
+		_b_fan(center, rim, col)
+
+	func _proj(wp: Vector2) -> Dictionary:
+		return field.project_world_to_overlay(wp)
+
+	func _arc(c: Vector2, rad: float, a0: float, a1: float, n: int, col: Color, wdt: float) -> void:
+		if col.a <= 0.004:
+			return
+		var pts := PackedVector2Array()
+		for i in n + 1:
+			var a := lerpf(a0, a1, float(i) / float(n))
+			var pr: Dictionary = _proj(c + Vector2(cos(a), sin(a)) * rad)
+			if not bool(pr["ok"]):
+				return
+			pts.append(pr["screen"])
+		if pts.size() >= 2:
+			_b_polyline(pts, col, maxf(wdt, 0.8))
+
+	func _world_polyline(wpts: PackedVector2Array, col: Color, wdt: float) -> void:
+		if wpts.size() < 2 or col.a <= 0.004:
+			return
+		var spts := PackedVector2Array()
+		for wp in wpts:
+			var pr: Dictionary = _proj(wp)
+			if not bool(pr["ok"]):
+				return
+			spts.append(pr["screen"])
+		_b_polyline(spts, col, maxf(wdt, 0.8))
+
+	func _world_fan(wcenter: Vector2, wrim: PackedVector2Array, col: Color) -> void:
+		if wrim.size() < 2 or col.a <= 0.004:
+			return
+		var pc: Dictionary = _proj(wcenter)
+		if not bool(pc["ok"]):
+			return
+		var srim := PackedVector2Array()
+		for wp in wrim:
+			var pr: Dictionary = _proj(wp)
+			if not bool(pr["ok"]):
+				return
+			srim.append(pr["screen"])
+		_b_fan(pc["screen"], srim, col)
+
+	func _world_line(wa: Vector2, wb: Vector2, col: Color, wdt: float) -> void:
+		var pa: Dictionary = _proj(wa)
+		var pb: Dictionary = _proj(wb)
+		if bool(pa["ok"]) and bool(pb["ok"]):
+			_b_line(pa["screen"], pb["screen"], col, wdt)
+
+	func _hash01(v: float) -> float:
+		return fposmod(sin(v * 12.9898 + 78.233) * 43758.5453, 1.0)
+
+	# --------------------------------------------------------- splash rings
+	func _draw_splash_rings(cull_on: bool, cull_rect: Rect2) -> void:
 		var ring_cap := 4 if GameSettings.get_quality() == "smooth" else (6 if GameSettings.get_quality() == "standard" else 10)
 		var ring_drawn := 0
-		var ring_vr := get_viewport_rect().grow(96.0)
-		var ring_cull := ring_vr.size.x > 64.0
 		var high_density: bool = field._splash_rings.size() > 4
 		for r in field._splash_rings:
 			if ring_drawn >= ring_cap:
 				break
 			var c: Vector2 = r["pos"]
-			if ring_cull:
-				var cpr: Dictionary = field.project_world_to_overlay(c)
-				if not bool(cpr["ok"]) or not ring_vr.has_point(cpr["screen"]):
+			if cull_on:
+				var cpr: Dictionary = _proj(c)
+				if not bool(cpr["ok"]) or not cull_rect.has_point(cpr["screen"]):
 					continue
 			ring_drawn += 1
 			var t: float = clampf(float(r["age"]) / float(r["life"]), 0.0, 1.0)
@@ -3149,33 +3385,23 @@ class _OverlaySplashFx extends Node2D:
 			var col: Color = r["color"]
 			var bright := Color(lerpf(col.r, 0.85, 0.6), lerpf(col.g, 0.97, 0.6), lerpf(col.b, 1.0, 0.6), a)
 			var faint := Color(col.r, col.g, col.b, a * 0.45)
-			var faint2 := Color(col.r, col.g, col.b, a * 0.4)
 			var wdt := lerpf(4.0, 1.2, t)
 			var j: Transform2D = field.overlay_jacobian(c)
 			var wscale := sqrt(absf(j.x.x * j.y.y - j.y.x * j.x.y))
 			wdt *= maxf(wscale, 0.05)
-			var segs := 20 if high_density else 32
+			var segs := 16 if high_density else 24
 			if bool(r["wall"]):
 				var a0: float = (r["wn"] as Vector2).angle()
 				_arc(c, rad, a0 - PI * 0.5, a0 + PI * 0.5, segs, bright, wdt)
 				if not high_density:
-					_arc(c, rad * 0.82, a0 - PI * 0.42, a0 + PI * 0.42, 20, faint, wdt * 0.8)
+					_arc(c, rad * 0.82, a0 - PI * 0.42, a0 + PI * 0.42, 14, faint, wdt * 0.8)
 			else:
-				_arc(c, rad, 0.0, TAU, segs, bright, wdt)
-				if not high_density:
-					_arc(c, rad * 0.84, 0.0, TAU, 24, faint2, wdt * 0.8)
+				# Broken splash arcs (3 comic ink-water arcs instead of plain solid circle)
+				for k in 3:
+					var sa := float(k) * (TAU / 3.0) + t * 0.9
+					_arc(c, rad, sa, sa + 1.35, 8, bright, wdt)
 
-	func _arc(c: Vector2, rad: float, a0: float, a1: float, n: int, col: Color, wdt: float) -> void:
-		var pts := PackedVector2Array()
-		for i in n + 1:
-			var a := lerpf(a0, a1, float(i) / float(n))
-			var pr: Dictionary = field.project_world_to_overlay(c + Vector2(cos(a), sin(a)) * rad)
-			if not bool(pr["ok"]):
-				return
-			pts.append(pr["screen"])
-		if pts.size() >= 2:
-			draw_polyline(pts, col, maxf(wdt, 0.5), false)
-
+	# --------------------------------------------------------- tethers & auras
 	func _draw_fx_tethers() -> void:
 		var fx_alpha: float = float(field._last_density_lod.get("fx_alpha", 1.0))
 		var t_now: float = float(field._fx_time)
@@ -3196,8 +3422,8 @@ class _OverlaySplashFx extends Node2D:
 					var jag := sin(t_now * 26.0 + float(i) * 2.7 + a.x * 0.05) * 5.5 * frac
 					p += perp * jag
 				pts.append(p)
-			draw_polyline(pts, Color(col.r, col.g, col.b, 0.55 * frac * fx_alpha), 4.2, false)
-			draw_polyline(pts, Color(core.r, core.g, core.b, 0.90 * frac * fx_alpha), 1.6, false)
+			_b_polyline(pts, Color(col.r, col.g, col.b, 0.55 * frac * fx_alpha), 4.2)
+			_b_polyline(pts, Color(core.r, core.g, core.b, 0.90 * frac * fx_alpha), 1.6)
 
 	func _draw_fx_auras() -> void:
 		var fx_alpha: float = float(field._last_density_lod.get("fx_alpha", 1.0))
@@ -3219,75 +3445,71 @@ class _OverlaySplashFx extends Node2D:
 			var rim: Color = entry["rim"]
 			var seed_f: float = float(int(entry["seed"]) % 100) * 0.17
 
-			# Surface style readable accents (keeps liquid core clean, zero screen-blur)
 			match style:
 				"void":
-					draw_circle(sp, sr * 0.54, Color(core.r, core.g, core.b, 0.84 * fx_alpha))
-					draw_arc(sp, sr * 0.72, 0.0, TAU, 14, Color(rim.r, rim.g, rim.b, 0.72 * fx_alpha), 1.8, false)
+					_b_circle(sp, sr * 0.54, Color(core.r, core.g, core.b, 0.84 * fx_alpha), 10)
+					_b_arc_screen(sp, sr * 0.72, 0.0, TAU, 12, Color(rim.r, rim.g, rim.b, 0.72 * fx_alpha), 1.8)
 				"boiling":
 					for k in 3:
 						var ang := t_now * 4.5 + seed_f + float(k) * (TAU / 3.0)
 						var ep := sp + Vector2.from_angle(ang) * (sr * 0.92)
-						draw_circle(ep, maxf(1.6, sr * 0.14), Color(core.r, core.g, core.b, 0.82 * fx_alpha))
+						_b_circle(ep, maxf(1.6, sr * 0.14), Color(core.r, core.g, core.b, 0.82 * fx_alpha), 8)
 				"frosted":
 					var glint := sr * 0.62
 					var gc := Color(core.r, core.g, core.b, 0.78 * fx_alpha)
-					draw_line(sp - Vector2(glint, 0.0), sp + Vector2(glint, 0.0), gc, 1.5, true)
-					draw_line(sp - Vector2(0.0, glint), sp + Vector2(0.0, glint), gc, 1.5, true)
+					_b_line(sp - Vector2(glint, 0.0), sp + Vector2(glint, 0.0), gc, 1.5)
+					_b_line(sp - Vector2(0.0, glint), sp + Vector2(0.0, glint), gc, 1.5)
 				"toxic", "acid":
 					for k in 2:
 						var ang := -t_now * 3.2 + seed_f + float(k) * PI
 						var bp := sp + Vector2.from_angle(ang) * (sr * 0.78)
-						draw_arc(bp, maxf(2.0, sr * 0.18), 0.0, TAU, 8, Color(core.r, core.g, core.b, 0.75 * fx_alpha), 1.3, false)
+						_b_arc_screen(bp, maxf(2.0, sr * 0.18), 0.0, TAU, 8, Color(core.r, core.g, core.b, 0.75 * fx_alpha), 1.3)
 
-			# Vortex (blackhole / gravity pull) 3D-projected ring + 3 rotating suction arcs
 			if sfx.has("vortex"):
-				var vr := wr * 2.15
-				_arc(wp, vr, 0.0, TAU, 28, Color(rim.r, rim.g, rim.b, 0.52 * fx_alpha), 2.2)
+				var vr := wr * 2.05
 				for k in 3:
-					var a0 := t_now * 3.4 + seed_f + float(k) * (TAU / 3.0)
-					_arc(wp, vr * 0.72, a0, a0 + 0.95, 10, Color(tint.r, tint.g, tint.b, 0.70 * fx_alpha), 2.0)
-
-			# Nova / Radiant / Ultimate halo
+					var a0 := t_now * 5.2 + seed_f + float(k) * (TAU / 3.0)
+					_arc(wp, vr * 0.78, a0, a0 + 1.15, 8, Color(0.0, 0.0, 0.0, 0.70 * fx_alpha), 3.0)
+					_arc(wp, vr * 0.78, a0, a0 + 1.15, 8, Color(C_MINT.r, C_MINT.g, C_MINT.b, 0.82 * fx_alpha), 1.6)
 			if sfx.has("ultimate"):
 				var pulse := 1.0 + 0.12 * sin(t_now * 6.0 + seed_f)
-				_arc(wp, wr * 1.95 * pulse, 0.0, TAU, 28, Color(1.0, 0.78, 0.28, 0.72 * fx_alpha), 2.6)
 				var star := sr * 1.25 * pulse
-				var sc := Color(1.0, 0.95, 0.72, 0.75 * fx_alpha)
-				draw_line(sp - Vector2(star, 0.0), sp + Vector2(star, 0.0), sc, 1.8, true)
-				draw_line(sp - Vector2(0.0, star), sp + Vector2(0.0, star), sc, 1.8, true)
+				_b_star_screen(sp, star, star * 0.28, 4, t_now * 2.0, Color(C_INK.r, C_INK.g, C_INK.b, 0.78 * fx_alpha))
+				_b_star_screen(sp, star * 0.78, star * 0.20, 4, t_now * 2.0, Color(C_WHITE.r, C_WHITE.g, C_WHITE.b, 0.90 * fx_alpha))
 			elif sfx.has("nova"):
-				_arc(wp, wr * 1.55, 0.0, TAU, 24, Color(rim.r, rim.g, rim.b, 0.42 * fx_alpha), 1.8)
+				for k in 4:
+					var a0 := float(k) * (PI * 0.5) + t_now * 1.8
+					_arc(wp, wr * 1.50, a0, a0 + 0.75, 6, Color(rim.r, rim.g, rim.b, 0.52 * fx_alpha), 2.0)
 
-			if sfx.has("host_ring"):
-				_arc(wp, wr * 1.35, 0.0, TAU, 20, Color(0.61, 0.91, 0.95, 0.65 * fx_alpha), 2.0)
-			if sfx.has("trigger_flash"):
-				_arc(wp, wr * 1.45, 0.0, TAU, 20, Color(0.95, 0.65, 0.93, 0.65 * fx_alpha), 2.0)
-
-	func _draw_enemy_hazards() -> void:
+	# --------------------------------------------------------- enemy hazards & projectiles
+	func _draw_enemy_hazards(cull_on: bool, cull_rect: Rect2) -> void:
 		var tree := get_tree()
 		if tree == null:
 			return
-		var zones := tree.get_nodes_in_group("hazard_zones")
+		var zones := tree.get_nodes_in_group("enemy_hazards")
 		for z in zones:
 			if not (z is HazardZone and is_instance_valid(z) and (z as HazardZone).visible):
 				continue
 			var hz := z as HazardZone
 			var c := hz.global_position
+			if cull_on:
+				var pr: Dictionary = _proj(c)
+				if not bool(pr["ok"]) or not cull_rect.has_point(pr["screen"]):
+					continue
 			var r := hz.radius
 			var col := hz.tint
 			if hz.kind == "fire_ring":
 				var half_gap := deg_to_rad(hz.gap_deg * 0.5)
 				var a0 := hz.gap_angle_rad + half_gap
 				var a1 := hz.gap_angle_rad + TAU - half_gap
-				_arc(c, r, a0, a1, 36, Color(1.0, 0.42, 0.14, 0.85), 5.0)
+				_arc(c, r, a0, a1, 28, Color(0.0, 0.0, 0.0, 0.85), 6.5)
+				_arc(c, r, a0, a1, 28, Color(C_CRIMSON.r, C_CRIMSON.g, C_CRIMSON.b, 0.92), 4.2)
 				if hz.inner_radius > 4.0:
-					_arc(c, hz.inner_radius, a0, a1, 28, Color(1.0, 0.72, 0.24, 0.65), 2.5)
+					_arc(c, hz.inner_radius, a0, a1, 20, Color(C_WHITE.r, C_WHITE.g, C_WHITE.b, 0.75), 2.2)
 			else:
-				_arc(c, r, 0.0, TAU, 30, Color(col.r, col.g, col.b, 0.78), 3.2)
-				_arc(c, r * 0.68, 0.0, TAU, 22, Color(col.r, col.g, col.b, 0.36), 2.0)
+				_draw_semantic_element_pool(c, r, 0.35, "poison" if col.g > col.r else "fire", col, 0.88, 0.9)
 
-	func _draw_enemy_projectiles() -> void:
+	func _draw_enemy_projectiles(cull_on: bool, cull_rect: Rect2) -> void:
 		var tree := get_tree()
 		if tree == null:
 			return
@@ -3296,25 +3518,27 @@ class _OverlaySplashFx extends Node2D:
 			if not (p is EnemyProjectile and is_instance_valid(p) and (p as EnemyProjectile).visible):
 				continue
 			var ep := p as EnemyProjectile
-			var pr: Dictionary = field.project_world_to_overlay(ep.global_position)
+			var pr: Dictionary = _proj(ep.global_position)
 			if not bool(pr["ok"]):
+				continue
+			var sp: Vector2 = pr["screen"]
+			if cull_on and not cull_rect.has_point(sp):
 				continue
 			var j: Transform2D = field.overlay_jacobian(ep.global_position)
 			var sc := sqrt(absf(j.x.x * j.y.y - j.y.x * j.x.y))
 			var sr := maxf(3.5, ep.radius * maxf(sc, 0.25))
-			var sp: Vector2 = pr["screen"]
 			var col := ep.tint
-			draw_circle(sp, sr * 1.25, Color(col.r, col.g, col.b, 0.32))
-			draw_circle(sp, sr, col)
-			draw_circle(sp, sr * 0.45, Color(1.0, 0.98, 0.90, 0.90))
+			_b_circle(sp, sr * 1.25, Color(0.0, 0.0, 0.0, 0.82), 10)
+			_b_circle(sp, sr, col, 10)
+			_b_circle(sp, sr * 0.45, Color(1.0, 0.98, 0.90, 0.92), 8)
 
-	func _draw_if_engine_fx() -> void:
+	# --------------------------------------------------------- 6 semantic ground/trigger VFX
+	func _draw_if_engine_fx(cull_on: bool, cull_rect: Rect2) -> void:
 		var fx_list: Array = field._active_if_engine_fx()
 		if fx_list.is_empty():
 			return
 		var fx_alpha: float = float(field._last_density_lod.get("fx_alpha", 1.0))
 		var cap: int = field._overlay_engine_fx_cap()
-		var segs := 18 if int(field._last_active_bullets) > 36 else 28
 		var drawn := 0
 		for raw in fx_list:
 			if drawn >= cap:
@@ -3325,124 +3549,516 @@ class _OverlaySplashFx extends Node2D:
 			var life := maxf(0.01, float(fx.get("life", 0.25)))
 			var age := float(fx.get("age", 0.0))
 			var t := clampf(age / life, 0.0, 1.0)
-			var base_col: Color = fx.get("color", Color(0.5, 0.85, 1.0, 1.0))
-			var alpha := (1.0 - t) * 0.88 * fx_alpha
-			if alpha <= 0.02:
+			var base_col: Color = fx.get("color", C_MINT)
+			var alpha := (1.0 - t) * 0.92 * fx_alpha
+			if alpha <= 0.02 and str(fx.get("kind", "")) != "delayed_detonate" and str(fx.get("kind", "")) != "lob_target":
 				continue
 			var kind := str(fx.get("kind", ""))
 			var p1: Vector2 = fx.get("pos", Vector2.ZERO)
-			var base_w := maxf(1.0, float(fx.get("width", 3.0)))
+			var base_w := maxf(1.2, float(fx.get("width", 3.0)))
+
 			if kind == "ring" and bool(fx.get("print_hit", false)):
-				var prh: Dictionary = field.project_world_to_overlay(p1)
+				var prh: Dictionary = _proj(p1)
 				if not bool(prh["ok"]):
+					continue
+				if cull_on and not cull_rect.has_point(prh["screen"]):
 					continue
 				var jh: Transform2D = field.overlay_jacobian(p1)
 				var hs := sqrt(absf(jh.x.x * jh.y.y - jh.y.x * jh.x.y))
 				_draw_print_hit(prh["screen"], float(fx.get("hit_r", 64.0)) * maxf(hs, 0.25), t, int(fx.get("hit_pct", 100)), fx_alpha)
 				drawn += 1
 				continue
-			if kind == "ring":
-				var r := float(fx.get("radius", 32.0)) * lerpf(0.35, 1.05, t)
-				var j: Transform2D = field.overlay_jacobian(p1)
-				var wscale := sqrt(absf(j.x.x * j.y.y - j.y.x * j.x.y))
-				var w := maxf(1.2, base_w * maxf(wscale, 0.35))
-				var c_out := Color(base_col.r, base_col.g, base_col.b, alpha)
-				var c_in := Color(lerpf(base_col.r, 1.0, 0.55), lerpf(base_col.g, 1.0, 0.55), lerpf(base_col.b, 1.0, 0.55), alpha * 0.55)
-				_arc(p1, r, 0.0, TAU, segs, c_out, w)
-				_arc(p1, r * 0.84, 0.0, TAU, maxi(12, segs - 6), c_in, maxf(0.9, w * 0.55))
+
+			# Screen-space culling for radial world FX
+			if kind != "beam" and kind != "lightning" and kind != "blink_trail":
+				var pr_c: Dictionary = _proj(p1)
+				if not bool(pr_c["ok"]):
+					continue
+				if cull_on and not cull_rect.has_point(pr_c["screen"]):
+					continue
+				var jc: Transform2D = field.overlay_jacobian(p1)
+				var ws := maxf(0.35, sqrt(absf(jc.x.x * jc.y.y - jc.y.x * jc.x.y)))
+				var rad := maxf(16.0, float(fx.get("radius", 56.0)))
+				match kind:
+					"lob_target":
+						_draw_semantic_lob_target(p1, pr_c["screen"], rad, t, fx_alpha, ws)
+					"slam_wave":
+						_draw_semantic_slam_wave(p1, rad, t, alpha, ws)
+					"force_attract":
+						_draw_semantic_force_attract(p1, rad, t, alpha, ws)
+					"force_repel":
+						_draw_semantic_force_repel(p1, rad, t, alpha, ws)
+					"force_vortex":
+						_draw_semantic_force_vortex(p1, rad, t, alpha, ws)
+					"grind_field":
+						_draw_semantic_grind_field(p1, rad, t, alpha, ws)
+					"element_pool":
+						var elem_k := str(fx.get("element", "paint"))
+						_draw_semantic_element_pool(p1, rad, t, elem_k, base_col, alpha, ws)
+					"delayed_detonate":
+						var prog := clampf(float(fx.get("progress", t)), 0.0, 1.0)
+						_draw_semantic_delayed_detonate(p1, pr_c["screen"], rad, prog, fx_alpha, ws)
+					"hook_pulse":
+						_draw_semantic_hook_pulse(pr_c["screen"], rad, t, base_col, alpha, ws, p1)
+					"ring":
+						# Legacy fallback: broken tactical ink brackets (never a plain generic circle)
+						_draw_semantic_tactical_burst(p1, rad, t, base_col, alpha, ws)
 				drawn += 1
-			elif kind == "lightning" or (kind == "beam" and (bool(fx.get("lightning", false)) or base_col.to_html(false) == "73d7ff")):
+				continue
+
+			# Linear FX: lightning, beam, blink_trail
+			if kind == "lightning" or (kind == "beam" and (bool(fx.get("lightning", false)) or base_col.to_html(false) == "73d7ff")):
 				var p2l: Vector2 = fx.get("pos2", p1)
-				var pr1l: Dictionary = field.project_world_to_overlay(p1)
-				var pr2l: Dictionary = field.project_world_to_overlay(p2l)
+				var pr1l: Dictionary = _proj(p1)
+				var pr2l: Dictionary = _proj(p2l)
 				if not bool(pr1l["ok"]) or not bool(pr2l["ok"]):
 					continue
-				var sp1l: Vector2 = pr1l["screen"]
-				var sp2l: Vector2 = pr2l["screen"]
 				var w_bolt := maxf(1.8, base_w * (1.0 - 0.35 * t))
 				var flicker_step := floorf(age * 24.0)
 				var seed_v := flicker_step * 7.31 + p1.x * 0.037 + p2l.y * 0.053
-				BulletFxBatchLayer.draw_lightning_bolt(self, sp1l, sp2l, w_bolt, alpha, seed_v)
+				var bolt := BulletFxBatchLayer.build_lightning_bolt(pr1l["screen"], pr2l["screen"], seed_v, 6)
+				var main_pts: PackedVector2Array = bolt["main"]
+				_b_polyline(main_pts, Color(0.0, 0.0, 0.0, alpha * 0.85), w_bolt + 2.6)
+				_b_polyline(main_pts, Color(C_MINT.r, C_MINT.g, C_MINT.b, alpha * 0.96), w_bolt)
+				_b_polyline(main_pts, Color(1.0, 1.0, 1.0, minf(1.0, alpha * 1.05)), maxf(1.0, w_bolt * 0.45))
+				for f_raw in bolt["forks"]:
+					var fp: PackedVector2Array = f_raw
+					_b_polyline(fp, Color(0.0, 0.0, 0.0, alpha * 0.65), maxf(1.2, w_bolt * 0.6) + 1.4)
+					_b_polyline(fp, Color(1.0, 1.0, 1.0, alpha * 0.92), maxf(1.0, w_bolt * 0.45))
 				drawn += 1
 			elif kind == "beam":
 				var p2: Vector2 = fx.get("pos2", p1)
-				var pr1: Dictionary = field.project_world_to_overlay(p1)
-				var pr2: Dictionary = field.project_world_to_overlay(p2)
+				var pr1: Dictionary = _proj(p1)
+				var pr2: Dictionary = _proj(p2)
 				if not bool(pr1["ok"]) or not bool(pr2["ok"]):
 					continue
-				var sp1: Vector2 = pr1["screen"]
-				var sp2: Vector2 = pr2["screen"]
 				var w_beam := maxf(1.4, base_w * (1.0 - 0.45 * t))
-				draw_line(sp1, sp2, Color(base_col.r, base_col.g, base_col.b, alpha * 0.35), w_beam * 1.8, false)
-				draw_line(sp1, sp2, Color(base_col.r, base_col.g, base_col.b, alpha), w_beam, false)
-				draw_line(sp1, sp2, Color(lerpf(base_col.r, 1.0, 0.72), lerpf(base_col.g, 1.0, 0.72), lerpf(base_col.b, 1.0, 0.72), minf(1.0, alpha * 1.05)), maxf(1.0, w_beam * 0.42), false)
-				drawn += 1
-			elif kind == "lob_target":
-				var r_tgt := maxf(14.0, float(fx.get("radius", 52.0)))
-				var pr_t: Dictionary = field.project_world_to_overlay(p1)
-				if not bool(pr_t["ok"]):
-					continue
-				var st_pt: Vector2 = pr_t["screen"]
-				var jt: Transform2D = field.overlay_jacobian(p1)
-				var ws_t := maxf(0.35, sqrt(absf(jt.x.x * jt.y.y - jt.y.x * jt.x.y)))
-				var alpha_t := clampf((0.45 + 0.55 * t) * fx_alpha, 0.15, 0.95)
-				var c_ring := Color(base_col.r, base_col.g, base_col.b, alpha_t)
-				var c_fill := Color(base_col.r, base_col.g, base_col.b, alpha_t * 0.24)
-				_arc(p1, r_tgt, 0.0, TAU, segs, c_ring, maxf(1.6, 2.8 * ws_t))
-				_arc(p1, r_tgt * lerpf(0.22, 0.96, t), 0.0, TAU, maxi(12, segs - 6), c_fill, maxf(2.0, 5.0 * ws_t))
-				var tick := r_tgt * 0.28 * ws_t
-				var rr := r_tgt * ws_t
-				draw_line(st_pt + Vector2(-rr - tick * 0.5, 0.0), st_pt + Vector2(-rr + tick, 0.0), c_ring, 2.0, false)
-				draw_line(st_pt + Vector2(rr - tick, 0.0), st_pt + Vector2(rr + tick * 0.5, 0.0), c_ring, 2.0, false)
-				draw_line(st_pt + Vector2(0.0, -rr - tick * 0.5), st_pt + Vector2(0.0, -rr + tick), c_ring, 2.0, false)
-				draw_line(st_pt + Vector2(0.0, rr - tick), st_pt + Vector2(0.0, rr + tick * 0.5), c_ring, 2.0, false)
+				_b_line(pr1["screen"], pr2["screen"], Color(0.0, 0.0, 0.0, alpha * 0.75), w_beam * 1.7)
+				_b_line(pr1["screen"], pr2["screen"], Color(base_col.r, base_col.g, base_col.b, alpha), w_beam)
+				_b_line(pr1["screen"], pr2["screen"], Color(1.0, 1.0, 1.0, minf(1.0, alpha * 1.05)), maxf(1.0, w_beam * 0.42))
 				drawn += 1
 			elif kind == "blink_trail":
 				var p2b: Vector2 = fx.get("pos2", p1)
-				var pr1b: Dictionary = field.project_world_to_overlay(p1)
-				var pr2b: Dictionary = field.project_world_to_overlay(p2b)
+				var pr1b: Dictionary = _proj(p1)
+				var pr2b: Dictionary = _proj(p2b)
 				if not bool(pr1b["ok"]) or not bool(pr2b["ok"]):
 					continue
 				var sp1b: Vector2 = pr1b["screen"]
 				var sp2b: Vector2 = pr2b["screen"]
 				var wb := maxf(1.8, base_w * (1.0 - 0.5 * t))
-				draw_circle(sp1b, maxf(3.0, 9.0 * (1.0 - t)), Color(base_col.r, base_col.g, base_col.b, alpha * 0.45))
-				draw_line(sp1b, sp2b, Color(base_col.r, base_col.g, base_col.b, alpha * 0.40), wb * 2.2, false)
-				draw_line(sp1b, sp2b, Color(1.0, 1.0, 1.0, minf(1.0, alpha * 0.95)), maxf(1.2, wb * 0.65), false)
-				var star_r := maxf(4.0, 14.0 * (1.0 - t * 0.7))
-				var c_st := Color(base_col.r, base_col.g, base_col.b, alpha)
-				draw_line(sp2b + Vector2(-star_r, 0.0), sp2b + Vector2(star_r, 0.0), c_st, 2.2, false)
-				draw_line(sp2b + Vector2(0.0, -star_r), sp2b + Vector2(0.0, star_r), c_st, 2.2, false)
+				_b_line(sp1b, sp2b, Color(0.0, 0.0, 0.0, alpha * 0.78), wb * 2.0)
+				_b_line(sp1b, sp2b, Color(C_MINT.r, C_MINT.g, C_MINT.b, alpha * 0.92), wb)
+				_b_line(sp1b, sp2b, Color(1.0, 1.0, 1.0, minf(1.0, alpha * 0.96)), maxf(1.1, wb * 0.5))
+				var star_r := maxf(5.0, 15.0 * (1.0 - t * 0.65))
+				_b_star_screen(sp2b, star_r + 2.2, (star_r + 2.2) * 0.25, 4, 0.0, Color(0.0, 0.0, 0.0, alpha))
+				_b_star_screen(sp2b, star_r, star_r * 0.22, 4, 0.0, Color(1.0, 1.0, 1.0, alpha))
 				drawn += 1
-			elif kind == "slam_wave":
-				var r_sw := maxf(24.0, float(fx.get("radius", 90.0))) * lerpf(0.28, 1.12, 1.0 - pow(1.0 - t, 2.0))
-				var jsw: Transform2D = field.overlay_jacobian(p1)
-				var ws_sw := maxf(0.35, sqrt(absf(jsw.x.x * jsw.y.y - jsw.y.x * jsw.x.y)))
-				var w_sw := maxf(1.8, 4.6 * ws_sw * (1.0 - 0.55 * t))
-				var c_sw1 := Color(base_col.r, base_col.g, base_col.b, alpha)
-				var c_sw2 := Color(0.0, 0.0, 0.0, alpha * 0.72)
-				_arc(p1, r_sw, 0.0, TAU, segs, c_sw2, w_sw + 2.0)
-				_arc(p1, r_sw, 0.0, TAU, segs, c_sw1, w_sw)
-				_arc(p1, r_sw * 0.68, 0.0, TAU, maxi(12, segs - 6), Color(1.0, 1.0, 1.0, alpha * 0.75), maxf(1.2, w_sw * 0.5))
-				drawn += 1
-			elif kind == "hook_pulse":
-				var r_hp := maxf(16.0, float(fx.get("radius", 48.0))) * lerpf(0.35, 1.08, t)
-				var pr_hp: Dictionary = field.project_world_to_overlay(p1)
-				if not bool(pr_hp["ok"]):
+
+	# 1. lob_target: 4-corner tactical brackets + center crosshair/star + shrinking countdown ring
+	func _draw_semantic_lob_target(wp: Vector2, sp: Vector2, r_tgt: float, t: float, fx_alpha: float, ws: float) -> void:
+		var a_vis := clampf((0.68 + 0.32 * t) * fx_alpha, 0.25, 1.0)
+		var ink := Color(0.0, 0.0, 0.0, a_vis)
+		var urgent := t > 0.62 and (int(floor(t * 22.0)) % 2 == 0)
+		var accent := Color(C_WHITE.r, C_WHITE.g, C_WHITE.b, a_vis) if urgent else Color(C_CRIMSON.r, C_CRIMSON.g, C_CRIMSON.b, a_vis)
+		var bw := maxf(2.2, 3.6 * ws)
+
+		# 4-corner tactical brackets ┌ ┐ └ ┘ on world ground plane (pulse slightly inward)
+		var box_r := r_tgt * lerpf(1.04, 0.90, t)
+		var arm := box_r * 0.44
+		var corners := [
+			[Vector2(-1.0, -1.0), Vector2(1.0, 0.0), Vector2(0.0, 1.0)],
+			[Vector2(1.0, -1.0), Vector2(-1.0, 0.0), Vector2(0.0, 1.0)],
+			[Vector2(1.0, 1.0), Vector2(-1.0, 0.0), Vector2(0.0, -1.0)],
+			[Vector2(-1.0, 1.0), Vector2(1.0, 0.0), Vector2(0.0, -1.0)],
+		]
+		for c_def in corners:
+			var corner: Vector2 = wp + (c_def[0] as Vector2) * box_r
+			var p_a: Vector2 = corner + (c_def[1] as Vector2) * arm
+			var p_b: Vector2 = corner + (c_def[2] as Vector2) * arm
+			var wpts := PackedVector2Array([p_a, corner, p_b])
+			_world_polyline(wpts, ink, bw + 3.0)
+			_world_polyline(wpts, accent, bw)
+
+		# Countdown pressure inner ring shrinking urgently inward (4 broken pressure arcs)
+		var shrink_r := r_tgt * lerpf(0.92, 0.14, pow(t, 1.35))
+		var rot := t * 2.4
+		for k in 4:
+			var a0 := rot + float(k) * (PI * 0.5) + 0.18
+			var a1 := rot + float(k + 1) * (PI * 0.5) - 0.18
+			_arc(wp, shrink_r, a0, a1, 6, ink, bw + 2.4)
+			_arc(wp, shrink_r, a0, a1, 6, Color(C_CRIMSON.r, C_CRIMSON.g, C_CRIMSON.b, a_vis), bw * 0.85)
+
+		# Center tactical crosshair + 4-point star
+		var cross_r := maxf(6.0, r_tgt * 0.24)
+		_world_line(wp + Vector2(-cross_r, 0.0), wp + Vector2(cross_r, 0.0), ink, bw + 1.8)
+		_world_line(wp + Vector2(0.0, -cross_r), wp + Vector2(0.0, cross_r), ink, bw + 1.8)
+		_world_line(wp + Vector2(-cross_r, 0.0), wp + Vector2(cross_r, 0.0), accent, bw * 0.7)
+		_world_line(wp + Vector2(0.0, -cross_r), wp + Vector2(0.0, cross_r), accent, bw * 0.7)
+		var sr := maxf(5.5, 11.0 * ws * (0.85 + 0.35 * t))
+		_b_star_screen(sp, sr + 2.0, (sr + 2.0) * 0.28, 4, 0.0, ink)
+		_b_star_screen(sp, sr, sr * 0.22, 4, 0.0, C_WHITE if urgent else C_CRIMSON)
+
+	# 2. slam_wave: 6-8 jagged black comic ground fissures + flying rock wedges + fractured ink arc shards
+	func _draw_semantic_slam_wave(wp: Vector2, rad: float, t: float, alpha: float, ws: float) -> void:
+		var ease_t := 1.0 - pow(1.0 - t, 2.2)
+		var cur_r := rad * lerpf(0.30, 1.12, ease_t)
+		var ink := Color(0.0, 0.0, 0.0, minf(1.0, alpha * 1.15))
+		var white := Color(1.0, 1.0, 1.0, alpha * 0.96)
+		var red := Color(C_CRIMSON.r, C_CRIMSON.g, C_CRIMSON.b, alpha * 0.95)
+		var seed_base := wp.x * 0.13 + wp.y * 0.29
+
+		# 7 jagged black comic ground fissures tearing outward from center
+		var crack_count := 7
+		for k in crack_count:
+			var base_a := float(k) * (TAU / float(crack_count)) + (_hash01(seed_base + float(k)) - 0.5) * 0.42
+			var dir := Vector2.from_angle(base_a)
+			var perp := Vector2(-dir.y, dir.x)
+			var c_len := cur_r * (0.72 + 0.36 * _hash01(seed_base + float(k) * 3.7))
+			var pts := PackedVector2Array()
+			pts.append(wp + dir * (rad * 0.08))
+			for s in range(1, 5):
+				var u := float(s) / 4.0
+				var jag := (1.0 if (s % 2 == 0) else -1.0) * rad * 0.11 * (1.0 - u * 0.35)
+				pts.append(wp + dir * (c_len * u) + perp * jag)
+			var cw := maxf(2.4, 5.2 * ws * (1.0 - 0.45 * t))
+			_world_polyline(pts, ink, cw + 1.8)
+			_world_polyline(pts, white, maxf(1.1, cw * 0.32))
+
+		# Fractured thick ink shockwave arc shards (5 broken arc segments, never a full circle)
+		var shard_w := maxf(2.4, 6.2 * ws * (1.0 - 0.55 * t))
+		for k in 5:
+			var sa := float(k) * (TAU / 5.0) + _hash01(seed_base + float(k) * 5.1) * 0.35
+			var span := 0.55 + 0.30 * _hash01(seed_base + float(k) * 9.3)
+			_arc(wp, cur_r, sa, sa + span, 6, ink, shard_w + 3.2)
+			_arc(wp, cur_r, sa, sa + span, 6, red if (k % 2 == 0) else white, shard_w * 0.65)
+
+		# 6 flying angular rock wedges launching outward with parabolic screen-Y lift
+		var lift := sin(clampf(t * 1.15, 0.0, 1.0) * PI) * 34.0 * ws
+		for k in 6:
+			var ra := float(k) * (TAU / 6.0) + 0.25 + _hash01(seed_base + float(k) * 11.7) * 0.4
+			var r_dist := cur_r * (0.48 + 0.45 * ease_t)
+			var pr: Dictionary = _proj(wp + Vector2.from_angle(ra) * r_dist)
+			if not bool(pr["ok"]):
+				continue
+			var rp: Vector2 = (pr["screen"] as Vector2) + Vector2(0.0, -lift * (0.7 + 0.5 * _hash01(float(k) * 2.1)))
+			var sz := maxf(4.5, 10.5 * ws * (1.0 - 0.45 * t))
+			var rot := ra + t * 5.5
+			var v0 := rp + Vector2.from_angle(rot) * sz
+			var v1 := rp + Vector2.from_angle(rot + 2.2) * (sz * 0.78)
+			var v2 := rp + Vector2.from_angle(rot + 4.3) * (sz * 0.62)
+			var pad := 2.0
+			_b_tri(rp + Vector2.from_angle(rot) * (sz + pad), rp + Vector2.from_angle(rot + 2.2) * (sz * 0.78 + pad), rp + Vector2.from_angle(rot + 4.3) * (sz * 0.62 + pad), ink)
+			_b_tri(v0, v1, v2, white if (k % 2 == 0) else red)
+
+	# 3a. force_attract: inward-sucking converging chevron arrow wind streaks
+	func _draw_semantic_force_attract(wp: Vector2, rad: float, t: float, alpha: float, ws: float) -> void:
+		var ink := Color(0.0, 0.0, 0.0, minf(1.0, alpha * 1.05))
+		var mint := Color(C_MINT.r, C_MINT.g, C_MINT.b, alpha)
+		var white := Color(1.0, 1.0, 1.0, alpha * 0.92)
+		var lw := maxf(2.0, 3.4 * ws)
+		var count := 6
+		var phase := fposmod(t * 1.35, 1.0)
+		for k in count:
+			var a := float(k) * (TAU / float(count)) + 0.25
+			var dir := Vector2.from_angle(a)
+			var perp := Vector2(-dir.y, dir.x)
+			# Streak rushes inward from 1.15r -> 0.22r
+			var head_r := rad * lerpf(1.05, 0.20, phase)
+			var tail_r := minf(rad * 1.25, head_r + rad * 0.42)
+			var head_w := wp + dir * head_r
+			var tail_w := wp + dir * tail_r
+			_world_line(tail_w, head_w, ink, lw + 2.8)
+			_world_line(tail_w, head_w, mint, lw)
+			# Inward-pointing chevron arrowhead at head_w
+			var wing := rad * 0.16
+			var c_l := head_w + dir * wing + perp * (wing * 0.78)
+			var c_r := head_w + dir * wing - perp * (wing * 0.78)
+			var cpts := PackedVector2Array([c_l, head_w, c_r])
+			_world_polyline(cpts, ink, lw + 2.8)
+			_world_polyline(cpts, white, lw * 0.85)
+		# Tight suction core 4-pt star
+		var pc: Dictionary = _proj(wp)
+		if bool(pc["ok"]):
+			var cr := maxf(5.0, 12.0 * ws * (0.7 + 0.4 * sin(t * PI)))
+			_b_star_screen(pc["screen"], cr + 2.2, (cr + 2.2) * 0.30, 4, t * 4.0, ink)
+			_b_star_screen(pc["screen"], cr, cr * 0.25, 4, t * 4.0, mint)
+
+	# 3b. force_repel: outward-blasting wedge wind walls / pressure shields
+	func _draw_semantic_force_repel(wp: Vector2, rad: float, t: float, alpha: float, ws: float) -> void:
+		var ink := Color(0.0, 0.0, 0.0, minf(1.0, alpha * 1.05))
+		var red := Color(C_CRIMSON.r, C_CRIMSON.g, C_CRIMSON.b, alpha)
+		var white := Color(1.0, 1.0, 1.0, alpha * 0.95)
+		var ease_t := 1.0 - pow(1.0 - t, 1.8)
+		var cur_r := rad * lerpf(0.28, 1.15, ease_t)
+		var lw := maxf(2.2, 4.0 * ws)
+		var count := 6
+		for k in count:
+			var a := float(k) * (TAU / float(count))
+			var dir := Vector2.from_angle(a)
+			var perp := Vector2(-dir.y, dir.x)
+			# Curved outward-facing blast shield wedge
+			var tip := wp + dir * (cur_r + rad * 0.14)
+			var side_l := wp + dir * (cur_r - rad * 0.06) + perp * (rad * 0.28)
+			var side_r := wp + dir * (cur_r - rad * 0.06) - perp * (rad * 0.28)
+			var wpts := PackedVector2Array([side_l, tip, side_r])
+			_world_polyline(wpts, ink, lw + 3.4)
+			_world_polyline(wpts, red, lw)
+			# Secondary inner push chevron
+			var tip2 := wp + dir * (cur_r * 0.72)
+			var s2l := wp + dir * (cur_r * 0.56) + perp * (rad * 0.18)
+			var s2r := wp + dir * (cur_r * 0.56) - perp * (rad * 0.18)
+			var wpts2 := PackedVector2Array([s2l, tip2, s2r])
+			_world_polyline(wpts2, ink, lw + 1.8)
+			_world_polyline(wpts2, white, lw * 0.65)
+
+	# 3c. force_vortex: 3 fast-spinning thick ink + mint spiral arms
+	func _draw_semantic_force_vortex(wp: Vector2, rad: float, t: float, alpha: float, ws: float) -> void:
+		var ink := Color(0.0, 0.0, 0.0, minf(1.0, alpha * 1.1))
+		var mint := Color(C_MINT.r, C_MINT.g, C_MINT.b, alpha * 0.96)
+		var white := Color(1.0, 1.0, 1.0, alpha * 0.92)
+		var base_rot := float(field._fx_time) * 8.5 + t * 4.2
+		var arm_w := maxf(2.6, 5.0 * ws)
+		for arm in 3:
+			var a_off := base_rot + float(arm) * (TAU / 3.0)
+			var pts := PackedVector2Array()
+			var steps := 11
+			for s in range(steps):
+				var u := float(s) / float(steps - 1)
+				var ang := a_off - u * 3.85
+				var rr := rad * lerpf(1.08, 0.14, pow(u, 0.85))
+				pts.append(wp + Vector2.from_angle(ang) * rr)
+			_world_polyline(pts, ink, arm_w + 3.4)
+			_world_polyline(pts, mint, arm_w)
+			# Bright leading speed filament on inner half
+			var inner_pts := PackedVector2Array()
+			for s in range(steps / 2, steps):
+				inner_pts.append(pts[s])
+			_world_polyline(inner_pts, white, maxf(1.2, arm_w * 0.42))
+		# Spinning black/white vortex eye
+		var pc: Dictionary = _proj(wp)
+		if bool(pc["ok"]):
+			var er := maxf(5.5, 11.0 * ws)
+			_b_circle(pc["screen"], er, ink, 10)
+			_b_star_screen(pc["screen"], er * 0.72, er * 0.25, 3, base_rot * 1.4, white)
+
+	# 4a. grind_field: fast-spinning jagged sawtooth blades + sharp crimson slash arcs
+	func _draw_semantic_grind_field(wp: Vector2, rad: float, t: float, alpha: float, ws: float) -> void:
+		var ink := Color(0.0, 0.0, 0.0, minf(1.0, alpha * 1.15))
+		var white := Color(1.0, 1.0, 1.0, alpha * 0.96)
+		var red := Color(C_CRIMSON.r, C_CRIMSON.g, C_CRIMSON.b, alpha * 0.95)
+		var rot := float(field._fx_time) * 14.0 + t * 5.0
+		var teeth := 8
+		var r_out := rad * 0.94
+		var r_in := rad * 0.62
+		var rim_ink := PackedVector2Array()
+		var rim_blade := PackedVector2Array()
+		# Jagged spinning sawtooth polygon ring (sawtooth wedges around hub)
+		for k in teeth:
+			var a0 := rot + float(k) * (TAU / float(teeth))
+			var a_tip := a0 + (TAU / float(teeth)) * 0.68
+			var a_back := a0 + (TAU / float(teeth)) * 0.95
+			var p0: Dictionary = _proj(wp + Vector2.from_angle(a0) * r_in)
+			var p1: Dictionary = _proj(wp + Vector2.from_angle(a_tip) * r_out)
+			var p2: Dictionary = _proj(wp + Vector2.from_angle(a_back) * r_in)
+			if bool(p0["ok"]) and bool(p1["ok"]) and bool(p2["ok"]):
+				var s0: Vector2 = p0["screen"]
+				var s1: Vector2 = p1["screen"]
+				var s2: Vector2 = p2["screen"]
+				_b_tri(s0, s1, s2, ink)
+				var mid := (s0 + s1 + s2) / 3.0
+				_b_tri(s0.lerp(mid, 0.22), s1.lerp(mid, 0.16), s2.lerp(mid, 0.22), white)
+			rim_ink.append(wp + Vector2.from_angle(a0) * r_in)
+			rim_blade.append(wp + Vector2.from_angle(a_tip) * (r_out * 0.98))
+		# 3 high-speed crimson slash-cut arcs tearing across the blade zone
+		var sw := maxf(2.2, 4.4 * ws)
+		for k in 3:
+			var sa := -rot * 1.35 + float(k) * (TAU / 3.0)
+			_arc(wp, rad * 0.80, sa, sa + 1.05, 7, ink, sw + 2.6)
+			_arc(wp, rad * 0.80, sa, sa + 1.05, 7, red, sw * 0.78)
+		# Center spinning axle star
+		var pc: Dictionary = _proj(wp)
+		if bool(pc["ok"]):
+			_b_star_screen(pc["screen"], maxf(6.0, 13.0 * ws), maxf(2.5, 5.0 * ws), 4, rot * 0.8, ink)
+			_b_star_screen(pc["screen"], maxf(4.0, 8.5 * ws), maxf(1.8, 3.2 * ws), 4, rot * 0.8, red)
+
+	# 4b. element_pool: organic irregular ink-splatter puddles (fire flames / ice hex crystal / poison bubbles)
+	func _draw_semantic_element_pool(wp: Vector2, rad: float, t: float, elem: String, base_col: Color, alpha: float, ws: float) -> void:
+		var fade := clampf(1.0 - smoothstep(0.68, 1.0, t), 0.0, 1.0) * alpha
+		if fade <= 0.02:
+			return
+		var ink := Color(0.0, 0.0, 0.0, minf(1.0, fade * 1.1))
+		var white := Color(1.0, 1.0, 1.0, fade * 0.92)
+		var seed_f := wp.x * 0.071 + wp.y * 0.113
+		var t_now := float(field._fx_time)
+
+		if elem == "ice":
+			# Hexagonal angular frost crystal base + internal fracture lines + sharp ice shards
+			var hex_out := PackedVector2Array()
+			var hex_in := PackedVector2Array()
+			var hex_rot := _hash01(seed_f) * 1.05
+			for i in 7:
+				var a := hex_rot + float(i % 6) * (TAU / 6.0)
+				var jitter := 0.86 + 0.24 * _hash01(seed_f + float(i % 6) * 2.3)
+				hex_out.append(wp + Vector2.from_angle(a) * (rad * jitter * 1.08))
+				hex_in.append(wp + Vector2.from_angle(a) * (rad * jitter * 0.94))
+			_world_fan(wp, hex_out, ink)
+			_world_fan(wp, hex_in, Color(C_MINT.r, C_MINT.g, C_MINT.b, fade * 0.86))
+			# Internal crisp white fracture cracks + protruding angular ice crystal shards
+			for i in 6:
+				var a := hex_rot + float(i) * (TAU / 6.0)
+				var tip := wp + Vector2.from_angle(a) * (rad * 0.92)
+				_world_line(wp, tip, white, maxf(1.4, 2.2 * ws))
+				if i % 2 == 0:
+					var pr: Dictionary = _proj(wp + Vector2.from_angle(a) * (rad * 0.58))
+					if bool(pr["ok"]):
+						var sp: Vector2 = pr["screen"]
+						var h := maxf(8.0, 18.0 * ws)
+						var hw := maxf(3.5, 6.0 * ws)
+						_b_tri(sp + Vector2(-hw - 1.5, 0.0), sp + Vector2(0.0, -h - 2.0), sp + Vector2(hw + 1.5, 0.0), ink)
+						_b_tri(sp + Vector2(-hw, 0.0), sp + Vector2(0.0, -h), sp + Vector2(hw, 0.0), white)
+			return
+
+		# Organic irregular multi-lobe ink-splatter puddle (for fire, poison, paint)
+		var fill_col := C_CRIMSON if elem == "fire" else (C_TOXIC if elem == "poison" else base_col)
+		var lobes := 14
+		var rim_out := PackedVector2Array()
+		var rim_in := PackedVector2Array()
+		for i in range(lobes + 1):
+			var a := float(i % lobes) * (TAU / float(lobes))
+			var organic := 0.82 + 0.24 * sin(a * 3.0 + seed_f) + 0.14 * cos(a * 5.0 - seed_f * 1.7)
+			rim_out.append(wp + Vector2.from_angle(a) * (rad * organic * 1.07))
+			rim_in.append(wp + Vector2.from_angle(a) * (rad * organic * 0.95))
+		_world_fan(wp, rim_out, ink)
+		_world_fan(wp, rim_in, Color(fill_col.r, fill_col.g, fill_col.b, fade * 0.85))
+
+		if elem == "fire":
+			# Hot white core splash + 5 jagged dancing flame tongues rising upward (-Y)
+			var core_rim := PackedVector2Array()
+			for i in range(lobes + 1):
+				var a := float(i % lobes) * (TAU / float(lobes))
+				var organic := 0.42 + 0.14 * sin(a * 4.0 + seed_f + t_now * 6.0)
+				core_rim.append(wp + Vector2.from_angle(a) * (rad * organic))
+			_world_fan(wp, core_rim, white)
+			for k in 5:
+				var fa := float(k) * (TAU / 5.0) + seed_f
+				var pr: Dictionary = _proj(wp + Vector2.from_angle(fa) * (rad * 0.55))
+				if not bool(pr["ok"]):
 					continue
-				var sp_hp: Vector2 = pr_hp["screen"]
-				var jhp: Transform2D = field.overlay_jacobian(p1)
-				var ws_hp := maxf(0.35, sqrt(absf(jhp.x.x * jhp.y.y - jhp.y.x * jhp.x.y)))
-				var c_hp := Color(base_col.r, base_col.g, base_col.b, alpha)
-				_arc(p1, r_hp, 0.0, TAU, maxi(12, segs - 4), c_hp, maxf(1.5, 2.6 * ws_hp))
-				var sr := maxf(4.0, r_hp * 0.45 * ws_hp * (1.0 - 0.5 * t))
-				draw_line(sp_hp + Vector2(-sr, 0.0), sp_hp + Vector2(sr, 0.0), Color(1.0, 1.0, 1.0, alpha), 2.0, false)
-				draw_line(sp_hp + Vector2(0.0, -sr), sp_hp + Vector2(0.0, sr), Color(1.0, 1.0, 1.0, alpha), 2.0, false)
-				drawn += 1
+				var base_p: Vector2 = pr["screen"]
+				var flick := sin(t_now * 16.0 + float(k) * 2.1 + seed_f)
+				var fh := maxf(10.0, (20.0 + 7.0 * flick) * ws)
+				var fw := maxf(4.0, 7.5 * ws)
+				var tip := base_p + Vector2(flick * 4.0 * ws, -fh)
+				_b_tri(base_p + Vector2(-fw - 1.6, 1.0), tip + Vector2(0.0, -2.2), base_p + Vector2(fw + 1.6, 1.0), ink)
+				_b_tri(base_p + Vector2(-fw, 0.0), tip, base_p + Vector2(fw, 0.0), Color(C_CRIMSON.r, C_CRIMSON.g, C_CRIMSON.b, fade))
+				_b_tri(base_p + Vector2(-fw * 0.45, 0.0), base_p.lerp(tip, 0.62), base_p + Vector2(fw * 0.45, 0.0), white)
+		elif elem == "poison":
+			# 4 bubbling black-outlined toxic bubbles pulsing & popping
+			for k in 4:
+				var ba := float(k) * (TAU / 4.0) + seed_f * 1.3
+				var pr: Dictionary = _proj(wp + Vector2.from_angle(ba) * (rad * (0.28 + 0.34 * _hash01(seed_f + float(k)))))
+				if not bool(pr["ok"]):
+					continue
+				var bp: Vector2 = pr["screen"]
+				var cyc := fposmod(t_now * 2.6 + float(k) * 0.27, 1.0)
+				var br := maxf(3.0, (5.5 + 5.5 * sin(cyc * PI)) * ws)
+				var lift_y := -cyc * 8.0 * ws
+				var bc := bp + Vector2(0.0, lift_y)
+				_b_circle(bc, br + 2.0, ink, 10)
+				_b_circle(bc, br, Color(C_TOXIC.r, C_TOXIC.g, C_TOXIC.b, fade), 10)
+				_b_circle(bc + Vector2(-br * 0.30, -br * 0.30), maxf(1.2, br * 0.30), white, 6)
+		else:
+			# Comic ink-splatter droplets around puddle rim
+			for k in 5:
+				var da := float(k) * (TAU / 5.0) + seed_f
+				var pr: Dictionary = _proj(wp + Vector2.from_angle(da) * (rad * 1.18))
+				if bool(pr["ok"]):
+					var dr := maxf(2.6, 5.2 * ws)
+					_b_circle(pr["screen"], dr + 1.5, ink, 8)
+					_b_circle(pr["screen"], dr, Color(fill_col.r, fill_col.g, fill_col.b, fade), 8)
 
-	const PRINT_BAYER := [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+	# 5. delayed_detonate: radial sector fuse progress fill (0->360 deg) + accelerating red/white strobe
+	func _draw_semantic_delayed_detonate(wp: Vector2, sp: Vector2, rad: float, progress: float, fx_alpha: float, ws: float) -> void:
+		var prog := clampf(progress, 0.02, 1.0)
+		var a_vis := clampf(0.88 * fx_alpha, 0.2, 1.0)
+		var ink := Color(0.0, 0.0, 0.0, a_vis)
+		# Accelerating red/white strobe frequency: 6 Hz -> 28 Hz
+		var strobe_phase := prog * (6.0 + 22.0 * prog) * 1.6
+		var flash_white := sin(strobe_phase * PI) > 0.0
+		var fill_c := Color(1.0, 1.0, 1.0, a_vis * 0.88) if flash_white else Color(C_CRIMSON.r, C_CRIMSON.g, C_CRIMSON.b, a_vis * 0.86)
+		var rim_c := Color(C_CRIMSON.r, C_CRIMSON.g, C_CRIMSON.b, a_vis) if flash_white else Color(1.0, 1.0, 1.0, a_vis)
 
-	## v5 compact HIT ring (screen space): ink ring, radial Bayer 4x4 outer band,
+		# Filled radial pie sector 0 -> prog * TAU on ground plane
+		var segs := maxi(4, int(ceil(prog * 22.0)))
+		var rim_pts := PackedVector2Array()
+		var a_start := -PI * 0.5
+		var a_end := a_start + prog * TAU
+		for i in range(segs + 1):
+			var a := lerpf(a_start, a_end, float(i) / float(segs))
+			rim_pts.append(wp + Vector2.from_angle(a) * rad)
+		_world_fan(wp, rim_pts, fill_c)
+
+		# Bold comic ink border along the active sector arc + leading/trailing radii
+		var lw := maxf(2.4, 4.0 * ws)
+		_arc(wp, rad, a_start, a_end, segs, ink, lw + 2.4)
+		_arc(wp, rad, a_start, a_end, segs, rim_c, lw * 0.65)
+		_world_line(wp, wp + Vector2.from_angle(a_start) * rad, ink, lw + 1.5)
+		_world_line(wp, wp + Vector2.from_angle(a_end) * rad, ink, lw + 1.5)
+
+		# 8 outer tactical countdown ticks (broken dial frame, not a plain circle)
+		for k in 8:
+			var ta := a_start + float(k) * (TAU / 8.0)
+			var p_in := wp + Vector2.from_angle(ta) * (rad * 0.92)
+			var p_out := wp + Vector2.from_angle(ta) * (rad * 1.14)
+			_world_line(p_in, p_out, ink, lw + 1.6)
+			_world_line(p_in, p_out, rim_c, lw * 0.6)
+
+		# Urgent center warning spark star growing sharper right before detonation
+		var sr := maxf(6.0, (10.0 + 9.0 * prog) * ws)
+		_b_star_screen(sp, sr + 2.4, (sr + 2.4) * 0.28, 4, prog * 4.0, ink)
+		_b_star_screen(sp, sr, sr * 0.22, 4, prog * 4.0, C_WHITE if flash_white else C_CRIMSON)
+
+	# 6. hook_pulse: compact comic 4-point star flash + 2 short sharp trigger spikes (zero ground circle)
+	func _draw_semantic_hook_pulse(sp: Vector2, rad: float, t: float, base_col: Color, alpha: float, ws: float, wp: Vector2) -> void:
+		# Pop big fast, then snap shut crisply — ZERO ground circle!
+		var snap := (1.0 - pow(1.0 - minf(1.0, t * 4.0), 2.0)) * (1.0 - smoothstep(0.32, 1.0, t))
+		var star_r := clampf(rad * 0.36 * ws, 10.0, 26.0) * (0.45 + 0.85 * snap)
+		var ink := Color(0.0, 0.0, 0.0, minf(1.0, alpha * 1.15))
+		var core := Color(1.0, 1.0, 1.0, alpha)
+		var accent := Color(C_MINT.r, C_MINT.g, C_MINT.b, alpha) if base_col.b >= base_col.r else Color(C_CRIMSON.r, C_CRIMSON.g, C_CRIMSON.b, alpha)
+		var seed_v := wp.x * 0.17 + wp.y * 0.23
+		var rot := _hash01(seed_v) * 0.75
+
+		# Compact comic 4-point star flash at trigger point
+		_b_star_screen(sp, star_r + 2.6, (star_r + 2.6) * 0.26, 4, rot, ink)
+		_b_star_screen(sp, star_r, star_r * 0.22, 4, rot, accent)
+		_b_star_screen(sp, star_r * 0.62, star_r * 0.15, 4, rot, core)
+
+		# 2 short sharp comic trigger spikes bursting from trigger point
+		for k in 2:
+			var sa := rot + PI * 0.25 + float(k) * PI + (_hash01(seed_v + float(k) * 5.3) - 0.5) * 0.45
+			var dir := Vector2.from_angle(sa)
+			var perp := Vector2(-dir.y, dir.x)
+			var sp_len := star_r * (1.15 + 0.45 * t)
+			var base_p := sp + dir * (star_r * 0.38)
+			var tip_p := sp + dir * (star_r * 0.38 + sp_len)
+			var hw := maxf(2.0, star_r * 0.16)
+			_b_tri(base_p + perp * (hw + 1.4), tip_p + dir * 2.2, base_p - perp * (hw + 1.4), ink)
+			_b_tri(base_p + perp * hw, tip_p, base_p - perp * hw, core)
+
+	# Legacy ring fallback: 4 broken tactical comic brackets (never a plain generic circle)
+	func _draw_semantic_tactical_burst(wp: Vector2, rad: float, t: float, base_col: Color, alpha: float, ws: float) -> void:
+		var r := rad * lerpf(0.38, 1.04, t)
+		var w := maxf(2.0, 3.6 * ws)
+		var ink := Color(0.0, 0.0, 0.0, alpha)
+		var col := Color(base_col.r, base_col.g, base_col.b, alpha)
+		for k in 4:
+			var a0 := float(k) * (PI * 0.5) + 0.22 + t * 0.6
+			var a1 := a0 + 0.85
+			_arc(wp, r, a0, a1, 6, ink, w + 2.2)
+			_arc(wp, r, a0, a1, 6, col, w * 0.72)
+
+	## v5 compact HIT ring (screen space, triangle-batched): ink broken arc, radial Bayer 4x4 outer band,
 	## one crimson Y2K star on the rim and an inverted "HIT · xxx%" label.
 	func _draw_print_hit(c: Vector2, hit_r: float, t: float, pct: int, alpha_mul: float) -> void:
 		var fade := alpha_mul * (1.0 - smoothstep(0.55, 1.0, t))
@@ -3453,7 +4069,7 @@ class _OverlaySplashFx extends Node2D:
 		var ink := Color(ink_rgb.r, ink_rgb.g, ink_rgb.b, fade)
 		var star_rgb: Color = hit_cols["star"]
 		var label_rgb: Color = hit_cols["label"]
-		var grow := lerpf(0.72, 1.0, 1.0 - pow(1.0 - clampf(t * 3.0, 0.0, 1.0), 2.0))
+		var grow := 0.85 + 0.30 * (1.0 - pow(1.0 - minf(1.0, t * 2.2), 2.0))
 		var r := hit_r * grow
 		var band := maxf(18.0, 30.0 * (hit_r / maxf(hit_r, 1.0)))
 		var grain := 4.0
@@ -3471,28 +4087,30 @@ class _OverlaySplashFx extends Node2D:
 					var gy := int(floor(pc.y / grain))
 					var th := (float(PRINT_BAYER[(gx % 4 + 4) % 4 + ((gy % 4 + 4) % 4) * 4]) + 0.5) / 16.0
 					if th < dens * fade_step:
-						draw_rect(Rect2(Vector2(x, y), Vector2(grain, grain)), ink)
+						_b_rect(Rect2(Vector2(x, y), Vector2(grain, grain)), ink)
 				y += grain
 			x += grain
-		draw_arc(c, r, 0.0, TAU, 24, ink, 3.5, false)
+		for k in 4:
+			var a0 := float(k) * (PI * 0.5) + 0.12
+			_b_arc_screen(c, r, a0, a0 + 1.32, 6, ink, 3.5)
 		var sc := c + Vector2(r + band * 0.35, band * 0.15)
 		var sr := 11.0 * (1.0 - 0.4 * t)
-		var star := PackedVector2Array()
-		for i in 8:
-			var a := -PI * 0.5 + float(i) * PI * 0.25
-			var rr := sr if i % 2 == 0 else sr * 0.26
-			star.append(sc + Vector2(cos(a), sin(a)) * rr)
-		draw_colored_polygon(star, Color(star_rgb.r, star_rgb.g, star_rgb.b, fade))
+		_b_star_screen(sc, sr, sr * 0.26, 4, -PI * 0.5, Color(star_rgb.r, star_rgb.g, star_rgb.b, fade))
 		var font := ThemeDB.fallback_font
 		var text := "HIT · %d%%" % pct
 		var fs := 15
 		var ts := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
 		var lp := c + Vector2(r * 0.55, -r - band * 0.35 - ts.y)
-		var box := Rect2(lp - Vector2(5, 2), ts + Vector2(10, 6))
+		var box_r := Rect2(lp - Vector2(5, 2), ts + Vector2(10, 6))
 		var label_box: Color = hit_cols["label_box"]
-		draw_rect(box, Color(label_box.r, label_box.g, label_box.b, fade))
-		draw_string(font, Vector2(lp.x, lp.y + ts.y - 3.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(label_rgb.r, label_rgb.g, label_rgb.b, fade))
-
+		_b_rect(box_r, Color(label_box.r, label_box.g, label_box.b, fade))
+		_deferred_labels.append({
+			"font": font,
+			"pos": Vector2(lp.x, lp.y + ts.y - 3.0),
+			"text": text,
+			"fs": fs,
+			"col": Color(label_rgb.r, label_rgb.g, label_rgb.b, fade),
+		})
 
 # ---------------------------------------------------------------- low-cost mode
 ## Low-overhead liquid bullets (gameplay default, enabled by combat_run.gd).

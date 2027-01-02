@@ -1,0 +1,165 @@
+extends GutTest
+
+const DT := 1.0 / 60.0
+const FxBatch = preload("res://scripts/combat/bullet_fx_batch_layer.gd")
+
+
+func _make_run() -> CombatRun:
+	var run := CombatRun.new()
+	add_child_autofree(run)
+	run.enter_infinite_firepower(42)
+	run.if_spawner.enabled = false
+	run.if_engine.enabled = true
+	run.if_runtime.animated_transitions = false
+	run.if_engine.enemies_provider = func() -> Array:
+		var out: Array = []
+		if run._entities != null:
+			for c in run._entities.get_children():
+				if c is Enemy and (c as Enemy).is_alive():
+					out.append(c)
+		return out
+	for c in run._entities.get_children():
+		if c is Enemy:
+			c.queue_free()
+	return run
+
+
+func _spawn_enemy(run: CombatRun, pos: Vector2, hp: float = 800.0) -> Enemy:
+	var e := Enemy.new()
+	e.global_position = pos
+	e.hp = hp
+	e.max_hp = hp
+	e.radius = 18.0
+	e.move_speed = 0.0
+	e._base_speed = 0.0
+	run._entities.add_child(e)
+	return e
+
+
+func _step(run: CombatRun, frames: int) -> void:
+	for _i in range(frames):
+		run.if_engine._physics_process(DT)
+		for c in run._entities.get_children():
+			if c is Enemy and is_instance_valid(c):
+				(c as Enemy)._physics_process(DT)
+
+
+func _has_fx_kind(run: CombatRun, kind: String) -> bool:
+	for fx in run.if_engine._fx_list:
+		if str(fx.get("kind", "")) == kind:
+			return true
+	return false
+
+
+func test_semantic_force_fields_emit_distinct_kinds() -> void:
+	for fid in ["force_attract", "force_repel", "force_vortex"]:
+		var run := _make_run()
+		run._player.global_position = Vector2.ZERO
+		_spawn_enemy(run, Vector2(0.0, -180.0))
+		run.if_runtime.set_cup_cards(["car_linear", fid])
+		run.if_engine.cast_now(false)
+		_step(run, 18)
+		assert_true(_has_fx_kind(run, fid), "%s emits its own semantic kind instead of generic ring" % fid)
+
+
+func test_grind_field_and_element_pools_emit_semantic_kinds() -> void:
+	var run := _make_run()
+	run._player.global_position = Vector2.ZERO
+	_spawn_enemy(run, Vector2(0.0, -180.0))
+	run.if_runtime.set_cup_cards(["car_linear", "dmg_grind_field"])
+	run.if_engine.cast_now(false)
+	_step(run, 16)
+	assert_true(_has_fx_kind(run, "grind_field"), "dmg_grind_field emits grind_field semantic kind")
+
+	for pair in [["elem_fire", "fire"], ["elem_ice", "ice"], ["elem_poison", "poison"]]:
+		var run2 := _make_run()
+		run2._player.global_position = Vector2.ZERO
+		_spawn_enemy(run2, Vector2(0.0, -320.0))
+		run2.if_runtime.set_cup_cards(["car_linear", "dmg_trail_paint", pair[0]])
+		run2.if_engine.cast_now(false)
+		_step(run2, 24)
+		var saw_elem := false
+		for fx in run2.if_engine._fx_list:
+			if str(fx.get("kind", "")) == "element_pool" and str(fx.get("element", "")) == pair[1]:
+				saw_elem = true
+		assert_true(saw_elem, "dmg_trail_paint + %s emits element_pool(element=%s)" % [pair[0], pair[1]])
+
+
+func test_slam_wave_delayed_detonate_and_hook_pulse_kinds() -> void:
+	var run := _make_run()
+	run._player.global_position = Vector2.ZERO
+	_spawn_enemy(run, Vector2(0.0, -140.0))
+	run.if_runtime.set_cup_cards(["car_linear", "dmg_stun_quake"])
+	run.if_engine.cast_now(false)
+	_step(run, 14)
+	assert_true(_has_fx_kind(run, "slam_wave"), "dmg_stun_quake emits slam_wave semantic kind")
+
+	var run2 := _make_run()
+	run2._player.global_position = Vector2.ZERO
+	_spawn_enemy(run2, Vector2(0.0, -240.0))
+	run2.if_runtime.set_cup_cards(["car_linear", "dmg_delayed_detonate"])
+	run2.if_engine.cast_now(false)
+	_step(run2, 10)
+	var saw_dd := false
+	for fx in run2.if_engine._fx_list:
+		if str(fx.get("kind", "")) == "delayed_detonate" and float(fx.get("progress", 0.0)) > 0.0:
+			saw_dd = true
+	assert_true(saw_dd, "dmg_delayed_detonate emits delayed_detonate with advancing fuse progress")
+
+	var run3 := _make_run()
+	run3._player.global_position = Vector2.ZERO
+	_spawn_enemy(run3, Vector2(0.0, -160.0))
+	run3.if_runtime.set_cup_cards(["car_linear", "hook_spawn", "dmg_shockwave"])
+	run3.if_engine.cast_now(false)
+	_step(run3, 4)
+	assert_true(_has_fx_kind(run3, "hook_pulse"), "hook_spawn emits hook_pulse semantic kind")
+
+
+func test_overlay_splash_fx_batches_all_6_kinds_in_single_triangle_draw() -> void:
+	var run := _make_run()
+	run._player.global_position = Vector2.ZERO
+	# Inject all 6 semantic VFX kinds directly into engine fx list
+	run.if_engine._fx_list.clear()
+	for k in ["lob_target", "slam_wave", "force_attract", "force_repel", "force_vortex", "grind_field", "element_pool", "delayed_detonate", "hook_pulse"]:
+		var e: Dictionary = run.if_engine._add_fx(k, Vector2(0.0, -160.0), Vector2(0.0, -160.0), 80.0, Color.html("#FF1A38"), 1.0, 3.5)
+		if not e.is_empty():
+			e["age"] = 0.25
+			if k == "element_pool":
+				e["element"] = "fire"
+			elif k == "delayed_detonate":
+				e["progress"] = 0.55
+
+	var lf: Node = run.if_engine.liquid_field
+	assert_not_null(lf, "liquid field exists")
+	var ov_fx: Node2D = lf.get("_ov_fx")
+	assert_not_null(ov_fx, "EngineFxOverlay (_ov_fx) exists")
+	if lf.perspective_overlay_active():
+		ov_fx._draw()
+		assert_eq(int(ov_fx.get("last_draw_call_estimate")), 1, "EngineFxOverlay batches all 6 semantic VFX kinds into 1 triangle-array draw call")
+		assert_gt(int(ov_fx.get("last_tri_count")), 50, "EngineFxOverlay generated batched triangles for all 6 kinds")
+
+
+func test_bullet_fx_batch_layer_single_triangle_draw() -> void:
+	var layer := FxBatch.new()
+	add_child_autofree(layer)
+	layer.set_world_projector(func(wp: Vector2) -> Dictionary:
+		return {"ok": true, "screen": wp, "scale": 1.0}
+	)
+	layer.spawn_hit_fx(Vector2(200.0, 200.0), FxBatch.FX_BOMB | FxBatch.FX_FIRE, Vector2.RIGHT, 1.0)
+	layer._draw()
+	assert_eq(layer.last_draw_call_estimate, 1, "BulletFxBatchLayer batches geometry into 1 triangle-array draw call")
+	assert_gt(layer.last_tri_count, 20, "BulletFxBatchLayer generated batched triangles")
+
+
+func test_zero_antialiased_true_in_modified_vfx_scripts() -> void:
+	for p in [
+		"res://scripts/combat/bullet_fx_batch_layer.gd",
+		"res://scripts/infinite_firepower/if_combat_engine.gd",
+	]:
+		var f := FileAccess.open(p, FileAccess.READ)
+		assert_not_null(f, "opened %s" % p)
+		var txt := f.get_as_text()
+		f.close()
+		var bad_rx := RegEx.new()
+		bad_rx.compile("draw_(line|polyline|arc)\\([^\\n]*,\\s*true\\s*\\)")
+		assert_null(bad_rx.search(txt), "no antialiased=true in %s" % p)
