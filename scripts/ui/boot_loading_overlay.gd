@@ -2,7 +2,7 @@ extends CanvasLayer
 class_name BootLoadingOverlay
 
 ## 原生/Android/Web 启动过渡层：与静态 boot_splash_v2_720x1280.png 及 Web 加载页完全一致的
-## -20° 倾斜 95 图标交替滚动墙（无前景卡片与文字），layer 30 位于 HotPatcher（layer 40）之下。
+## -20° 倾斜 95 图标交替滚动墙（无前景卡片与文字），layer 35 高于 SettingsUI（layer 30），位于 HotPatcher（layer 40）之下。
 
 signal dismissed
 
@@ -10,7 +10,9 @@ const ATLAS_PATH := "res://assets/ui/loading/icons_95_atlas.png"
 const LAYOUT_PATH := "res://assets/ui/loading/layout_v2.json"
 
 const COLOR_PAPER := Color(1.0, 1.0, 1.0, 1.0)
-const COLOR_ICON := Color(0.6588, 0.6588, 0.6588, 1.0) # #A8A8A8
+## 图集 icons_95_atlas.png 的图标像素是纯黑 (0,0,0,255)：用黑色 + alpha 0.3412 叠在纯白底上，
+## 结果为 1 - 0.3412 = 0.6588，即 #A8A8A8，与 Web 加载页一致（直接乘灰色会得到纯黑）。
+const COLOR_ICON := Color(0.0, 0.0, 0.0, 0.3412) # 叠白底 => #A8A8A8
 const COLOR_LOCKED := Color(0.0, 0.0, 0.0, 1.0)
 const COLOR_RED := Color(1.0, 0.102, 0.220, 1.0) # #FF1A38
 const COLOR_MINT := Color(0.5647, 0.9765, 0.8941, 1.0) # #90F9E4
@@ -41,7 +43,7 @@ var rendered_frames: int = 0
 
 func _ready() -> void:
 	name = "BootLoadingOverlay"
-	layer = 30
+	layer = 35  # 高于 SettingsUI（layer 30）的「设置」按钮，低于 HotPatcher（layer 40）
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_rng.seed = 133795
 	_load_assets()

@@ -2417,10 +2417,15 @@ func ground_fx_routed_to_3d() -> bool:
 	return _pstage != null and is_instance_valid(_pstage) and _pstage.visible and _pstage.has_method("sync_ground_fx")
 
 
+func bombs_routed_to_3d() -> bool:
+	return _pstage != null and is_instance_valid(_pstage) and _pstage.visible and _pstage.has_method("spawn_bomb_explosion_3d")
+
+
 func sync_3d_ground_fx() -> void:
 	var routed := ground_fx_routed_to_3d()
 	if _fx_batch_ov != null and is_instance_valid(_fx_batch_ov):
 		_fx_batch_ov.scorch_marks_routed_to_3d = routed
+		_fx_batch_ov.bombs_routed_to_3d = bombs_routed_to_3d()
 	if not routed:
 		if _pstage != null and is_instance_valid(_pstage) and _pstage.has_method("clear_ground_fx"):
 			_pstage.clear_ground_fx()
@@ -4249,8 +4254,13 @@ func spawn_enemy_hit_fx(world_pos: Vector2, fx_flags: int, bullet_dir: Vector2 =
 	var d := bullet_dir.normalized() if bullet_dir.length_squared() > 0.0001 else Vector2.RIGHT
 	if perspective_overlay_active() and _ov_root != null and is_instance_valid(_ov_root):
 		# 存世界坐标，每帧在 BulletFxBatchOverlay._draw() 中实时重投影，so FX stay pinned to map when camera moves
-		_ensure_fx_batch_overlay().spawn_hit_fx(world_pos, masked, d, scale_mul)
+		var ov := _ensure_fx_batch_overlay()
+		var spawned_seed := ov.spawn_hit_fx(world_pos, masked, d, scale_mul)
 		if (masked & FxBatchLayer.FX_BOMB) != 0:
+			var route_3d := bombs_routed_to_3d()
+			ov.bombs_routed_to_3d = route_3d
+			if route_3d and spawned_seed >= 0:
+				_pstage.call("spawn_bomb_explosion_3d", world_pos, clampf(scale_mul, 0.40, 2.0), spawned_seed)
 			sync_3d_ground_fx()
 		if (masked & FxBatchLayer.FX_BOMB) != 0 and _pstage != null and is_instance_valid(_pstage) and _pstage.has_method("trigger_bomb_shake"):
 			_pstage.call("trigger_bomb_shake", 1.0)

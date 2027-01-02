@@ -1962,7 +1962,8 @@ func _check_entity_hits(ent: Dictionary, enemies: Array) -> void:
 	if not bool(ent["proximity_fired"]):
 		var hlist: Array = ent.get("hooks", [])
 		for hb in hlist:
-			var tr := str((hb as Dictionary).get("trigger", ""))
+			var hb_d: Dictionary = hb
+			var tr := str(hb_d.get("event", hb_d.get("trigger", "")))
 			if tr == "on_near_enemy" or tr == "on_proximity":
 				need_prox = true
 				break

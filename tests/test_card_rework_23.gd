@@ -20,7 +20,9 @@ func _make_run() -> CombatRun:
 	# Clear initial wave
 	for c in run._entities.get_children():
 		if c is Enemy:
-			c.queue_free()
+			# 立即移出并释放：queue_free 要到帧末才生效，残留的初始波敌人仍会被索敌命中。
+			run._entities.remove_child(c)
+			c.free()
 	return run
 
 
@@ -215,8 +217,14 @@ func test_all_14_hooks_trigger_standalone_hook_pulse() -> void:
 		_spawn_enemy(run, Vector2(70.0, -220.0), e_hp)
 		run.if_runtime.set_cup_cards(["car_linear", hid])
 		run.if_engine.cast_now(false)
+		if hid in ["hook_timer", "hook_pulse", "hook_midpoint"]:
+			# 直线弹约 560px/s，160px 处的敌人会在 ~0.2s 命中并销毁弹体，
+			# 早于定时 0.4s / 脉冲 0.28s / 中点 1.1s；发射后把敌人挪远，让弹体存活到触发时刻。
+			for c in run._entities.get_children():
+				if c is Enemy:
+					(c as Node2D).global_position += Vector2(0.0, -2000.0)
 		var saw_pulse := false
-		for _i in range(60):
+		for _i in range(120):
 			_step(run, 1)
 			for fx in run.if_engine._fx_list:
 				if str(fx.get("kind", "")) == "hook_pulse" and not str(fx.get("style", "")).is_empty():
