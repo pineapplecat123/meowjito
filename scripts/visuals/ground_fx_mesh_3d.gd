@@ -1,7 +1,7 @@
 class_name GroundFxMesh3D
 extends MeshInstance3D
 ## Single-draw-call 3D ground-plane ArrayMesh for all semantic ground VFX,
-## bomb scorch craters, and enemy ground hazards.
+## bomb scorch soot marks, and enemy ground hazards.
 ## Lives inside PerspectiveStage3D at y = 0.020 with render_priority = -2
 ## (strictly above ground plane and camp lines, strictly below shadows (-1)
 ## and cat/enemy Sprite3D (0)) so characters ALWAYS stand cleanly on top.
@@ -16,7 +16,8 @@ const C_WHITE := Color(1.0, 1.0, 1.0, 1.0)
 const C_CRIMSON := Color(1.0, 0.102, 0.220, 1.0)
 const C_MINT := Color(0.565, 0.976, 0.894, 1.0)
 const C_TOXIC := Color(0.647, 1.0, 0.459, 1.0)
-const CRACK_DECAL_TEX: Texture2D = preload("res://assets/vfx/ground_crack_decal.png")
+## Bomb landing scorch: soft-feathered charred soot smudge (NOT the crack decal).
+const SCORCH_DECAL_TEX: Texture2D = preload("res://assets/vfx/bomb_scorch_decal.png")
 
 var _array_mesh: ArrayMesh = null
 var _mat: StandardMaterial3D = null
@@ -24,19 +25,20 @@ var _verts: PackedVector3Array = PackedVector3Array()
 var _cols: PackedColorArray = PackedColorArray()
 var _idx: PackedInt32Array = PackedInt32Array()
 
-# Dedicated 1-draw-call batched textured 3D ground crack decal mesh (slam_wave + bomb craters)
-var _crack_mesh_node: MeshInstance3D = null
-var _crack_array_mesh: ArrayMesh = null
-var _crack_mat: StandardMaterial3D = null
-var _crack_verts: PackedVector3Array = PackedVector3Array()
-var _crack_uvs: PackedVector2Array = PackedVector2Array()
-var _crack_cols: PackedColorArray = PackedColorArray()
-var _crack_idx: PackedInt32Array = PackedInt32Array()
+
+# Dedicated 1-draw-call batched 3D ground scorch decal mesh (bomb _scorch_marks, charred soot)
+var _scorch_mesh_node: MeshInstance3D = null
+var _scorch_array_mesh: ArrayMesh = null
+var _scorch_mat: StandardMaterial3D = null
+var _scorch_verts: PackedVector3Array = PackedVector3Array()
+var _scorch_uvs: PackedVector2Array = PackedVector2Array()
+var _scorch_cols: PackedColorArray = PackedColorArray()
+var _scorch_idx: PackedInt32Array = PackedInt32Array()
 
 var last_draw_call_estimate: int = 0
+var last_scorch_draw_call_estimate: int = 0
+var last_scorch_decal_count: int = 0
 var last_tri_count: int = 0
-var last_crack_draw_call_estimate: int = 0
-var last_crack_decal_count: int = 0
 var last_fx_count: int = 0
 var last_scorch_count: int = 0
 var last_hazard_count: int = 0
@@ -69,58 +71,59 @@ func _init() -> void:
 	material_override = _mat
 	visible = false
 
-	# Child 1-DC textured crack decal mesh at exact same y = GROUND_Y, render_priority = -2 (strictly under characters)
-	_crack_mesh_node = MeshInstance3D.new()
-	_crack_mesh_node.name = "GroundCrackDecalMesh3D"
-	_crack_mesh_node.position = Vector3.ZERO
-	_crack_mesh_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_crack_array_mesh = ArrayMesh.new()
-	_crack_mesh_node.mesh = _crack_array_mesh
-	_crack_mat = StandardMaterial3D.new()
-	_crack_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_crack_mat.vertex_color_use_as_albedo = true
-	_crack_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_crack_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_crack_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	_crack_mat.no_depth_test = false
-	_crack_mat.render_priority = GROUND_RENDER_PRIORITY
-	_crack_mat.albedo_texture = CRACK_DECAL_TEX
-	_crack_mesh_node.material_override = _crack_mat
-	_crack_mesh_node.visible = false
-	add_child(_crack_mesh_node)
+
+	# Child 1-DC textured soot scorch decal mesh (bomb landings), same y = GROUND_Y, render_priority = -2
+	_scorch_mesh_node = MeshInstance3D.new()
+	_scorch_mesh_node.name = "GroundScorchDecalMesh3D"
+	_scorch_mesh_node.position = Vector3.ZERO
+	_scorch_mesh_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_scorch_array_mesh = ArrayMesh.new()
+	_scorch_mesh_node.mesh = _scorch_array_mesh
+	_scorch_mat = StandardMaterial3D.new()
+	_scorch_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_scorch_mat.vertex_color_use_as_albedo = true
+	_scorch_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_scorch_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_scorch_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_scorch_mat.no_depth_test = false
+	_scorch_mat.render_priority = GROUND_RENDER_PRIORITY
+	_scorch_mat.albedo_texture = SCORCH_DECAL_TEX
+	_scorch_mesh_node.material_override = _scorch_mat
+	_scorch_mesh_node.visible = false
+	add_child(_scorch_mesh_node)
 
 
 func ground_material() -> StandardMaterial3D:
 	return _mat
 
 
-func crack_decal_mesh() -> MeshInstance3D:
-	return _crack_mesh_node
+func scorch_decal_mesh() -> MeshInstance3D:
+	return _scorch_mesh_node
 
 
-func crack_decal_material() -> StandardMaterial3D:
-	return _crack_mat
+func scorch_decal_material() -> StandardMaterial3D:
+	return _scorch_mat
 
 
 func clear_ground_fx() -> void:
 	_verts.clear()
 	_cols.clear()
 	_idx.clear()
-	_crack_verts.clear()
-	_crack_uvs.clear()
-	_crack_cols.clear()
-	_crack_idx.clear()
+	_scorch_verts.clear()
+	_scorch_uvs.clear()
+	_scorch_cols.clear()
+	_scorch_idx.clear()
+	if _scorch_array_mesh != null:
+		_scorch_array_mesh.clear_surfaces()
+	if _scorch_mesh_node != null:
+		_scorch_mesh_node.visible = false
 	if _array_mesh != null:
 		_array_mesh.clear_surfaces()
-	if _crack_array_mesh != null:
-		_crack_array_mesh.clear_surfaces()
-	if _crack_mesh_node != null:
-		_crack_mesh_node.visible = false
 	visible = false
 	last_draw_call_estimate = 0
 	last_tri_count = 0
-	last_crack_draw_call_estimate = 0
-	last_crack_decal_count = 0
+	last_scorch_draw_call_estimate = 0
+	last_scorch_decal_count = 0
 	last_fx_count = 0
 	last_scorch_count = 0
 	last_hazard_count = 0
@@ -139,14 +142,14 @@ func rebuild(
 	_verts.clear()
 	_cols.clear()
 	_idx.clear()
-	_crack_verts.clear()
-	_crack_uvs.clear()
-	_crack_cols.clear()
-	_crack_idx.clear()
+	_scorch_verts.clear()
+	_scorch_uvs.clear()
+	_scorch_cols.clear()
+	_scorch_idx.clear()
+	last_scorch_decal_count = 0
 	last_fx_count = 0
 	last_scorch_count = 0
 	last_hazard_count = 0
-	last_crack_decal_count = 0
 
 	# 1. Persistent charred bomb ground scorch craters (bottom-most on ground)
 	for sc_var in scorch_marks:
@@ -242,23 +245,24 @@ func rebuild(
 		last_draw_call_estimate = 0
 		last_tri_count = 0
 
-	if _crack_array_mesh != null:
-		_crack_array_mesh.clear_surfaces()
-		if not _crack_idx.is_empty():
-			var c_arrays := []
-			c_arrays.resize(Mesh.ARRAY_MAX)
-			c_arrays[Mesh.ARRAY_VERTEX] = _crack_verts
-			c_arrays[Mesh.ARRAY_TEX_UV] = _crack_uvs
-			c_arrays[Mesh.ARRAY_COLOR] = _crack_cols
-			c_arrays[Mesh.ARRAY_INDEX] = _crack_idx
-			_crack_array_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, c_arrays)
-			_crack_mesh_node.visible = true
-			last_crack_draw_call_estimate = 1
+	if _scorch_array_mesh != null:
+		_scorch_array_mesh.clear_surfaces()
+		if not _scorch_idx.is_empty():
+			var s_arrays := []
+			s_arrays.resize(Mesh.ARRAY_MAX)
+			s_arrays[Mesh.ARRAY_VERTEX] = _scorch_verts
+			s_arrays[Mesh.ARRAY_TEX_UV] = _scorch_uvs
+			s_arrays[Mesh.ARRAY_COLOR] = _scorch_cols
+			s_arrays[Mesh.ARRAY_INDEX] = _scorch_idx
+			_scorch_array_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, s_arrays)
+			_scorch_mesh_node.visible = true
+			last_scorch_draw_call_estimate = 1
 		else:
-			_crack_mesh_node.visible = false
-			last_crack_draw_call_estimate = 0
+			_scorch_mesh_node.visible = false
+			last_scorch_draw_call_estimate = 0
 
-	visible = (not _idx.is_empty()) or (not _crack_idx.is_empty())
+	visible = (not _idx.is_empty()) or (not _scorch_idx.is_empty())
+
 
 
 # --------------------------------------------------------- 3D triangle primitives (2D world-px -> 3D XZ plane)
@@ -428,34 +432,32 @@ static func _build_jagged_poly(center: Vector2, base_r: float, verts: int, seed_
 	return pts
 
 
-func _emit_crack_decal_quad(center: Vector2, half_extent: float, rot: float, alpha: float) -> void:
+func _emit_scorch_decal_quad(center: Vector2, half_extent: float, rot: float, alpha: float) -> void:
 	if alpha <= 0.01 or half_extent <= 2.0:
 		return
 	var c := cos(rot)
 	var s := sin(rot)
 	var rx := Vector2(c, s) * half_extent
 	var ry := Vector2(-s, c) * half_extent
-	var base := _crack_verts.size()
-	_crack_verts.append(_v(center - rx - ry))
-	_crack_verts.append(_v(center + rx - ry))
-	_crack_verts.append(_v(center + rx + ry))
-	_crack_verts.append(_v(center - rx + ry))
-	_crack_uvs.append(Vector2(0.0, 0.0))
-	_crack_uvs.append(Vector2(1.0, 0.0))
-	_crack_uvs.append(Vector2(1.0, 1.0))
-	_crack_uvs.append(Vector2(0.0, 1.0))
+	var base := _scorch_verts.size()
+	_scorch_verts.append(_v(center - rx - ry))
+	_scorch_verts.append(_v(center + rx - ry))
+	_scorch_verts.append(_v(center + rx + ry))
+	_scorch_verts.append(_v(center - rx + ry))
+	_scorch_uvs.append(Vector2(0.0, 0.0))
+	_scorch_uvs.append(Vector2(1.0, 0.0))
+	_scorch_uvs.append(Vector2(1.0, 1.0))
+	_scorch_uvs.append(Vector2(0.0, 1.0))
 	var col := Color(1.0, 1.0, 1.0, clampf(alpha, 0.0, 1.0))
-	_crack_cols.append(col)
-	_crack_cols.append(col)
-	_crack_cols.append(col)
-	_crack_cols.append(col)
-	_crack_idx.append(base)
-	_crack_idx.append(base + 1)
-	_crack_idx.append(base + 2)
-	_crack_idx.append(base)
-	_crack_idx.append(base + 2)
-	_crack_idx.append(base + 3)
-	last_crack_decal_count += 1
+	for i in 4:
+		_scorch_cols.append(col)
+	_scorch_idx.append(base)
+	_scorch_idx.append(base + 1)
+	_scorch_idx.append(base + 2)
+	_scorch_idx.append(base)
+	_scorch_idx.append(base + 2)
+	_scorch_idx.append(base + 3)
+	last_scorch_decal_count += 1
 
 
 func _emit_scorch_mark(sm: Dictionary, _lod_level: int) -> void:
@@ -469,7 +471,8 @@ func _emit_scorch_mark(sm: Dictionary, _lod_level: int) -> void:
 	if a <= 0.02:
 		return
 	var rot := float(int(sm.get("seed", 0)) % 360) * (TAU / 360.0)
-	_emit_crack_decal_quad(pos, r * 1.95, rot, 0.94 * a)
+	# charred soot scorch: soft feathered charred soot smudge, slightly wider than the blast radius
+	_emit_scorch_decal_quad(pos, r * 2.05, rot, 0.96 * a)
 
 
 # --------------------------------------------------------- Enemy ground hazards
@@ -525,16 +528,34 @@ func _emit_oval_g(center: Vector2, rx: float, ry: float, col: Color, segs: int =
 		_idx.append(base + 1 + ((i + 1) % segs))
 
 
-# 2. slam_wave: real asymmetric comic ink ground_crack_decal.png stamped on 3D ground mesh
+# 2. slam_wave (dmg_stun_quake / quake-style shockwaves): 2-3 airy ink-wash expanding ripples,
+#    soft light-gray arcs fading out, matching the airy cloud ground. No crack decal.
 func _emit_slam_wave(wp: Vector2, rad: float, t: float, alpha: float) -> void:
-	var pop_t := smoothstep(0.0, 0.14, t)
-	var fade_out := 1.0 - smoothstep(0.55, 1.0, t)
-	var dec_a := clampf(fade_out * maxf(alpha, 0.85), 0.0, 1.0)
-	if dec_a <= 0.02:
+	var base_a := clampf(alpha, 0.0, 1.0)
+	if base_a <= 0.02 or t >= 1.0:
 		return
-	var rot := _hash01(wp.x * 0.031 + wp.y * 0.057) * TAU
-	var half_ext := rad * lerpf(0.68, 1.15, pop_t)
-	_emit_crack_decal_quad(wp, half_ext, rot, 0.94 * dec_a)
+	var wash := Color(0.612, 0.596, 0.573)   # #9C9892
+	var mist := Color(0.769, 0.753, 0.729)   # #C4C0BA
+	var seed_rot := _hash01(wp.x * 0.031 + wp.y * 0.057) * TAU
+	for k in 3:
+		var delay := float(k) * 0.16
+		var tk := (t - delay) / maxf(0.05, 1.0 - delay)
+		if tk <= 0.0 or tk >= 1.0:
+			continue
+		var ease_k := 1.0 - pow(1.0 - tk, 2.4)
+		var rr := rad * lerpf(0.18, 1.05 - 0.12 * float(k), ease_k)
+		var fade := (1.0 - smoothstep(0.35, 1.0, tk)) * smoothstep(0.0, 0.08, tk)
+		var a := base_a * fade * (0.62 - 0.12 * float(k))
+		if a <= 0.01:
+			continue
+		var col := wash if k != 1 else mist
+		col.a = a
+		var w := maxf(2.0, rad * (0.055 - 0.012 * float(k)) * (1.0 - 0.4 * tk))
+		var segs := 3
+		for j in segs:
+			var a0 := seed_rot + float(k) * 0.7 + float(j) * (TAU / float(segs)) + tk * 0.35
+			var span := (TAU / float(segs)) * 0.78
+			_arc_g(wp, rr, a0, a0 + span, 12, col, w)
 
 
 # 3a. force_attract: inward-sucking converging chevron arrow wind streaks

@@ -149,9 +149,12 @@ var _max_oil_drips: int = MAX_OIL_DRIPS
 var _tri_pts: PackedVector2Array = PackedVector2Array()
 var _tri_cols: PackedColorArray = PackedColorArray()
 var _tri_idx: PackedInt32Array = PackedInt32Array()
-const BOMB_V5_FLIPBOOK_TEX: Texture2D = preload("res://assets/vfx/bomb_v5_flipbook.png")
-const BOMB_V5_FLIPBOOK_GRID: int = 4
-const BOMB_V5_FLIPBOOK_CELL: float = 256.0
+## Hand-painted watercolor bomb atlas from the owner: 2048x2048, 8x8 grid of 256px cells,
+## 4 variants in 4x4 quadrants (v0 TL, v1 TR, v2 BL, v3 BR). Single texture -> 1 DC.
+const BOMB_ATLAS_TEX: Texture2D = preload("res://assets/vfx/bomb_4variants_atlas.png")
+const BOMB_ATLAS_CELL: float = 256.0
+const BOMB_ATLAS_VARIANT_CELLS: int = 4
+const BOMB_BLAST_SCALE: float = 1.8
 const BOMB_V5_DEBRIS_BOUNCE_RESTITUTION: float = 0.38
 
 var last_tri_count: int = 0
@@ -165,19 +168,28 @@ var _bomb_flipbook_quads: Array[Dictionary] = []
 ## F1-F2 (0.042..0.140): blinding cauliflower white-core flash + jagged upward shockwave crown (~0.09s)
 ## F3-F6 (0.140..0.340): hard air-drag braking + fire-to-smoke engulfment (~0.19s)
 ## F7-F15 (0.340..1.000): chew-out internal alpha erosion & wisp dry-out (~66% of total duration!)
+## 16 frames across the ~0.78s bomb lifetime: punchy frames 1-4 in the first ~22%,
+## then the airy watercolor smoke chew-out (frames 5-16) over the remaining ~78%.
 static func bomb_flipbook_frame_index(t: float) -> int:
 	var u := clampf(t, 0.0, 1.0)
-	if u < 0.042:
-		return 0
-	if u < 0.090:
-		return 1
-	if u < 0.140:
-		return 2
-	if u < 0.340:
-		var m := (u - 0.140) / 0.200
-		return clampi(3 + int(floor(m * 4.0)), 3, 6)
-	var e := (u - 0.340) / 0.660
-	return clampi(7 + int(floor(e * 9.0)), 7, 15)
+	if u < 0.22:
+		return clampi(int(floor(u / 0.22 * 4.0)), 0, 3)
+	var e := (u - 0.22) / 0.78
+	return clampi(4 + int(floor(e * 12.0)), 4, 15)
+
+
+static func bomb_atlas_variant(seed_i: int) -> int:
+	return seed_i & 3
+
+
+## Source rect of frame fi (0..15) of a variant (0..3) inside the 8x8 atlas.
+static func bomb_atlas_src_rect(variant: int, fi: int) -> Rect2:
+	var v := variant & 3
+	var f := clampi(fi, 0, 15)
+	var col := (v & 1) * BOMB_ATLAS_VARIANT_CELLS + (f % BOMB_ATLAS_VARIANT_CELLS)
+	var row := (v >> 1) * BOMB_ATLAS_VARIANT_CELLS + (f / BOMB_ATLAS_VARIANT_CELLS)
+	return Rect2(float(col) * BOMB_ATLAS_CELL, float(row) * BOMB_ATLAS_CELL, BOMB_ATLAS_CELL, BOMB_ATLAS_CELL)
+
 
 var last_draw_stats: Dictionary = {
 	"entry_count": 0,
@@ -475,7 +487,7 @@ func spawn_hit_fx(pos: Vector2, fx_flags: int, bullet_dir: Vector2 = Vector2.RIG
 	elif (masked & FX_POISON) != 0:
 		life = 0.62
 	elif (masked & FX_BOMB) != 0:
-		life = 0.95
+		life = 0.78
 	elif (masked & FX_ICE) != 0:
 		life = 0.48
 	_hit_fx.append({
@@ -484,12 +496,12 @@ func spawn_hit_fx(pos: Vector2, fx_flags: int, bullet_dir: Vector2 = Vector2.RIG
 		"flags": masked,
 		"age": 0.0,
 		"life": life,
-		"scale": clampf(scale_mul, 0.55, 2.0),
+		"scale": clampf(scale_mul, 0.40, 2.0),
 		"seed": _rng.randi(),
 	})
 	_hit_fx_spawned_total += 1
 	if (masked & FX_BOMB) != 0:
-		_spawn_scorch_mark(pos, clampf(scale_mul, 0.55, 2.0))
+		_spawn_scorch_mark(pos, clampf(scale_mul, 0.40, 2.0))
 	last_draw_stats["hit_fx_active"] = _hit_fx.size()
 	last_draw_stats["hit_fx_spawned_total"] = _hit_fx_spawned_total
 	last_draw_stats["scorch_marks_active"] = _scorch_marks.size()
@@ -505,7 +517,7 @@ func _spawn_scorch_mark(pos: Vector2, scale_mul: float) -> void:
 		_scorch_marks.pop_front()
 	_scorch_marks.append({
 		"pos": pos,
-		"radius": clampf(48.0 * scale_mul, 30.0, 92.0),
+		"radius": clampf(48.0 * scale_mul, 18.0, 92.0),
 		"age": 0.0,
 		"life": 2.8 if _lod_level >= 2 else 4.6,
 		"seed": _rng.randi(),
@@ -711,9 +723,9 @@ func _draw() -> void:
 	if not _hit_fx.is_empty():
 		_draw_hit_fx_pool(ink_col)
 	# Submit batched Bomb v5 flipbook quads (single atlas texture -> 1 draw call for ALL active blasts)
-	if not _bomb_flipbook_quads.is_empty() and BOMB_V5_FLIPBOOK_TEX != null:
+	if not _bomb_flipbook_quads.is_empty() and BOMB_ATLAS_TEX != null:
 		var ci := get_canvas_item()
-		var tex_rid := BOMB_V5_FLIPBOOK_TEX.get_rid()
+		var tex_rid := BOMB_ATLAS_TEX.get_rid()
 		for q in _bomb_flipbook_quads:
 			RenderingServer.canvas_item_add_texture_rect_region(
 				ci,
@@ -1186,26 +1198,21 @@ func _draw_hit_fx_pool(ink: Color) -> void:
 					var tail := dp - (base_v + grav * t).normalized() * (dr * 2.0)
 					_b_line(dp, tail, Color(BLOOD_RED.r, BLOOD_RED.g, BLOOD_RED.b, 0.75 * fade), maxf(1.2, dr * 0.8), false)
 
-		# 5. FX_BOMB v5: 4x4 Comic Cauliflower-Dome Flipbook (Chew-out Erosion) + 2-Bounce Physics Debris Shards
+		# 5. FX_BOMB v6 (Plan A): airy borderless yellow-orange fire + dithered translucent cloud smoke
+		#    4-variant atlas + light tiny golden-orange sparks/debris
 		if (flags & FX_BOMB) != 0:
 			var r_b := 126.0 * sc
-			var pure_k := Color(0.0, 0.0, 0.0, 1.0)
-			var flame_orange := Color("#FF7A1A")
 			var bias_ang := float(seed_i % 360) * (TAU / 360.0)
 
-			# Queue 16-frame comic cauliflower-dome flipbook sprite (single atlas, non-linear VFX timing)
+			# Queue one watercolor atlas cell (variant = seed & 3, 16 frames)
 			var fi := bomb_flipbook_frame_index(t)
-			if fi < 15:
-				var col_i := fi % BOMB_V5_FLIPBOOK_GRID
-				var row_i := fi / BOMB_V5_FLIPBOOK_GRID
+			if fi < 15 or t < 0.999:
+				var src_rect := bomb_atlas_src_rect(bomb_atlas_variant(seed_i), fi)
 				var flip_h := (seed_i % 2) == 1
-				var src_x := float(col_i) * BOMB_V5_FLIPBOOK_CELL
-				var src_y := float(row_i) * BOMB_V5_FLIPBOOK_CELL
 				# Keep atlas source regions positive; negative source widths sample the next cell.
-				var src_rect := Rect2(src_x, src_y, BOMB_V5_FLIPBOOK_CELL, BOMB_V5_FLIPBOOK_CELL)
-				var blast_sz := r_b * 2.55
-				# Anchor base of hemispherical dome right at impact world position (y = BASE_Y ~ 0.72 of cell height)
-				var dst_rect := Rect2(pos.x - blast_sz * 0.5, pos.y - blast_sz * 0.72, blast_sz, blast_sz)
+				var blast_sz := r_b * 2.55 * BOMB_BLAST_SCALE
+				# Watercolor art is centred in its cell: centre the quad on the impact point.
+				var dst_rect := Rect2(pos.x - blast_sz * 0.5, pos.y - blast_sz * 0.5, blast_sz, blast_sz)
 				if flip_h:
 					dst_rect.size.x = -dst_rect.size.x
 				_bomb_flipbook_quads.append({
@@ -1216,7 +1223,7 @@ func _draw_hit_fx_pool(ink: Color) -> void:
 
 			# 8-12 sharp jagged char/yellow-orange debris shards with REAL gravity + 2 ground bounces (0.38 restitution decay)
 			if t >= 0.03 and t < 0.98:
-				var shard_n := 12 if _lod_level == 0 else (9 if _lod_level == 1 else 6)
+				var shard_n := 7 if _lod_level == 0 else (5 if _lod_level == 1 else 4)
 				var rest := BOMB_V5_DEBRIS_BOUNCE_RESTITUTION
 				for di in shard_n:
 					var dh1 := sin(phase * 5.13 + float(di) * 9.37)
@@ -1260,7 +1267,7 @@ func _draw_hit_fx_pool(ink: Color) -> void:
 						rot_t = t_b1 + t_b2 * 0.65 + t_b3 * 0.35
 					var g_pos := pos + d_dir * dist_xy
 					var s_pos := g_pos - Vector2(0.0, z_h)
-					var sz := maxf(4.2, (7.6 + 6.0 * absf(dh2)) * sc)
+					var sz := maxf(1.6, (2.2 + 1.6 * absf(dh2)) * sc)
 					# Contact shadow directly underneath airborne shard
 					if z_h > 1.0:
 						var sh_scale := clampf(1.0 - (z_h / maxf(1.0, r_b * 1.3)) * 0.45, 0.42, 1.0)
@@ -1272,7 +1279,7 @@ func _draw_hit_fx_pool(ink: Color) -> void:
 							g_pos + Vector2(sh_rx, 0.0),
 							g_pos + Vector2(0.0, sh_ry),
 						])
-						_b_polygon(sh_poly, Color(0.0, 0.0, 0.0, 0.36 * d_alpha * sh_scale))
+						_b_polygon(sh_poly, Color(0.12, 0.11, 0.10, 0.20 * d_alpha * sh_scale))
 					var spin := (7.5 + 6.0 * dh1) * (1.0 if (di % 2 == 0) else -1.0)
 					var rot := phase + float(di) * 1.9 + rot_t * spin
 					var rx := Vector2.from_angle(rot)
@@ -1283,18 +1290,10 @@ func _draw_hit_fx_pool(ink: Color) -> void:
 						s_pos - rx * (sz * 0.88) - ry * (sz * 0.22),
 						s_pos - ry * (sz * 0.56) + rx * (sz * 0.24),
 					])
-					var is_flame := (di % 3 == 1)
-					var d_col := flame_orange if is_flame else (Color("#1A120E") if di % 3 == 2 else pure_k)
-					if is_flame and di % 2 == 0:
-						d_col = Color("#FFD23F")
-					_b_polygon(shard_poly, Color(d_col.r, d_col.g, d_col.b, d_alpha * 0.96))
-					if not is_flame and (di % 2 == 0):
-						var glint_poly := PackedVector2Array([
-							s_pos + rx * (sz * 0.65),
-							s_pos + ry * (sz * 0.22),
-							s_pos - rx * (sz * 0.18),
-						])
-						_b_polygon(glint_poly, Color(1.0, 248.0 / 255.0, 214.0 / 255.0, d_alpha * 0.88))
+					# Light restrained tiny golden-orange sparks only (no dark patches over the watercolor art)
+					var d_col := Color("#FFD95A") if (di % 2 == 0) else Color("#FF8C2E")
+					_b_polygon(shard_poly, Color(d_col.r, d_col.g, d_col.b, d_alpha * 0.80))
+
 
 func _build_comic_smoke_poly(center: Vector2, base_r: float, verts: int, seed_phase: float) -> PackedVector2Array:
 	var pts := PackedVector2Array()

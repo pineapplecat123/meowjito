@@ -3726,58 +3726,28 @@ class _OverlaySplashFx extends Node2D:
 		_b_polygon(inner_pts, Color(0.02, 0.02, 0.04, base_a * 0.88))
 
 	# 2. slam_wave: 6-8 jagged black comic ground fissures + flying rock wedges + fractured ink arc shards
+	# 2. slam_wave (2D fallback): 2-3 airy ink-wash expanding ripples, soft light-gray fading arcs, no cracks
 	func _draw_semantic_slam_wave(wp: Vector2, rad: float, t: float, alpha: float, ws: float, base_col: Color = C_CRIMSON) -> void:
-		var ease_t := 1.0 - pow(1.0 - t, 2.2)
-		var cur_r := rad * lerpf(0.30, 1.12, ease_t)
-		var ink := Color(0.0, 0.0, 0.0, minf(1.0, alpha * 1.15))
-		var white := Color(1.0, 1.0, 1.0, alpha * 0.96)
-		var red := Color(C_CRIMSON.r, C_CRIMSON.g, C_CRIMSON.b, alpha * 0.95)
-		if base_col.to_html(false) == "ff7a1a":
-			red = Color(base_col.r, base_col.g, base_col.b, alpha * 0.95)
-		var seed_base := wp.x * 0.13 + wp.y * 0.29
-
-		# 7 jagged black comic ground fissures tearing outward from center
-		var crack_count := 7
-		for k in crack_count:
-			var base_a := float(k) * (TAU / float(crack_count)) + (_hash01(seed_base + float(k)) - 0.5) * 0.42
-			var dir := Vector2.from_angle(base_a)
-			var perp := Vector2(-dir.y, dir.x)
-			var c_len := cur_r * (0.72 + 0.36 * _hash01(seed_base + float(k) * 3.7))
-			var pts := PackedVector2Array()
-			pts.append(wp + dir * (rad * 0.08))
-			for s in range(1, 5):
-				var u := float(s) / 4.0
-				var jag := (1.0 if (s % 2 == 0) else -1.0) * rad * 0.11 * (1.0 - u * 0.35)
-				pts.append(wp + dir * (c_len * u) + perp * jag)
-			var cw := maxf(2.4, 5.2 * ws * (1.0 - 0.45 * t))
-			_world_polyline(pts, ink, cw + 1.8)
-			_world_polyline(pts, white, maxf(1.1, cw * 0.32))
-
-		# Fractured thick ink shockwave arc shards (5 broken arc segments, never a full circle)
-		var shard_w := maxf(2.4, 6.2 * ws * (1.0 - 0.55 * t))
-		for k in 5:
-			var sa := float(k) * (TAU / 5.0) + _hash01(seed_base + float(k) * 5.1) * 0.35
-			var span := 0.55 + 0.30 * _hash01(seed_base + float(k) * 9.3)
-			_arc(wp, cur_r, sa, sa + span, 6, ink, shard_w + 3.2)
-			_arc(wp, cur_r, sa, sa + span, 6, red if (k % 2 == 0) else white, shard_w * 0.65)
-
-		# 6 flying angular rock wedges launching outward with parabolic screen-Y lift
-		var lift := sin(clampf(t * 1.15, 0.0, 1.0) * PI) * 34.0 * ws
-		for k in 6:
-			var ra := float(k) * (TAU / 6.0) + 0.25 + _hash01(seed_base + float(k) * 11.7) * 0.4
-			var r_dist := cur_r * (0.48 + 0.45 * ease_t)
-			var pr: Dictionary = _proj(wp + Vector2.from_angle(ra) * r_dist)
-			if not bool(pr["ok"]):
+		var base_a := clampf(alpha, 0.0, 1.0)
+		if base_a <= 0.02 or t >= 1.0:
+			return
+		var seed_rot := _hash01(wp.x * 0.031 + wp.y * 0.057) * TAU
+		for k in 3:
+			var delay := float(k) * 0.16
+			var tk := (t - delay) / maxf(0.05, 1.0 - delay)
+			if tk <= 0.0 or tk >= 1.0:
 				continue
-			var rp: Vector2 = (pr["screen"] as Vector2) + Vector2(0.0, -lift * (0.7 + 0.5 * _hash01(float(k) * 2.1)))
-			var sz := maxf(4.5, 10.5 * ws * (1.0 - 0.45 * t))
-			var rot := ra + t * 5.5
-			var v0 := rp + Vector2.from_angle(rot) * sz
-			var v1 := rp + Vector2.from_angle(rot + 2.2) * (sz * 0.78)
-			var v2 := rp + Vector2.from_angle(rot + 4.3) * (sz * 0.62)
-			var pad := 2.0
-			_b_tri(rp + Vector2.from_angle(rot) * (sz + pad), rp + Vector2.from_angle(rot + 2.2) * (sz * 0.78 + pad), rp + Vector2.from_angle(rot + 4.3) * (sz * 0.62 + pad), ink)
-			_b_tri(v0, v1, v2, white if (k % 2 == 0) else red)
+			var ease_k := 1.0 - pow(1.0 - tk, 2.4)
+			var rr := rad * lerpf(0.18, 1.05 - 0.12 * float(k), ease_k)
+			var fade := (1.0 - smoothstep(0.35, 1.0, tk)) * smoothstep(0.0, 0.08, tk)
+			var a := base_a * fade * (0.62 - 0.12 * float(k))
+			if a <= 0.01:
+				continue
+			var col := Color(0.612, 0.596, 0.573, a) if k != 1 else Color(0.769, 0.753, 0.729, a)
+			var w := maxf(1.6, rad * (0.055 - 0.012 * float(k)) * (1.0 - 0.4 * tk) * ws)
+			for j in 3:
+				var a0 := seed_rot + float(k) * 0.7 + float(j) * (TAU / 3.0) + tk * 0.35
+				_arc(wp, rr, a0, a0 + (TAU / 3.0) * 0.78, 12, col, w)
 
 	# 3a. force_attract: inward-sucking converging chevron arrow wind streaks
 	func _draw_semantic_force_attract(wp: Vector2, rad: float, t: float, alpha: float, ws: float) -> void:
@@ -4272,14 +4242,14 @@ func get_fx_batch_layer_overlay() -> BulletFxBatchLayer:
 
 ## Spawn pooled enemy-hit elemental FX (fire burn, poison splash+bubbles, ice burst,
 ## fragile bleed, bomb explosion). Zero child nodes, works in both 2D & perspective modes.
-func spawn_enemy_hit_fx(world_pos: Vector2, fx_flags: int, bullet_dir: Vector2 = Vector2.RIGHT) -> void:
+func spawn_enemy_hit_fx(world_pos: Vector2, fx_flags: int, bullet_dir: Vector2 = Vector2.RIGHT, scale_mul: float = 1.0) -> void:
 	var masked := fx_flags & FxBatchLayer.HIT_FX_SUPPORTED_MASK
 	if masked == 0:
 		return
 	var d := bullet_dir.normalized() if bullet_dir.length_squared() > 0.0001 else Vector2.RIGHT
 	if perspective_overlay_active() and _ov_root != null and is_instance_valid(_ov_root):
 		# 存世界坐标，每帧在 BulletFxBatchOverlay._draw() 中实时重投影，so FX stay pinned to map when camera moves
-		_ensure_fx_batch_overlay().spawn_hit_fx(world_pos, masked, d, 1.0)
+		_ensure_fx_batch_overlay().spawn_hit_fx(world_pos, masked, d, scale_mul)
 		if (masked & FxBatchLayer.FX_BOMB) != 0:
 			sync_3d_ground_fx()
 		if (masked & FxBatchLayer.FX_BOMB) != 0 and _pstage != null and is_instance_valid(_pstage) and _pstage.has_method("trigger_bomb_shake"):
@@ -4289,7 +4259,7 @@ func spawn_enemy_hit_fx(world_pos: Vector2, fx_flags: int, bullet_dir: Vector2 =
 			if _ov_fx != null and is_instance_valid(_ov_fx):
 				_ov_fx.queue_redraw()
 		return
-	_ensure_fx_batch_2d().spawn_hit_fx(to_local(world_pos), masked, d, 1.0)
+	_ensure_fx_batch_2d().spawn_hit_fx(to_local(world_pos), masked, d, scale_mul)
 
 
 ## Cached LiquidFxProfile for a bullet. Also folds in the unified cup profile when

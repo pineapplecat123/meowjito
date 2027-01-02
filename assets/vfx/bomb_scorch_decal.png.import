@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://8etr2gc0k16v"
-path="res://.godot/imported/ground_crack_decal.png-98677982b74ab2feea9cf6f3127ebf5e.ctex"
+uid="uid://bhpxm0hxp2vgc"
+path="res://.godot/imported/bomb_scorch_decal.png-abe8531e2cec26d803eb9fb3f2fd245b.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/vfx/ground_crack_decal.png"
-dest_files=["res://.godot/imported/ground_crack_decal.png-98677982b74ab2feea9cf6f3127ebf5e.ctex"]
+source_file="res://assets/vfx/bomb_scorch_decal.png"
+dest_files=["res://.godot/imported/bomb_scorch_decal.png-abe8531e2cec26d803eb9fb3f2fd245b.ctex"]
 
 [params]
 

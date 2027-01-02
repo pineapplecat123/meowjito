@@ -1258,6 +1258,10 @@ func _attach_card_to_target(target: Dictionary, cid: String, power_mult: float, 
 				var r := float(p.get("radius", 160.0))
 				var dur := float(p.get("stun_duration", 1.1)) * power_mult
 				_add_fx("slam_wave", tpos, tpos, r, Color.html("#FF1A38"), 0.38, 4.8)
+				if liquid_field != null and is_instance_valid(liquid_field):
+					var pst: Variant = liquid_field.get("_pstage")
+					if pst != null and is_instance_valid(pst) and pst.has_method("trigger_bomb_shake"):
+						pst.call("trigger_bomb_shake", 0.4)
 				for e in _query_enemies_in_radius(tpos, r, enemies):
 					var sr: float = r + (e as Enemy).radius
 					if (e as Enemy).global_position.distance_squared_to(tpos) <= sr * sr:
@@ -1394,12 +1398,14 @@ func _step_scheduled(enemies: Array) -> void:
 			fire_combo(act["cards"], act["origin"], float(act["angle"]), int(act["depth"]), act["source_slots"], enemies)
 		elif kind == "meteor":
 			_trigger_aoe_damage(act["pos"], float(act["radius"]), float(act["damage"]), 320.0, Color.html("#FF6A3D"), act["source"], enemies)
+			# Meteor impact: scaled-down (~0.58x) 4-variant watercolor explosion + small soft charred scorch
+			if liquid_field != null and is_instance_valid(liquid_field) and liquid_field.has_method("spawn_enemy_hit_fx"):
+				liquid_field.call("spawn_enemy_hit_fx", act["pos"], LiquidFxProfile.FX_BOMB, Vector2.RIGHT, 0.58)
 		elif kind == "pull_slam_land":
 			var spos: Vector2 = act["pos"]
 			var srad: float = float(act["radius"])
 			var sdmg: float = float(act["damage"])
 			var heavy_mul: float = float(act.get("bonus_if_heavy", 1.8))
-			_add_fx("slam_wave", spos, spos, srad, Color.html("#B15CFF"), 0.38, 5.0)
 			for e in _query_enemies_in_radius(spos, srad, enemies):
 				if not is_instance_valid(e) or not (e as Enemy).is_alive():
 					continue
@@ -1456,7 +1462,6 @@ func _step_entities(delta: float, enemies: Array) -> void:
 		if age >= lt:
 			if str(ent["carrier_id"]) == "car_sky_drop":
 				var sky_r := maxf(96.0, float(ent["radius"]) * 3.6)
-				_add_fx("slam_wave", ent["pos"], ent["pos"], sky_r, ent["color"], 0.40, 5.0)
 				_trigger_aoe_damage(ent["pos"], sky_r, float(ent["damage"]) * float(ent["damage_mult"]) * 1.25, 260.0, ent["color"], ent, enemies)
 			elif bool(ent["is_lob"]):
 				var lob_r := maxf(88.0, float(ent["radius"]) * 3.4)
@@ -1801,7 +1806,6 @@ func _step_entity_components(ent: Dictionary, delta: float, enemies: Array) -> v
 					if float(ent["bomb_timer"]) <= 0.0:
 						ent["bomb_exploded"] = true
 						_emit_effect_hit(pos, LiquidFxProfile.FX_BOMB, null)
-						_add_fx("slam_wave", pos, pos, dd_r, Color.html("#FF7A1A"), 0.40, 5.0)
 						_trigger_aoe_damage(pos, dd_r, float(p.get("damage", 58.0)) * pm, 340.0, Color.html("#FF7A1A"), ent, enemies, false)
 						ent["alive"] = false
 			"geo_spiral":
@@ -2464,7 +2468,6 @@ func _step_enemy_states(delta: float, enemies: Array) -> void:
 						var dd_r_e := float(cp.get("radius", 150.0))
 						if life <= 0.0:
 							_emit_effect_hit(host_pos, LiquidFxProfile.FX_BOMB, null)
-							_add_fx("slam_wave", host_pos, host_pos, dd_r_e, Color.html("#FF7A1A"), 0.40, 5.0)
 							_trigger_aoe_damage(host_pos, dd_r_e, float(cp.get("damage", 58.0)) * pm, 280.0, Color.html("#FF7A1A"), {}, enemies, false)
 					"dmg_trail_paint":
 						cdict["timer"] = float(cdict.get("timer", 0.25)) - delta

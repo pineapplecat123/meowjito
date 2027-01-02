@@ -176,20 +176,32 @@ func test_overlay_splash_fx_and_crack_decal_batching() -> void:
 		var gm: GroundFxMesh3D = run.perspective_stage.ground_fx_mesh()
 		assert_not_null(gm, "3D ground FX mesh exists")
 		assert_eq(gm.last_draw_call_estimate, 1, "GroundFxMesh3D batches procedural ground VFX into 1 DC")
-		assert_eq(gm.last_crack_draw_call_estimate, 1, "GroundCrackDecalMesh3D batches crack decals into 1 DC")
-		assert_eq(gm.last_crack_decal_count, 1, "slam_wave stamps 1 real ground_crack_decal.png quad")
+		assert_null(gm.get_node_or_null("GroundCrackDecalMesh3D"), "GroundCrackDecalMesh3D removed (no crack decal)")
+		assert_gt(gm.last_tri_count, 0, "slam_wave draws airy ink-wash ripples in the 1-DC ground mesh")
 		assert_eq(int(ov_fx.get("last_draw_call_estimate")), 1, "EngineFxOverlay batches aerial hook_pulse into 1 DC")
 
 
-func test_bomb_v5_flipbook_timing_2bounce_debris_and_low_draw_calls() -> void:
-	assert_not_null(FxBatch.BOMB_V5_FLIPBOOK_TEX, "bomb_v5_flipbook.png atlas preloaded")
-	assert_eq(FxBatch.BOMB_V5_FLIPBOOK_TEX.get_width(), 1024, "flipbook width is 1024px (4x256)")
-	assert_eq(FxBatch.BOMB_V5_FLIPBOOK_TEX.get_height(), 1024, "flipbook height is 1024px (4x256)")
-	assert_eq(FxBatch.bomb_flipbook_frame_index(0.01), 0, "F1 dark anticipation frame")
-	assert_eq(FxBatch.bomb_flipbook_frame_index(0.06), 1, "F2 blinding flash snap frame")
-	assert_eq(FxBatch.bomb_flipbook_frame_index(0.11), 2, "F3 flash + shockwave crown frame")
-	assert_gte(FxBatch.bomb_flipbook_frame_index(0.35), 7, "F8+ chew-out erosion starts ~34% lifetime (~66% duration)")
-	assert_eq(FxBatch.bomb_flipbook_frame_index(0.99), 15, "F16 clean dry-out frame")
+func test_bomb_watercolor_4variant_atlas_timing_and_low_draw_calls() -> void:
+	assert_not_null(FxBatch.BOMB_ATLAS_TEX, "bomb_4variants_atlas.png atlas preloaded")
+	assert_eq(FxBatch.BOMB_ATLAS_TEX.resource_path, "res://assets/vfx/bomb_4variants_atlas.png", "bomb uses the owner watercolor atlas")
+	assert_eq(FxBatch.BOMB_ATLAS_TEX.get_width(), 2048, "atlas width is 2048px (8x256)")
+	assert_eq(FxBatch.BOMB_ATLAS_TEX.get_height(), 2048, "atlas height is 2048px (8x256)")
+	assert_eq(FxBatch.bomb_flipbook_frame_index(0.0), 0, "starts on frame 1")
+	assert_lte(FxBatch.bomb_flipbook_frame_index(0.21), 3, "first 4 punchy frames within first ~22% of lifetime")
+	assert_eq(FxBatch.bomb_flipbook_frame_index(0.23), 4, "watercolor smoke chew-out begins after the punchy frames")
+	assert_eq(FxBatch.bomb_flipbook_frame_index(0.99), 15, "ends on frame 16")
+	# Quadrant layout: v0 TL, v1 TR, v2 BL, v3 BR; frame 0 and frame 15 of each variant
+	assert_eq(FxBatch.bomb_atlas_src_rect(0, 0), Rect2(0.0, 0.0, 256.0, 256.0))
+	assert_eq(FxBatch.bomb_atlas_src_rect(1, 0), Rect2(1024.0, 0.0, 256.0, 256.0))
+	assert_eq(FxBatch.bomb_atlas_src_rect(2, 0), Rect2(0.0, 1024.0, 256.0, 256.0))
+	assert_eq(FxBatch.bomb_atlas_src_rect(3, 0), Rect2(1024.0, 1024.0, 256.0, 256.0))
+	assert_eq(FxBatch.bomb_atlas_src_rect(0, 15), Rect2(768.0, 768.0, 256.0, 256.0))
+	assert_eq(FxBatch.bomb_atlas_src_rect(1, 15), Rect2(1792.0, 768.0, 256.0, 256.0))
+	assert_eq(FxBatch.bomb_atlas_src_rect(2, 15), Rect2(768.0, 1792.0, 256.0, 256.0))
+	assert_eq(FxBatch.bomb_atlas_src_rect(3, 15), Rect2(1792.0, 1792.0, 256.0, 256.0))
+	for v in 4:
+		assert_eq(FxBatch.bomb_atlas_variant(v), v, "variant = seed & 3")
+		assert_eq(FxBatch.bomb_atlas_variant(v + 4), v, "variant wraps every 4 seeds")
 
 	var layer := FxBatch.new()
 	add_child_autofree(layer)
@@ -200,19 +212,36 @@ func test_bomb_v5_flipbook_timing_2bounce_debris_and_low_draw_calls() -> void:
 	layer.spawn_hit_fx(Vector2(240.0, 260.0), FxBatch.FX_BOMB, Vector2.RIGHT, 1.0)
 	layer.step_pools(0.10)
 	layer._draw()
-	assert_eq(layer.last_flipbook_count, 1, "Bomb v5 renders 1 flipbook quad from single atlas")
-	assert_gt(layer.last_tri_count, 20, "Bomb v5 renders 2-bounce physics debris shards in triangle batch")
-	assert_lte(layer.last_draw_call_estimate, 2, "Bomb v5 uses <=2 DCs total (1 atlas + 1 debris tri array)")
+	assert_eq(layer.last_flipbook_count, 1, "Bomb renders 1 atlas quad from the single watercolor atlas")
+	assert_gt(layer.last_tri_count, 0, "Bomb renders light bouncing sparks in the triangle batch")
+	assert_lte(layer.last_draw_call_estimate, 2, "Bomb uses <=2 DCs total (1 atlas + 1 debris tri array)")
 	var hit: Dictionary = layer._hit_fx[0]
-	hit["age"] = float(hit["life"]) * 0.145
-	for test_seed in [0, 1]:
+	assert_almost_eq(float(hit["life"]), 0.78, 0.001, "bomb watercolor explosion lifetime ~0.78s")
+	hit["age"] = float(hit["life"]) * 0.30
+	var fi := FxBatch.bomb_flipbook_frame_index(0.30)
+	var seen: Dictionary = {}
+	var saw_mirror := false
+	var saw_normal := false
+	for test_seed in 8:
 		hit["seed"] = test_seed
 		layer._draw()
 		var q: Dictionary = layer._bomb_flipbook_quads[0]
 		var src: Rect2 = q["src"]
 		var dst: Rect2 = q["dst"]
-		assert_eq(src, Rect2(768.0, 0.0, 256.0, 256.0), "Both normal and mirrored bombs sample the correct atlas cell")
-		assert_almost_eq(dst.position.x, 240.0 - absf(dst.size.x) * 0.5, 0.01, "Mirrored bomb stays centered on the explosion")
+		assert_eq(src, FxBatch.bomb_atlas_src_rect(test_seed & 3, fi), "seed %d samples its variant quadrant cell" % test_seed)
+		assert_gt(src.size.x, 0.0, "atlas source widths stay positive (mirrored flip never uses negative source width)")
+		seen[test_seed & 3] = true
+		if dst.size.x < 0.0:
+			saw_mirror = true
+		else:
+			saw_normal = true
+		# Mirrored quads: Godot draws negative-width rects leftwards from position, so position shifts by width.
+		var left := dst.position.x
+		assert_almost_eq(left, 240.0 - absf(dst.size.x) * 0.5, 0.01, "bomb stays centered on the explosion (seed %d)" % test_seed)
+		assert_almost_eq(dst.position.y, 260.0 - dst.size.y * 0.5, 0.01, "watercolor quad is centered vertically on impact")
+		assert_gt(absf(dst.size.x), 126.0 * 2.55 * 1.5, "blast scale stays big (~1.8x)")
+	assert_eq(seen.size(), 4, "all 4 watercolor variants are reachable")
+	assert_true(saw_mirror and saw_normal, "both mirrored and normal flips occur")
 
 
 func test_zero_antialiased_true_in_modified_vfx_scripts() -> void:
@@ -275,12 +304,8 @@ func test_ground_vfx_and_crack_decals_route_to_3d_ground_below_characters() -> v
 	assert_false(gmat.no_depth_test)
 	assert_lt(gmat.render_priority, stage.player_sprite_3d().render_priority)
 
-	var cmat: StandardMaterial3D = gm.crack_decal_material()
-	assert_not_null(cmat, "GroundCrackDecalMesh3D has StandardMaterial3D")
-	assert_not_null(cmat.albedo_texture, "GroundCrackDecalMesh3D binds real ground_crack_decal.png texture")
-	assert_eq(cmat.depth_draw_mode, BaseMaterial3D.DEPTH_DRAW_DISABLED)
-	assert_false(cmat.no_depth_test)
-	assert_eq(cmat.render_priority, -2, "GroundCrackDecalMesh3D render_priority is -2 (strictly below characters)")
+	assert_null(gm.get_node_or_null("GroundCrackDecalMesh3D"), "GroundCrackDecalMesh3D removed entirely")
+	assert_false(ResourceLoader.exists("res://assets/vfx/ground_crack_decal.png"), "ground_crack_decal.png removed from repo")
 
 	var lf: BulletLiquidField = run.if_engine.liquid_field as BulletLiquidField
 	var ov_fx: Node2D = lf.get("_ov_fx")
@@ -303,9 +328,9 @@ func test_ground_vfx_and_crack_decals_route_to_3d_ground_below_characters() -> v
 	fx_batch._draw()
 
 	assert_eq(gm.last_fx_count, 7, "7 active ground FX routed to 3D ground (delayed_detonate skipped)")
-	assert_eq(gm.last_scorch_count, 1, "bomb crater routed to 3D crack decal mesh")
-	assert_eq(gm.last_crack_decal_count, 2, "slam_wave + bomb crater = 2 textured quads in 1 DC")
-	assert_eq(gm.last_crack_draw_call_estimate, 1, "all crack decals batched into 1 DC")
+	assert_eq(gm.last_scorch_count, 1, "bomb scorch routed to 3D ground scorch decal mesh")
+	assert_eq(gm.last_scorch_decal_count, 1, "bomb scorch renders 1 bomb_scorch_decal.png soot quad")
+	assert_eq(gm.last_scorch_draw_call_estimate, 1, "bomb soot scorches batched into 1 DC")
 	assert_eq(int(ov_fx.get("last_draw_call_estimate")), 0, "layer 2 EngineFxOverlay skips ground kinds")
 	assert_eq(fx_batch.last_draw_call_estimate, 0, "layer 2 BulletFxBatchLayer skips scorch marks")
 
@@ -332,8 +357,131 @@ func test_aerial_fx_stay_on_layer2_above_characters() -> void:
 	fx_batch._draw()
 
 	assert_eq(gm.last_fx_count, 0, "aerial hook_pulse is NOT routed to 3D ground mesh")
-	assert_eq(gm.last_scorch_count, 1, "bomb crater IS routed to 3D ground crack decal mesh")
-	assert_eq(gm.last_crack_decal_count, 1, "bomb crater renders 1 crack decal quad on 3D ground")
+	assert_eq(gm.last_scorch_count, 1, "bomb scorch IS routed to 3D ground scorch decal mesh")
+	assert_eq(gm.last_scorch_decal_count, 1, "bomb scorch renders 1 soot decal quad on 3D ground")
 	assert_eq(int(ov_fx.get("last_draw_call_estimate")), 1, "aerial hook_pulse remains on layer 2 EngineFxOverlay")
 	assert_eq(fx_batch.last_flipbook_count, 1, "aerial bomb v5 flipbook renders on layer 2")
 	assert_gt(fx_batch.last_tri_count, 20, "aerial bomb v5 2-bounce debris renders on layer 2")
+
+
+func test_bomb_scorch_uses_soft_soot_decal_and_no_crack_decal() -> void:
+	assert_true(ResourceLoader.exists("res://assets/vfx/bomb_scorch_decal.png"), "bomb_scorch_decal.png exists")
+	var img := (load("res://assets/vfx/bomb_scorch_decal.png") as Texture2D).get_image()
+	assert_eq(img.get_width(), 512, "soot decal is 512px wide")
+	assert_eq(img.get_height(), 512, "soot decal is 512px tall")
+	assert_lt(img.get_pixel(2, 2).a, 0.02, "soot decal corners are fully transparent (no hard border)")
+	var run := _make_run()
+	run._player.global_position = Vector2.ZERO
+	_step(run, 2)
+	var stage: PerspectiveStage3D = run.perspective_stage
+	var gm: GroundFxMesh3D = stage.ground_fx_mesh()
+	var smat: StandardMaterial3D = gm.scorch_decal_material()
+	assert_not_null(smat, "GroundScorchDecalMesh3D has StandardMaterial3D")
+	assert_eq(gm.scorch_decal_mesh().name, "GroundScorchDecalMesh3D")
+	assert_eq(smat.albedo_texture.resource_path, "res://assets/vfx/bomb_scorch_decal.png", "bomb scorch binds soft charred soot decal")
+	assert_eq(smat.render_priority, -2, "soot scorch render_priority -2 (under characters)")
+	assert_null(gm.get_node_or_null("GroundCrackDecalMesh3D"), "no GroundCrackDecalMesh3D child remains")
+	assert_eq(smat.depth_draw_mode, BaseMaterial3D.DEPTH_DRAW_DISABLED)
+	assert_false(smat.no_depth_test)
+	assert_lt(smat.render_priority, stage.player_sprite_3d().render_priority)
+	assert_lte(gm.position.y, 0.05, "ground decals sit on the ground plane")
+
+
+func _bomb_hits(layer: Node) -> Array:
+	var out: Array = []
+	if layer == null:
+		return out
+	for h in (layer.get("_hit_fx") as Array):
+		if (int(h["flags"]) & FxBatch.FX_BOMB) != 0:
+			out.append(h)
+	return out
+
+
+func test_meteor_impact_spawns_scaled_watercolor_blast_and_small_scorch() -> void:
+	var run := _make_run()
+	run._player.global_position = Vector2.ZERO
+	_spawn_enemy(run, Vector2(0.0, -180.0), 5000.0)
+	run.if_engine._cast_timer = 999.0
+	_step(run, 2)
+	var lf: Node = run.if_engine.liquid_field
+	var ov: Node = lf.get_fx_batch_layer_overlay()
+	if ov == null:
+		ov = lf.call("get_fx_batch_layer_2d") if lf.has_method("get_fx_batch_layer_2d") else null
+	run.if_runtime.set_cup_cards(["car_linear", "fin_meteor_storm"])
+	run.if_engine.cast_now(false)
+	var saw_meteor := false
+	for _i in range(90):
+		_step(run, 1)
+		for layer in [lf.get_fx_batch_layer_overlay(), lf.call("get_fx_batch_layer_2d") if lf.has_method("get_fx_batch_layer_2d") else null]:
+			for h in _bomb_hits(layer):
+				saw_meteor = true
+				assert_almost_eq(float(h["scale"]), 0.58, 0.001, "meteor watercolor blast is scaled to ~0.58x")
+		if saw_meteor:
+			break
+	assert_true(saw_meteor, "fin_meteor_storm impact spawns the 4-variant watercolor bomb FX")
+	var scorch_found := false
+	for layer in [lf.get_fx_batch_layer_overlay(), lf.call("get_fx_batch_layer_2d") if lf.has_method("get_fx_batch_layer_2d") else null]:
+		if layer == null:
+			continue
+		for sm in (layer.get("_scorch_marks") as Array):
+			scorch_found = true
+			assert_lt(float(sm["radius"]), 40.0, "meteor leaves a small proportional soft scorch")
+	assert_true(scorch_found, "meteor impact leaves a small soft charred scorch mark")
+
+
+func test_pull_slam_and_sky_drop_emit_no_crack_or_slam_wave() -> void:
+	var run := _make_run()
+	run._player.global_position = Vector2.ZERO
+	_spawn_enemy(run, Vector2(0.0, -180.0), 5000.0)
+	run.if_engine._cast_timer = 999.0
+	_step(run, 2)
+	run.if_runtime.set_cup_cards(["car_linear", "dmg_pull_slam"])
+	run.if_engine.cast_now(false)
+	var saw_slam_wave := false
+	for _i in range(60):
+		_step(run, 1)
+		if _has_fx_kind(run, "slam_wave"):
+			saw_slam_wave = true
+	assert_false(saw_slam_wave, "dmg_pull_slam relies on lift + shadow + slam, no slam_wave/crack")
+
+	var run2 := _make_run()
+	run2._player.global_position = Vector2.ZERO
+	_spawn_enemy(run2, Vector2(0.0, -180.0), 5000.0)
+	run2.if_engine._cast_timer = 999.0
+	_step(run2, 2)
+	run2.if_runtime.set_cup_cards(["car_sky_drop"])
+	run2.if_engine.cast_now(false)
+	var saw2 := false
+	for _i in range(120):
+		_step(run2, 1)
+		if _has_fx_kind(run2, "slam_wave"):
+			saw2 = true
+	assert_false(saw2, "car_sky_drop uses growing shadow + plunge only, no slam_wave/crack")
+
+
+func test_stun_quake_emits_slam_wave_ripples_and_ground_mesh_is_visible() -> void:
+	var run := _make_run()
+	run._player.global_position = Vector2.ZERO
+	_spawn_enemy(run, Vector2(0.0, -180.0), 5000.0)
+	run.if_engine._cast_timer = 999.0
+	_step(run, 2)
+	run.if_runtime.set_cup_cards(["car_linear", "dmg_stun_quake"])
+	run.if_engine.cast_now(false)
+	var saw := false
+	for _i in range(40):
+		_step(run, 1)
+		if _has_fx_kind(run, "slam_wave"):
+			saw = true
+			break
+	assert_true(saw, "dmg_stun_quake emits slam_wave (rendered as airy ground ripples)")
+	var gm := GroundFxMesh3D.new()
+	add_child_autofree(gm)
+	gm.rebuild([{"kind": "slam_wave", "pos": Vector2.ZERO, "radius": 160.0, "age": 0.1, "life": 0.38, "color": Color.RED}], 1.0, 16, 0.0, [], [], Vector2.ZERO, 0)
+	assert_true(gm.visible, "ground mesh parent visible when ripples are drawn")
+	assert_gt(gm.last_tri_count, 0, "quake ripples produce ground triangles")
+	var lf: Node = run.if_engine.liquid_field
+	lf.spawn_enemy_hit_fx(Vector2(0.0, -100.0), FxBatch.FX_BOMB, Vector2.RIGHT, 1.0)
+	lf.sync_3d_ground_fx()
+	var gm3: GroundFxMesh3D = run.perspective_stage.ground_fx_mesh()
+	assert_true(gm3.visible, "ground mesh parent visible so soot scorch child renders")
+	assert_true(gm3.scorch_decal_mesh().visible, "soot scorch decal mesh visible")
